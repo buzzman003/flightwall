@@ -245,6 +245,18 @@ recognized topics and actions. Raw messages, guest names and listing labels
 stay local. An unrecognized message points back to Hospitable. Flight Wall
 does not send or mark messages as read.
 
+To let OpenAI summarize the newest unanswered guest message from redacted text:
+
+    "$FW" config --set guest_message_text_ai_enabled true
+
+This additionally requires guest_message_summaries_enabled, a current
+Chris Home report, and the existing OpenAI key. Redaction runs on Batocera.
+The Responses API receives a bounded excerpt with storage off. The app
+uses the existing four-per-day request budget for all guest-message AI.
+Private TV output stays separate from Alexa and maintenance status. If
+the service is unavailable or the message cannot be safely summarized,
+the card shows its local result or directs the host to the Hospitable inbox.
+
 DIAGNOSTICS
 
     "$FW" diagnose

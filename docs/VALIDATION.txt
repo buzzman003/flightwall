@@ -1,3 +1,12 @@
+0.4.46 GUEST REQUEST SUMMARIES AND PHONE STATUS
+
+Use synthetic guest messages to test redaction, action selection, privacy
+gating, per-day admission, and the inbox fallback. Verify the live
+Hospitable provider can still supply guest threads with its read-only token.
+Verify authenticated cached-position pings cannot update phone state or
+observation time. Confirm stationary and arrival/departure reporting on
+each opted-in phone while locked before relying on automatic refresh.
+
 0.4.45 GUEST MESSAGE FOLLOW-UPS
 
 Check acknowledgment wording and substantive follow-ups. Exercise a missing

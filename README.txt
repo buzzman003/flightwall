@@ -1,3 +1,11 @@
+FLIGHT WALL 0.4.46 — GUEST REQUEST SUMMARIES AND PHONE STATUS
+
+An optional private guest-message mode can summarize the newest unanswered
+message from redacted text. Guest Messages shows the request or issue and
+the suggested kind of follow-up. See docs/CLI.txt for the setting.
+Phone status distinguishes a fresh unclear location from an expired report.
+OwnTracks cached-position pings never extend a phone's observed presence.
+
 FLIGHT WALL 0.4.45 — GUEST MESSAGE FOLLOW-UPS
 
 Common guest acknowledgments show as FYI. When Hospitable returns movements

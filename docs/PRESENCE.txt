@@ -113,6 +113,25 @@ OwnTracks may have its own local history/settings; this application's storage
 rules apply to the Flight Wall server. Configure and review the phone app's own
 permissions separately. Confirm periodic reports arrive while stationary and
 while the phone is locked. Without fresh reports, Unknown is the intended result.
+The setup page shows whether a phone has never reported, its last observation
+expired, or a recent observation was inconclusive.
+
+STATIONARY PHONE REPORTS
+
+On Android, choose Significant Changes and allow background precise location.
+Set the reporting displacement to 0 metres and request a report every 1,200
+seconds (20 minutes). The reporting displacement controls movement between
+updates. Keep the separate Home waypoint and Flight Wall radius at 400 metres
+if that is your chosen arrival and departure boundary. Test while the phone
+is locked and stationary because Android controls the actual fix schedule.
+
+On iPhone, Significant Changes can report a Home-region crossing but may go
+hours without taking a fresh fix while stationary. Keep the Home region and
+Always/Precise location. For a stationary test, try OwnTracks Move mode while
+charging. For a lower-power schedule, an opted-in owner can set a Time of Day
+automation in Apple Shortcuts. Each run must get the current location, decide
+Home/Away or Unknown from that fix and send the fresh timestamp as above.
+Choose Run Immediately and test with the iPhone locked before relying on it.
 
 TIME, RETRIES AND COMMON FAILURES
 
@@ -127,8 +146,9 @@ Conflicting states at exactly the same timestamp are rejected. Exact retries
 are acknowledged without advancing the observation time or renewing freshness.
 
 Supported non-presence telemetry is acknowledged and discarded without saving
-its contents. Encrypted payloads are not decoded by this receiver and remain an
-explicit error. A transport acknowledgement alone does not establish Home/Away;
+its contents. OwnTracks background pings (t=p) can carry a cached coordinate
+with a new timestamp, so they also do not renew presence. This receiver rejects
+encrypted payloads explicitly. A transport acknowledgement alone does not establish Home/Away;
 check the setup page for a fresh accepted location or Home transition.
 
 401 means the credential is missing, wrong, revoked, belongs to the other person

@@ -137,6 +137,22 @@ class PresenceStoreTests(unittest.TestCase):
         self.assertEqual(self.store.path.read_bytes(), before)
         self.assertEqual(self.store.snapshot(later)["chris"]["state"], "unknown")
 
+    def test_owntracks_ping_does_not_create_or_renew_a_location_observation(self):
+        ping = {"_type": "location", "t": "p", "tst": self.now.timestamp(),
+                "lat": 33.6407, "lon": -84.4277, "acc": 5}
+        self.assertTrue(self.store.update("chris", ping, self.now)["ignored"])
+        self.assertFalse(self.store.path.exists())
+        self.assertTrue(self.store.update("chris", dict(ping, t="u"), self.now)["updated"])
+        before = self.store.path.read_bytes()
+        later = self.now + timedelta(minutes=89)
+        for payload in (dict(ping, tst=later.timestamp()), dict(ping, lat=0, tst=later.timestamp())):
+            self.assertTrue(self.store.update("chris", payload, later)["ignored"])
+            self.assertEqual(self.store.path.read_bytes(), before)
+        expired = self.store.snapshot(later + timedelta(minutes=1))["chris"]
+        self.assertEqual(expired, {"state": "unknown", "last_seen": "2026-11-01T14:00:00.000000Z", "stale": True})
+        self.assertTrue(self.store.update("chris", dict(ping, t="r", tst=later.timestamp()), later)["updated"])
+        self.assertEqual(self.store.snapshot(later)["chris"]["state"], "home")
+
     def test_owntracks_expired_and_older_are_discarded_but_fresh_same_clock_conflict_is_rejected(self):
         report = {"_type": "location", "lat": 33.6407, "lon": -84.4277, "acc": 10, "tst": self.now.timestamp()}
         self.store.update("chris", report, self.now)
@@ -350,6 +366,7 @@ class PresenceHTTPTests(unittest.TestCase):
         modified = self.store.path.stat().st_mtime_ns
         waypoint = {"_type": "waypoint", "desc": "Private activity", "lat": 33.64, "lon": -84.42, "tst": now.timestamp()}
         backlog = [{"_type": "status", "android": {"loc": 1, "bo": 0}},
+                   dict(current, t="p", lat=34, tst=now.timestamp() + 1),
                    dict(current, tst=now.timestamp() - 5400),
                    dict(current, acc=580164, tst=now.timestamp() - 93600), waypoint,
                    {"_type": "waypoints", "waypoints": [waypoint]},

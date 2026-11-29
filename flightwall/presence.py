@@ -297,6 +297,10 @@ class PresenceStore:
         owntracks = payload.get("_type") in ("location", "transition")
         if observed > now + timedelta(seconds=FUTURE_SKEW_SECONDS):
             raise PresenceError("The observation is in the future. Check the phone's clock.")
+        # OwnTracks background pings can contain cached coordinates with a new
+        # timestamp. The delivery is valid, but it cannot renew presence.
+        if payload.get("_type") == "location" and payload.get("t") == "p":
+            return {"updated": False, "duplicate": False, "ignored": True, "person": person}
         if owntracks and record["state"] is None:
             return {"updated": False, "duplicate": False, "ignored": True, "person": person}
         expired = observed <= now - ttl

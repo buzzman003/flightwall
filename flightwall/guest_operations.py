@@ -225,6 +225,25 @@ def _detail_labels(row, property_labels, *, first_name_only=False):
             "listing": _listing_label(row, property_labels, platform), "platform": platform}
 
 
+def _message_private_labels(row, labels):
+    guest = _resources(row.get("guest"))[:1]
+    properties = (_resources(row.get("properties")) or _resources(row.get("property")))[:8]
+    listings = (_resources(row.get("listings")) or _resources(row.get("listing")))[:8]
+    primary = {labels["guest"], *labels["guest"].split(), *labels["listing"].split(" / ")} - {""}
+    values = set()
+    keys = ("id", "property_id", "listing_id", "reservation_code", "confirmation_code", "booking_code",
+            "name", "title", "full_name", "first_name", "last_name", "email", "phone",
+            "address", "street", "address1", "street_address")
+    for entry in (row, *guest, *properties, *listings):
+        for key in keys:
+            value = entry.get(key)
+            if isinstance(value, str) and 2 <= len(value.strip()) <= 256:
+                values.add(value.strip())
+    def longest_first(value):
+        return -len(value), value.casefold(), value
+    return tuple((sorted(primary, key=longest_first) + sorted(values - primary, key=longest_first))[:64])
+
+
 def _host_stays(rows, property_labels, *, first_name_only=False):
     stays = {}
     for row in rows:
@@ -264,9 +283,10 @@ def _is_staying(arrival, departure, checkin, checkout, civil_clock, now):
     return anchor is not None and arrival < now.astimezone(anchor.tzinfo).date() < departure
 
 
-def _latest_guest_message(opener, token, identity, listed_at, now, message_summary):
-    # The documented thread endpoint does not expose sparse fields. Read this
-    # bounded response in memory and pass only fixed facts to the summary callback.
+def _latest_guest_message(opener, token, identity, listed_at, now, message_summary,
+                          message_text_summary=None, private_labels=()):
+    # The thread endpoint does not expose sparse fields. Keep its bounded
+    # response in memory and project only the latest verified inbound message.
     document = _get_page(opener, f"reservations/{identity}/messages", token, ())
     messages = document.get("data") if isinstance(document, dict) else None
     if not isinstance(messages, list) or not 0 < len(messages) <= MAX_THREAD_MESSAGES:
@@ -282,7 +302,7 @@ def _latest_guest_message(opener, token, identity, listed_at, now, message_summa
             raise GuestOperationsError("Hospitable message direction or date could not be verified.")
         if side not in latest or created > latest[side]:
             latest[side] = created
-            if side == "guest" and message_summary is not None:
+            if side == "guest" and (message_summary is not None or message_text_summary is not None):
                 latest_body = message.get("body")
         elif side == "guest" and created == latest[side] and message.get("body") != latest_body:
             latest_body = None
@@ -293,16 +313,21 @@ def _latest_guest_message(opener, token, identity, listed_at, now, message_summa
     if guest is None or (host is not None and guest <= host):
         return None
     brief = None
-    if message_summary is not None and latest_body:
+    if (message_summary is not None or message_text_summary is not None) and latest_body:
         from .guest_message_brief import message_brief, message_facts
 
-        facts = message_facts(latest_body)
-        if facts:
-            brief = message_brief(message_summary(facts))
+        if message_text_summary is not None:
+            brief = message_brief(message_text_summary(latest_body, private_labels))
+        if brief is None:
+            facts = message_facts(latest_body)
+            if facts:
+                # Text requests already had their chance to use the budget.
+                selected = message_summary(facts) if message_text_summary is None else facts[0]
+                brief = message_brief(selected)
     return guest, brief
 
 
-def _pending_messages(opener, token, today, now, property_labels, message_summary):
+def _pending_messages(opener, token, today, now, property_labels, message_summary, message_text_summary=None):
     since = now - timedelta(days=MESSAGE_LOOKBACK_DAYS)
     recent_parameter = (("last_message_at", since.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")),)
     rows = _request_stays(opener, token, sorted(property_labels), today - timedelta(days=MESSAGE_LOOKBACK_DAYS + 1),
@@ -322,13 +347,15 @@ def _pending_messages(opener, token, today, now, property_labels, message_summar
         labels = _detail_labels(row, property_labels)
         if identity in candidates and listed_at <= candidates[identity][0]:
             continue
-        candidates[identity] = (listed_at, labels)
+        private_labels = _message_private_labels(row, labels) if message_text_summary is not None else ()
+        candidates[identity] = (listed_at, labels, private_labels)
     pending = []
     unavailable = False
     recent = sorted(candidates.items(), key=lambda item: (item[1][0], item[0]), reverse=True)
-    for identity, (listed_at, labels) in recent[:MAX_MESSAGE_THREADS]:
+    for identity, (listed_at, labels, private_labels) in recent[:MAX_MESSAGE_THREADS]:
         try:
-            message = _latest_guest_message(opener, token, identity, listed_at, now, message_summary)
+            message = _latest_guest_message(opener, token, identity, listed_at, now, message_summary,
+                                            message_text_summary, private_labels)
         except _PROVIDER_ERRORS:
             unavailable = True
             continue
@@ -344,7 +371,7 @@ def _pending_messages(opener, token, today, now, property_labels, message_summar
     return pending
 
 
-def fetch_host_operations(token, today, *, now=None, message_summary=None):
+def fetch_host_operations(token, today, *, now=None, message_summary=None, message_text_summary=None):
     """Read two days of turns and active short stays for the private TV.
 
     Movement and active-stay results are independent. A provider failure or
@@ -394,7 +421,8 @@ def fetch_host_operations(token, today, *, now=None, message_summary=None):
         pass
 
     try:
-        sections["guest_messages"] = _pending_messages(opener, token, today, now, property_labels, message_summary)
+        sections["guest_messages"] = _pending_messages(opener, token, today, now, property_labels, message_summary,
+                                                       message_text_summary)
     except _PROVIDER_ERRORS:
         pass
 

@@ -1,11 +1,12 @@
 ## 0.4.44 host messages and family corrections
 
 Host cards require a fresh Chris Home report and stay outside voice and
-maintenance message views. Treat guest text as untrusted. Read only the latest
-verified inbound message for a pending thread. Send only closed topic and
-action codes for optional OpenAI selection. Keep the original text and account
-metadata out of requests, diagnostics and caches. Flight Wall never sends a
-reply or changes the inbox.
+maintenance message views. Treat guest text as untrusted. Use only the latest
+verified inbound message for a pending thread. By default send only closed
+topic and action codes for optional OpenAI selection. A separate local opt-in
+can send a bounded redacted excerpt for textual summarization. Keep raw
+threads, booking identifiers and contact details out of requests, diagnostics
+and caches. Flight Wall never sends a reply or changes the inbox.
 
 An owner-confirmed Kids Home correction in private data binds to one exact
 date and the selected family calendar. Apply it only with fresh custody data,

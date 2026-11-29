@@ -235,13 +235,14 @@ class HomeBriefing:
                 binding = hashlib.sha256(token.encode("ascii")).digest()
                 detail = config.get("guest_ops_details_enabled") is True
                 summaries = config.get("guest_message_summaries_enabled") is True
-                scope = zone_name, today, binding, detail, summaries
+                text_ai = summaries and config.get("guest_message_text_ai_enabled") is True
+                scope = zone_name, today, binding, detail, summaries, text_ai
                 if self._due("guest_ops", now, scope):
                     retry = self.host_retry_scope == scope
                     self.host_retry_scope = None
                     if detail:
                         thread_missing = self._refresh_host(token, today, now.astimezone(ZoneInfo(zone_name)),
-                                                            binding, summaries)
+                                                            binding, summaries, text_ai)
                         if thread_missing and not retry:
                             # Make one early retry when other host sections succeeded.
                             self.attempts["guest_ops"] = scope, now - REFRESH["guest_ops"] + HOST_THREAD_RETRY
@@ -252,9 +253,11 @@ class HomeBriefing:
                         and self._due(SUPPORT_MAIL, now, (zone_name, today, binding))):
                     self._refresh_support(now, zone_name, today, binding)
 
-    def _refresh_host(self, token, today, now, binding, summaries):
+    def _refresh_host(self, token, today, now, binding, summaries, text_ai):
         try:
             options = {"message_summary": self.message_summary} if summaries and self.message_summary else {}
+            if text_ai and self.message_summary is not None:
+                options["message_text_summary"] = self.message_summary.summarize_text
             sections = fetch_host_operations(token, today, now=now, **options)
         except (OSError, TypeError, ValueError, OverflowError, RecursionError):
             return False
@@ -310,8 +313,10 @@ class HomeBriefing:
                 sections["guest_ops"] = {key: seed.get(key) for key in ("synced", "rows")}
         zone_name = config["timezone"]
         result = visible_sections(sections, now, zone_name)
-        if config.get("guest_message_summaries_enabled") is not True:
-            for row in result.get("guest_messages", {}).get("rows", []):
+        for row in result.get("guest_messages", {}).get("rows", []):
+            if (config.get("guest_message_summaries_enabled") is not True
+                    or (config.get("guest_message_text_ai_enabled") is not True
+                        and "summary" in row.get("message_brief", {}))):
                 row.pop("message_brief", None)
         support = sections.get(SUPPORT_MAIL, {})
         if (detail_enabled and token and support.get("binding") == binding

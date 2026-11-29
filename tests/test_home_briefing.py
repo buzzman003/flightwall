@@ -1,6 +1,6 @@
 from datetime import datetime, timedelta, timezone
 import json
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from flightwall.backend import Runtime
 from flightwall.config import DEFAULTS
@@ -136,6 +136,31 @@ def test_detailed_host_refresh_retries_missing_message_section_once(tmp_path):
         source.refresh(NOW + timedelta(minutes=17))
         source.refresh(NOW + timedelta(minutes=19))
         assert fetch.call_count == 3
+
+
+def test_guest_text_summary_requires_opt_in_and_stays_out_of_voice_projection(tmp_path):
+    config = CFG | {"guest_ops_details_enabled": True, "guest_message_summaries_enabled": True}
+    callback = Mock()
+    source = HomeBriefing(tmp_path, lambda: config, message_summary=callback)
+    (tmp_path / "hospitable.key").write_text("test-credential", encoding="utf-8")
+    body = {"guest_ops": [], "guest_messages": [
+        {"date": "2026-11-27", "kind": "pending", "guest": "Sample",
+         "message_brief": {"summary": "Guest reports that the washer stopped mid-cycle.", "action": "investigate"}}]}
+    with patch("flightwall.home_briefing.PUBLIC_SECTIONS", {}), \
+            patch("flightwall.home_briefing.fetch_host_operations", return_value=body) as fetch:
+        source.refresh(NOW)
+        assert fetch.call_args.kwargs["message_summary"] is callback
+        assert "message_text_summary" not in fetch.call_args.kwargs
+        assert "message_brief" not in source.snapshot(NOW, config)["guest_messages"]["rows"][0]
+        config["guest_message_text_ai_enabled"] = True
+        source.refresh(NOW + timedelta(seconds=5))
+        assert fetch.call_args.kwargs["message_text_summary"] is callback.summarize_text
+        now = NOW + timedelta(seconds=5)
+        snapshot = source.snapshot(now, config)
+        assert snapshot["guest_messages"]["rows"][0]["message_brief"]["action"] == "investigate"
+        assert "washer" not in json.dumps(voice_summary(snapshot, datetime.fromisoformat("2026-11-27").date()))
+        assert "message_brief" not in source.snapshot(
+            now, config | {"guest_message_text_ai_enabled": False})["guest_messages"]["rows"][0]
 
 
 def test_voice_projection_contains_only_public_headlines_and_counts():
