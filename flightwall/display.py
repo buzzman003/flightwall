@@ -174,7 +174,7 @@ def entry_render_state(status, config, entry, now=None):
              "trip_weather": status.get("trip_weather", {}),
              "national_radar": status.get("national_radar", {}),
              "airport_alerts": status.get("airport_alerts", {}),
-             "selected_weather_airport": item if view == "trip_weather" else None,
+             "selected_weather_airport": item if view in {"trip_weather", "airport_today"} else None,
              "weather_page": entry.get("weather_page", 0),
              "trip_preview": entry.get("trip_preview", status.get("trip_preview", {})), "trip_page": entry.get("trip_page", 0),
              "personal_items": filter_personal_items(status.get("personal_items"), status, config, now),

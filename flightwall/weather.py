@@ -335,6 +335,35 @@ class WeatherFeed:
         finally:
             self._poll_lock.release()
 
+    def hourly_outlook(self, now=None):
+        """Read upcoming, fresh NWS hours from the enabled location's cache."""
+        now = _now(now)
+        result = {"source": "National Weather Service", "issued_at": None,
+                  "checked_at": None, "periods": []}
+        mode, settings, _ = self._settings()
+        if mode != "enabled":
+            return result
+        with self._lock:
+            feed = (copy.deepcopy(self._cache.get("hourly", {}))
+                    if self._cache.get("identity") == settings[1] else {})
+        if not isinstance(feed, dict) or not _fresh(feed, now):
+            return result
+        try:
+            _validate_cache_feed(feed, hourly=True)
+            cutoff = now + timedelta(days=3)
+            periods = [
+                {"start": _iso(_stamp(row["start"])), "end": _iso(_stamp(row["end"])),
+                 "summary": row["summary"], "temperature_f": row["temperature"],
+                 "precipitation_chance": row["precipitation_probability"]}
+                for row in feed["periods"] if _stamp(row["end"]) > now and _stamp(row["start"]) < cutoff
+            ]
+            result.update(issued_at=_iso(_stamp(feed["updated_at"])), checked_at=_iso(_stamp(feed["fetched_at"])),
+                          periods=sorted(periods, key=lambda row: row["start"]))
+        except (KeyError, ValueError, TypeError, AttributeError, OverflowError):
+            # Reject damaged hourly caches without exposing raw provider data.
+            pass
+        return result
+
     def status(self, now=None):
         now = _now(now)
         mode, settings, zone = self._settings()

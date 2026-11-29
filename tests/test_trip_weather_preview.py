@@ -1,9 +1,9 @@
 from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 
-from flightwall.trip_weather import (TripWeatherFeed, _conditions, _report_status, forecast_category,
-                                     forecast_window, parse_taf, preview_airports, trip_preview_eligible,
-                                     trip_weather_eligible)
+from flightwall.trip_weather import (TripWeatherFeed, _conditions, _report_status, airport_today_hours,
+                                     forecast_category, forecast_tiles, forecast_window, parse_taf,
+                                     preview_airports, trip_preview_eligible, trip_weather_eligible)
 from test_trip_weather import flight, metar, snapshot, taf
 from test_flight_context_views import CONFIG, airport, capture
 
@@ -124,6 +124,58 @@ def test_forecast_window_retains_every_change_and_probability_without_extrapolat
     outside = window | {key: (datetime.fromisoformat(value) + timedelta(days=2)).isoformat()
                         for key, value in window.items() if key != "kind"}
     assert forecast_window(forecast(), outside, NOW)["coverage"] == "unavailable"
+
+
+def test_tiles_sample_exact_changes_and_keep_nws_probabilities_separate():
+    after = NOW + timedelta(hours=21)
+    hourly = {"source": "National Weather Service", "issued_at": NOW.isoformat(), "checked_at": NOW.isoformat(),
+              "periods": [{"start": (after - timedelta(hours=1)).isoformat(), "end": after.isoformat(),
+                           "temperature_f": 67, "precipitation_chance": 41, "summary": "Showers"}]}
+    card = {"icao": "KATL", "taf": forecast(), "hourly": hourly}
+    before, change, end = forecast_tiles(card, [after - timedelta(hours=1), after - timedelta(minutes=30), after], NOW)
+    assert before["category"] == "VFR" and before["no_ceiling"] is True
+    assert change["category"] == "IFR" and change["ceiling_ft"] == 800 and change["visibility_miles"] == 2
+    assert before["precipitation_chance"] == change["precipitation_chance"] == 41
+    assert before["alternatives"] == change["alternatives"] == ["PROB30 LIFR"]
+    assert end["alternatives"] == [] and end["has_nws"] is False and "precipitation_chance" not in end
+    outside = forecast_tiles(card, [NOW + timedelta(hours=30)], NOW)[0]
+    assert outside["has_taf"] is False and outside["has_nws"] is False
+    assert forecast_tiles(card | {"icao": "KVPS"}, [after], NOW)[0]["has_taf"] is False
+    stale = forecast_tiles(card, [after], NOW + timedelta(hours=2))[0]
+    assert stale == {"has_taf": False, "has_nws": False, "alternatives": []}
+
+
+def test_kvps_today_survives_no_roster_and_drops_in_demo_or_when_hidden(tmp_path):
+    from flightwall.household_policy import build_rotation
+
+    config = SETTINGS.copy()
+    feed = TripWeatherFeed(tmp_path, lambda: config)
+    empty = {"demo": False, "flights": []}
+    with patch("flightwall.trip_weather.request_json", return_value=[]) as request, patch.object(feed, "_forecast", return_value=None):
+        public = feed.poll(empty, NOW, today=True)
+        assert request.call_count == 2
+        assert all("ids=KVPS" in call.args[0] for call in request.call_args_list)
+        assert public["airports"] == [] and public["today_airport"]["icao"] == "KVPS"
+        state = {"snapshot": empty, "trip_weather": public}
+        deck = build_rotation(state, config, NOW)
+        assert next(row for row in deck if row["view"] == "airport_today")["item"]["icao"] == "KVPS"
+        config["trip_weather_cards_visible"] = False
+        request.reset_mock()
+        assert feed.poll(empty, NOW, today=True)["today_airport"] is None
+        request.assert_not_called()
+        assert not any(row["view"] == "airport_today" for row in build_rotation(state, config, NOW))
+        config["demo"] = True
+        assert feed.poll(empty, NOW, today=True)["today_airport"] is None
+        request.assert_not_called()
+
+
+def test_kvps_today_hours_use_airport_date_and_real_elapsed_hours_at_dst():
+    before_midnight = datetime(2026, 11, 6, 5, 28, tzinfo=timezone.utc)
+    assert airport_today_hours({"icao": "KVPS"}, before_midnight) == [before_midnight.replace(minute=0)]
+    fall = datetime(2026, 11, 1, 5, 10, tzinfo=timezone.utc)
+    hours = airport_today_hours({"icao": "KVPS"}, fall)
+    assert len(hours) == 6 and hours[-1] - hours[0] == timedelta(hours=5)
+    assert airport_today_hours({"icao": "KATL"}, fall) == []
 
 
 def test_categories_follow_ceiling_visibility_boundaries_and_unknowns():

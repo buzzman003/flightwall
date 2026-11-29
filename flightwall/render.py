@@ -1655,7 +1655,7 @@ def render_frame(state, config, size=BASE_SIZE):
     elif view == "flight_brief":
         from .flight_brief_view import render_brief
         render_brief(draw, state, config, now)
-    elif view in {"operating_map", "trip_weather", "national_radar", "airport_alerts"}:
+    elif view in {"operating_map", "trip_weather", "airport_today", "national_radar", "airport_alerts"}:
         from .flight_context_views import render_context
         render_context(draw, image, state, config, now)
     elif view == "personal":
@@ -1740,7 +1740,7 @@ def render_frame(state, config, size=BASE_SIZE):
             _layover(draw, state, config, now, card)
     else:
         _details(draw, state, config, now, flight, flights, tz)
-    if view not in {"weather", "nearby", "flight_status", "operating_map", "trip_weather", "national_radar", "airport_alerts", "dinner_options", "personal_tracking"}:
+    if view not in {"weather", "nearby", "flight_status", "operating_map", "trip_weather", "airport_today", "national_radar", "airport_alerts", "dinner_options", "personal_tracking"}:
         _footer(draw, state, view, now, tz, personal_item)
     _deck_progress(draw, state)
     if not state.get("defer_display_overlays") and not state.get("defer_timer_overlay"):

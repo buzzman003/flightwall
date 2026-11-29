@@ -343,10 +343,103 @@ def _nws_preview_day(forecast, scheduled_at, now):
     return None
 
 
-def _preview_weather(draw, state, config, now, card):
+def _weather_number(value, low, high):
+    return type(value) in (int, float) and math.isfinite(value) and low <= value <= high
+
+
+def _weather_metrics(tile):
+    """Compact TV labels retain units, excess visibility, and missing values."""
+    ceiling = tile.get("ceiling_ft")
+    ceiling = (f"{ceiling:g}FT" if _weather_number(ceiling, 0, 100000)
+               else "NONE" if tile.get("no_ceiling") is True else "--")
+    visibility = tile.get("visibility_miles")
+    visibility = (f"{visibility:g}{'+' if tile.get('visibility_greater_than') is True else ''}SM"
+                  if _weather_number(visibility, 0, 200) else "--")
+    direction, speed, gust = (tile.get(key) for key in ("wind_direction", "wind_speed_knots", "wind_gust_knots"))
+    wind = "--"
+    if _weather_number(speed, 0, 300):
+        if speed == 0 and not gust:
+            wind = "CALM"
+        else:
+            bearing = (f"{direction:03.0f}" if _weather_number(direction, 0, 360)
+                       else "VRB" if direction == "VRB" else "---")
+            wind = f"{bearing}/{speed:.0f}" + (f"G{gust:.0f}" if _weather_number(gust, 0, 300) else "")
+    temperature = tile.get("temperature_f")
+    temperature = f"{temperature:.0f}F" if _weather_number(temperature, -150, 150) else "--"
+    chance = tile.get("precipitation_chance")
+    chance = f"{chance:.0f}%" if _weather_number(chance, 0, 100) else "--"
+    return ceiling, visibility, wind, temperature, chance
+
+
+def _airport_sources(card, tiles, config, now):
+    """Keep forecast clock labels distinct from an observed METAR or retrieval time."""
+    has_taf = any(tile.get("has_taf") is True for tile in tiles)
+    has_nws = any(tile.get("has_nws") is True for tile in tiles)
+    if not (has_taf or has_nws):
+        return "AWC TAF / NWS HOURLY UNAVAILABLE"
+    taf, hourly = card.get("taf"), card.get("hourly")
+    taf_time = taf.get("issued_at") if has_taf and isinstance(taf, dict) else None
+    nws_time = hourly.get("issued_at") if has_nws and isinstance(hourly, dict) else None
+    text = []
+    if has_taf:
+        text.append("AWC TAF " + (_clock(taf_time, config) if _fresh(taf_time, now, 43200) else "--"))
+    if has_nws:
+        text.append("NWS HR " + (_clock(nws_time, config) if _fresh(nws_time, now, 43200) else "--"))
+    return "ISS: " + " / ".join(text)
+
+
+def _weather_alternatives(draw, xy, labels, max_width=470):
+    from .render import AMBER, _text, _width
+    labels = list(dict.fromkeys(label for label in labels if isinstance(label, str) and label))
+    if not labels:
+        return
+    visible = []
+    for label in labels:
+        count = len(labels) - len(visible) - 1
+        text = "ALT: " + " / ".join(visible + [label]) + (f" +{count}" if count else "")
+        if _width(text) > max_width:
+            break
+        visible.append(label)
+    extra = len(labels) - len(visible)
+    label = "ALT: " + " / ".join(visible) if visible else "TAF ALTERNATIVES"
+    _text(draw, xy, label + (f" +{extra}" if extra else ""), AMBER, max_width=max_width)
+
+
+def _airport_icon(draw, xy, tile):
     from .extra_views import _weather_icon, _weather_icon_kind
-    from .render import AMBER, BG, CYAN, LINE, MUTED, PANEL, WHITE, _dt, _header, _text
-    from .trip_weather import forecast_category, forecast_window, preview_airports
+    summary = _text_value(tile.get("summary"))
+    kind = _weather_icon_kind(summary)
+    if kind == "unknown":
+        # AWC uses decoded cloud layers, while NWS generally uses prose.
+        if re.search(r"\b(?:broken clouds|obscured sky)\b", summary, re.I):
+            kind = "cloud"
+        elif re.search(r"\b(?:few|scattered) clouds\b", summary, re.I):
+            kind = "partly"
+    _weather_icon(draw, xy, kind)
+
+
+def _trip_tile(draw, x, y, width, heading, tile):
+    from .render import LINE, MUTED, PANEL, WHITE, _text
+    category = tile.get("category")
+    available = tile.get("has_taf") is True or tile.get("has_nws") is True
+    ceiling, visibility, wind, temp, chance = _weather_metrics(tile)
+    draw.rectangle((x, y, x + width, y + 44), fill=PANEL, outline=LINE)
+    if category:
+        draw.line((x, y, x + width, y), fill=_category_color(category))
+    _text(draw, (x + 4, y + 5), heading, WHITE, max_width=width - 33)
+    _text(draw, (x + width - 4, y + 5), category or "--", _category_color(category), align="right")
+    _text(draw, (x + 4, y + 15), f"CIG {ceiling} / VIS {visibility}", WHITE if tile.get("has_taf") else MUTED,
+          max_width=width - 8)
+    if available:
+        _airport_icon(draw, (x + width - 27, y + 24), tile)
+    _text(draw, (x + 4, y + 25), f"WIND {wind}" + (" KT" if "/" in wind else ""), WHITE if wind != "--" else MUTED,
+          max_width=width - 33)
+    _text(draw, (x + 4, y + 35), f"{temp} / PRECIP {chance}", WHITE if available else MUTED, max_width=width - 33)
+
+
+def _preview_weather(draw, state, config, now, card):
+    from .render import AMBER, CYAN, MUTED, WHITE, _dt, _header, _text, _tz
+    from .trip_weather import forecast_tiles, forecast_window, preview_airports
     target = next((row for row in preview_airports(state.get("snapshot", state), config, now)
                    if row["iata"] == card.get("iata") and row["icao"] == card.get("icao")), None)
     title = "VPS OVERNIGHT" if target and target.get("vps_overnight") else "TOMORROW"
@@ -356,66 +449,113 @@ def _preview_weather(draw, state, config, now, card):
         _footer(draw, state, "CALENDAR SCHEDULE / NO FORECAST WINDOW")
         return
     _text(draw, (15, 55), "FORECAST AT SCHEDULED ARRIVAL / DEPARTURE", CYAN)
-    for index, category in enumerate(("VFR", "MVFR", "IFR", "LIFR")):
-        x = 15 + index * 78
-        draw.rectangle((x, 68, x + 5, 73), fill=_category_color(category))
-        _text(draw, (x + 10, 67), category, _category_color(category))
-    _text(draw, (497, 67), "GRAY = UNKNOWN", MUTED, align="right")
     windows = target["windows"]
     page = state.get("weather_page", 0)
     page = page if type(page) is int and 0 <= page < (len(windows) + 1) // 2 else 0
     taf = card.get("taf")
     taf_ready = _report_ready("taf", taf, target["icao"], now)
-    used_daily = False
+    all_tiles = []
+    daily_issue = None
     for index, window in enumerate(windows[page * 2:page * 2 + 2]):
-        y = 82 + index * 66
-        draw.rectangle((14, y, 498, y + 61), fill=PANEL, outline=LINE)
+        y = 71 + index * 75
         label = window["kind"].upper()
         if window.get("commute_role") in {"primary", "backup"}:
             label = window["commute_role"].upper() + " COMMUTE / " + label
-        _text(draw, (22, y + 5), label + " / " + _clock(window["scheduled_at"], config, True), WHITE, max_width=427)
+        _text(draw, (15, y), label + " / " + _clock(window["scheduled_at"], config, True), WHITE, max_width=472)
+        times = [_dt(window[key]) for key in ("start", "scheduled_at", "end")]
+        tiles = forecast_tiles(card, times, now)
+        all_tiles.extend(tiles)
+        board_zone = _tz(config)
+        for column, (at, tile, marker) in enumerate(zip(times, tiles, ("-1H", "AT", "+1H"))):
+            time = format_time(at.astimezone(board_zone), include_zone=True).replace(":00 ", " ")
+            _trip_tile(draw, 14 + column * 163, y + 11, 157, f"{marker} {time}", tile)
         projected = forecast_window(taf if taf_ready else {}, window, now)
-        conditions = projected["conditions"]
-        category = forecast_category(conditions)
-        daily = _nws_preview_day(card.get("forecast"), window["scheduled_at"], now) if conditions is None else None
-        if conditions:
-            _weather_icon(draw, (466, y + 3), _weather_icon_kind(conditions.get("summary")))
-        elif daily:
-            used_daily = True
-            _weather_icon(draw, (466, y + 3), _weather_icon_kind(daily.get("summary")))
-        if daily:
-            _text(draw, (22, y + 19), "NWS DAY / " + _text_value(daily.get("summary")), WHITE,
-                  max_width=188 if projected["alternatives"] else 466)
-        else:
-            _text(draw, (22, y + 19), _compact_wind(conditions or {}), WHITE if conditions else MUTED, max_width=188)
-        alternatives = projected["alternatives"]
+        alternatives = [_taf_label(row, "ALTERNATIVE") + (" " + row["category"] if row["category"] else "")
+                        for row in projected["alternatives"]]
+        # The timeline is end-exclusive, but the last tile explicitly samples its end.
+        for alternative in tiles[-1].get("alternatives", []):
+            name, _, category = alternative.partition(" ")
+            kind, probability = (("PROB", int(name[4:])) if re.fullmatch(r"PROB\d{1,3}", name)
+                                 else ("UNKNOWN" if name == "OTHER" else name, None))
+            label = _taf_label({"change": kind, "probability": probability}, "ALTERNATIVE")
+            alternatives.append(f"{label} {category}".rstrip())
+        has_taf = any(tile.get("has_taf") is True for tile in tiles)
+        has_nws = any(tile.get("has_nws") is True for tile in tiles)
+        daily = _nws_preview_day(card.get("forecast"), window["scheduled_at"], now) if not (has_taf or has_nws) else None
         if alternatives:
-            labels = [_taf_label(row, "ALTERNATIVE") + (" " + row["category"] if row["category"] else "") for row in alternatives]
-            _text(draw, (212, y + 19), " / ".join(labels), AMBER, max_width=278)
-        elif daily is None:
-            _text(draw, (212, y + 19), ("SCHEDULED FORECAST / " + category) if category else "FORECAST CATEGORY UNKNOWN",
-                  _category_color(category), max_width=278)
-        start, end = _dt(window["start"]), _dt(window["end"])
-        for segment in projected["segments"]:
-            left = 22 + round((_dt(segment["start"]) - start) / (end - start) * 467)
-            right = 22 + round((_dt(segment["end"]) - start) / (end - start) * 467)
-            draw.rectangle((left, y + 33, max(left, right - 1), y + 43), fill=_category_color(segment["category"]))
-            if segment["category"] and right - left >= 32:
-                _text(draw, ((left + right) // 2, y + 35), segment["category"], BG, align="center", max_width=right - left - 4)
-        if not projected["segments"] or projected["coverage"] == "unavailable":
-            draw.rectangle((22, y + 33, 489, y + 43), fill=BG)
-            label = "TAF CATEGORY NOT PROVIDED" if conditions else "TAF NOT YET AVAILABLE FOR THIS WINDOW"
-            _text(draw, (256, y + 35), label, MUTED, align="center", max_width=460)
-        elif projected["coverage"] == "partial":
-            _text(draw, (489, y + 5), "PARTIAL", AMBER, align="right", max_width=56)
-        draw.line((256, y + 30, 256, y + 46), fill=WHITE)
-        _text(draw, (22, y + 49), _clock(window["start"], config), MUTED, max_width=190)
-        _text(draw, (256, y + 49), "SCHED +/-1H", MUTED, align="center", max_width=110)
-        _text(draw, (489, y + 49), _clock(window["end"], config), MUTED, align="right", max_width=190)
-    note = ("NWS DAY ISSUED " + _clock(card["forecast"].get("issued_at"), config, True) if used_daily
-            else "TAF PREVAILING / ALTERNATIVES LABELED")
-    _text(draw, (15, 219), note + (f" / {page + 1} OF {(len(windows) + 1) // 2}" if len(windows) > 2 else ""), MUTED, max_width=481)
-    _footer(draw, state, "AWC TAF / ISSUED " + _clock(taf.get("issued_at") if taf_ready else None, config, True))
+            _weather_alternatives(draw, (15, y + 59), alternatives)
+        if not has_taf:
+            _text(draw, (15, y + 59 if not alternatives else y + 67), "TAF NOT YET AVAILABLE FOR THIS WINDOW", MUTED,
+                  max_width=310)
+        if daily:
+            daily_issue = card["forecast"].get("issued_at")
+            _text(draw, (497, y + 59 if not alternatives else y + 67),
+                  "NWS DAY / " + _text_value(daily.get("summary")), WHITE, max_width=246, align="right")
+        if has_taf and projected["coverage"] == "partial":
+            _text(draw, (497, y), "PARTIAL TAF", AMBER, align="right", max_width=70)
+    pages = (len(windows) + 1) // 2
+    if pages > 1:
+        _text(draw, (497, 221), f"{page + 1} OF {pages}", MUTED, align="right")
+    if daily_issue:
+        _text(draw, (15, 221), "NWS DAY ISSUED " + _clock(daily_issue, config, True), MUTED, max_width=410)
+    _footer(draw, state, _airport_sources(card, all_tiles, config, now))
+
+
+def _airport_hour(draw, x, y, width, heading, tile):
+    from .render import BG, LINE, MUTED, PANEL, WHITE, _text
+    category = tile.get("category")
+    color = _category_color(category)
+    center = x + width // 2
+    ceiling, visibility, wind, temperature, chance = _weather_metrics(tile)
+    draw.rectangle((x, y, x + width, y + 108), fill=PANEL, outline=LINE)
+    _text(draw, (center, y + 5), heading, WHITE, align="center", max_width=width - 4)
+    if tile.get("has_taf") is True or tile.get("has_nws") is True:
+        _airport_icon(draw, (center - 12, y + 17), tile)
+    draw.rectangle((x + 3, y + 38, x + width - 3, y + 50), fill=color if category else BG)
+    _text(draw, (center, y + 41), category or "TAF --", BG if category else MUTED, align="center")
+    for offset, value in ((55, f"CIG {ceiling}"), (66, f"VIS {visibility}"), (77, wind + ("KT" if "/" in wind else "")),
+                          (88, "TEMP " + temperature), (99, "PCP " + chance)):
+        _text(draw, (center, y + offset), value, WHITE if "--" not in value else MUTED,
+              align="center", max_width=width)
+
+
+def _airport_today(draw, image, state, config, now):
+    from .render import AMBER, CYAN, LINE, MUTED, WHITE, _header, _text
+    from .trip_weather import airport_today_eligible, airport_today_hours, forecast_tiles
+    zone = ZoneInfo("America/Chicago")
+    local_config = config | {"timezone": zone.key}
+    _header(draw, state, now, "KVPS / AIRPORT WEATHER TODAY")
+    _text(draw, (497, 40), now.astimezone(zone).strftime("%a %m/%d").upper(), MUTED, align="right")
+    section = state.get("trip_weather")
+    card = state.get("selected_weather_airport") or (section.get("today_airport") if isinstance(section, dict) else None)
+    if not (airport_today_eligible(state, config)
+            and isinstance(card, dict) and (card.get("iata"), card.get("icao")) == ("VPS", "KVPS")):
+        _text(draw, (256, 122), "KVPS FORECAST UNAVAILABLE", AMBER, 2, align="center")
+        _footer(draw, state, "AWC TAF / NWS HOURLY / FORECAST UNAVAILABLE")
+        return
+    observed = card.get("metar")
+    if _report_ready("metar", observed, "KVPS", now):
+        ceiling, visibility, wind, temperature, _ = _weather_metrics(observed)
+        category = observed.get("flight_category")
+        suffix = " KT" if "/" in wind else ""
+        _text(draw, (15, 55), "METAR OBSERVED " + _clock(observed.get("observed_at"), local_config), CYAN)
+        _text(draw, (15, 70), category or "--", _category_color(category))
+        _text(draw, (55, 70), f"CIG {ceiling} / VIS {visibility} / WIND {wind}{suffix} / TEMP {temperature}", WHITE,
+              max_width=440)
+    else:
+        _text(draw, (15, 60), "FRESH METAR OBSERVATION UNAVAILABLE", MUTED)
+    draw.line((14, 83, 498, 83), fill=LINE)
+    _text(draw, (15, 92), "HOURLY FORECAST / AIRPORT LOCAL TIME", CYAN)
+    times = airport_today_hours(card, now)
+    tiles = forecast_tiles(card, times, now)
+    if not (tiles and any(tile.get("has_taf") is True or tile.get("has_nws") is True for tile in tiles)):
+        _text(draw, (256, 150), "NO FRESH FORECAST FOR TODAY", AMBER, 2, align="center")
+    else:
+        for index, (at, tile) in enumerate(zip(times, tiles)):
+            clock = format_time(at.astimezone(zone), include_zone=True).replace(":00 ", " ")
+            _airport_hour(draw, 14 + index * 81, 103, 78, clock, tile)
+        _weather_alternatives(draw, (15, 220), [label for tile in tiles for label in tile.get("alternatives", [])])
+    _footer(draw, state, _airport_sources(card, tiles, local_config, now))
 
 
 def _radar(draw, image, state, config, now):
@@ -463,4 +603,5 @@ def _airport_alerts(draw, image, state, config, now):
 
 def render_context(draw, image, state, config, now):
     {"operating_map": _operating_map, "trip_weather": _trip_weather,
-     "national_radar": _radar, "airport_alerts": _airport_alerts}[state["view"]](draw, image, state, config, now)
+     "airport_today": _airport_today, "national_radar": _radar,
+     "airport_alerts": _airport_alerts}[state["view"]](draw, image, state, config, now)

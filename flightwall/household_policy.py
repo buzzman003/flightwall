@@ -419,6 +419,12 @@ def build_rotation(status, config, now=None):
         add("nearby", manual_only=not nearby_ready)
     if config.get("weather_enabled") is True and snapshot.get("demo") is False:
         add("weather")
+    from .trip_weather import HOME_AIRPORT, airport_today_eligible, preview_airports, trip_weather_eligible
+    airport_weather = status.get("trip_weather")
+    if airport_today_eligible(status, config):
+        today = airport_weather.get("today_airport") if isinstance(airport_weather, dict) else None
+        airport = today if isinstance(today, dict) and today.get("icao") == HOME_AIRPORT else {"iata": "VPS", "icao": HOME_AIRPORT}
+        add("airport_today", item=airport)
     section = status.get("national_radar")
     if (config.get("national_radar_enabled") is True and snapshot.get("demo") is False
             and isinstance(section, dict) and section.get("status") not in {None, "demo", "off", "idle", "outside_window"}):
@@ -437,11 +443,9 @@ def build_rotation(status, config, now=None):
         from .flight_brief_view import brief_rows
         if brief_rows(status["flight_context"], config):
             add("flight_brief", "flight_brief:" + str(tracked.get("id") or "current"))
-    section = status.get("trip_weather")
-    from .trip_weather import preview_airports, trip_weather_eligible
-    if (config.get("trip_weather_enabled") is True and isinstance(section, dict)
+    if (config.get("trip_weather_enabled") is True and isinstance(airport_weather, dict)
             and trip_weather_eligible(status, config, now)):
-        received = {(row.get("iata"), row.get("icao")): row for row in _cards(section.get("airports"))[:4]
+        received = {(row.get("iata"), row.get("icao")): row for row in _cards(airport_weather.get("airports"))[:4]
                     if isinstance(row.get("iata"), str) and isinstance(row.get("icao"), str)}
         for target in preview_airports(snapshot, config, now):
             code = target["iata"]

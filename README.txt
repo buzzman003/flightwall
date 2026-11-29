@@ -1,3 +1,14 @@
+FLIGHT WALL 0.4.41 — AIRPORT FORECAST BOARD
+
+Airport Weather includes a KVPS Today card with up to six hourly snapshots,
+independent of the roster. Before a trip or during a qualifying VPS overnight,
+the trip forecast shows one hour before, at, and one hour after each scheduled
+departure or arrival. Color-coded categories, ceiling, visibility, and wind
+come from the prevailing Aviation Weather Center TAF. Hourly temperature and
+precipitation chance come from the National Weather Service where available.
+Separate conditional groups keep their original TAF labels. See the official
+briefing for operational decisions.
+
 FLIGHT WALL 0.4.40 — HOST BRIEFING
 
 Guest Operations can show today's and tomorrow's check-ins and check-outs,

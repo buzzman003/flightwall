@@ -1,3 +1,14 @@
+0.4.41 AIRPORT FORECAST BOARD
+
+Synthetic inputs cover exact forecast boundaries, conditional TAFs, distinct
+NWS precipitation probabilities, stale data and station mismatches. KVPS Today
+uses the public airport point, works with an empty roster and stops at midnight
+Central Time. The existing trip card continues to require a fresh Home report.
+Both existing public providers returned usable KVPS forecast data. Windows
+graphics checks passed using the Windows SDL driver after the Linux offscreen
+driver was unavailable. Use the signed Linux workflow and verify the physical
+TV separately. The cards require Airport Weather enabled.
+
 0.4.40 HOST BRIEFING
 
 Verify the two-day movement cards, scheduled stays and message alerts against

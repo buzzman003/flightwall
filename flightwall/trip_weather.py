@@ -30,7 +30,10 @@ POLL_SECONDS = 900
 METAR_MAX_AGE = CACHE_MAX_AGE = 7200
 TAF_MAX_AGE = 43200
 MAX_RESPONSE = 2_000_000
+MAX_TRIP_AIRPORTS = 4
 SOURCE_URL = "https://aviationweather.gov/data/api/"
+HOME_AIRPORT = "KVPS"
+HOME_ZONE = ZoneInfo("America/Chicago")
 ASSETS = Path(__file__).resolve().parent.parent / "assets" / "maps"
 _ICAO = re.compile(r"[A-Z0-9]{4}")
 _COVERS = {"SKC", "CLR", "NSC", "NCD", "FEW", "SCT", "BKN", "OVC", "VV"}
@@ -131,7 +134,7 @@ def select_airports(snapshot, now, timezone="UTC"):
         if existing:
             if role not in existing["roles"]:
                 existing["roles"].append(role)
-        elif len(result) < 4:
+        elif len(result) < MAX_TRIP_AIRPORTS:
             result.append({"iata": code, "icao": station, "roles": [role]})
     return result
 
@@ -248,6 +251,23 @@ def trip_weather_eligible(status, config, now):
     return bool(_overnight_legs(snapshot, config, now) or _preview_legs(snapshot, config, now))
 
 
+def airport_today_eligible(status, config):
+    """A public airport forecast can join the deck without an itinerary."""
+    snapshot = status.get("snapshot", status)
+    return (config.get("demo") is False and isinstance(snapshot, dict) and snapshot.get("demo") is False
+            and config.get("trip_weather_enabled") is True and config.get("trip_weather_cards_visible", True) is True
+            and status.get("backend_available", True) is True)
+
+
+def airport_today_hours(card, now):
+    if card.get("icao") != HOME_AIRPORT:
+        return []
+    local = _now(now).astimezone(HOME_ZONE)
+    hour = local.replace(minute=0, second=0, microsecond=0).astimezone(UTC)
+    hours = [hour + timedelta(hours=offset) for offset in range(6)]
+    return [moment for moment in hours if moment.astimezone(HOME_ZONE).date() == local.date()]
+
+
 def preview_airports(snapshot, config, now):
     """Airport windows for a scheduled VPS overnight or day-before preview."""
     now = _now(now)
@@ -264,7 +284,7 @@ def preview_airports(snapshot, config, now):
                 continue
             target = next((row for row in result if row["iata"] == code), None)
             if target is None:
-                if len(result) >= 4:
+                if len(result) >= MAX_TRIP_AIRPORTS:
                     continue
                 target = {"iata": code, "icao": station, "roles": [kind], "windows": []}
                 if overnight:
@@ -282,14 +302,15 @@ def preview_airports(snapshot, config, now):
 
 
 def request_json(url):
-    """Two allowlisted AWC paths, bounded station query, HTTPS, no redirects."""
+    """Two allowlisted AWC paths, up to four trip stations plus KVPS."""
     parsed = urllib.parse.urlsplit(url)
     query = urllib.parse.parse_qs(parsed.query, strict_parsing=True)
     ids = query.get("ids", [""])[0].split(",")
     if (parsed.scheme != "https" or parsed.netloc != "aviationweather.gov"
             or parsed.path not in {"/api/data/metar", "/api/data/taf"} or parsed.fragment
             or set(query) != {"ids", "format"} or query.get("format") != ["json"]
-            or len(query.get("ids", [])) != 1 or not 1 <= len(ids) <= 4
+            or len(query.get("ids", [])) != 1 or not 1 <= len(ids) <= MAX_TRIP_AIRPORTS + 1
+            or len(ids) > MAX_TRIP_AIRPORTS and HOME_AIRPORT not in ids
             or any(not _ICAO.fullmatch(code) for code in ids)):
         raise ValueError("Unexpected airport weather endpoint")
 
@@ -443,27 +464,17 @@ def forecast_category(conditions):
     return None
 
 
-def forecast_window(taf, window, now):
-    """All TAF changes within the scheduled +/-1h window, without extrapolation.
-
-    The colored baseline is prevailing only. Temporary, probability and
-    becoming groups remain separately labeled alternatives, never certainty.
-    """
-    now = _now(now)
-    unavailable = {"coverage": "unavailable", "segments": [], "conditions": None, "alternatives": []}
+def _forecast_periods(taf, start, end, now):
     try:
-        at, start, end = (_stamp(window[key]) for key in ("scheduled_at", "start", "end"))
         valid_start, valid_end = (_stamp(taf[key]) for key in ("valid_start", "valid_end"))
         checked, issued = (_stamp(taf[key]) for key in ("checked_at", "issued_at"))
         if (taf.get("source") != "AviationWeather.gov" or taf.get("status") != "ready" or taf.get("stale") is not False
                 or not 0 <= (now - checked).total_seconds() < CACHE_MAX_AGE
                 or not 0 <= (now - issued).total_seconds() < TAF_MAX_AGE
-                or not timedelta(0) < valid_end - valid_start <= timedelta(hours=48)
-                or now >= valid_end
-                or not start == at - timedelta(hours=1) or not end == at + timedelta(hours=1)):
-            return unavailable
+                or not timedelta(0) < valid_end - valid_start <= timedelta(hours=48) or now >= valid_end):
+            return None
     except (KeyError, ValueError, TypeError, OverflowError, OSError):
-        return unavailable
+        return None
     periods = []
     for row in taf.get("periods", [])[:48] if isinstance(taf.get("periods"), list) else []:
         try:
@@ -475,15 +486,37 @@ def forecast_window(taf, window, now):
                 periods.append((a, b, becoming, row))
         except (KeyError, ValueError, TypeError, AttributeError, OverflowError, OSError):
             continue
+    return valid_start, valid_end, periods
 
-    def prevailing(moment):
-        bases = [row for row in periods if row[0] <= moment < row[1] and row[3]["change"] in ("BASE", "FM")]
-        selected = max(bases, key=lambda row: row[0]) if bases else None
-        changes = [row for row in periods if row[3]["change"] == "BECMG" and row[2] is not None
-                   and row[2] <= moment < row[1] and (selected is None or row[2] >= selected[0])]
-        if changes:
-            selected = max(changes, key=lambda row: row[2])
-        return selected[3] if selected else None
+
+def _prevailing(periods, moment):
+    bases = [row for row in periods if row[0] <= moment < row[1] and row[3]["change"] in ("BASE", "FM")]
+    selected = max(bases, key=lambda row: row[0]) if bases else None
+    changes = [row for row in periods if row[3]["change"] == "BECMG" and row[2] is not None
+               and row[2] <= moment < row[1] and (selected is None or row[2] >= selected[0])]
+    if changes:
+        selected = max(changes, key=lambda row: row[2])
+    return selected[3] if selected else None
+
+
+def forecast_window(taf, window, now):
+    """All TAF changes within the scheduled +/-1h window, without extrapolation.
+
+    The colored baseline is prevailing only. Temporary, probability and
+    becoming groups remain separately labeled alternatives, never certainty.
+    """
+    now = _now(now)
+    unavailable = {"coverage": "unavailable", "segments": [], "conditions": None, "alternatives": []}
+    try:
+        at, start, end = (_stamp(window[key]) for key in ("scheduled_at", "start", "end"))
+        if not start == at - timedelta(hours=1) or not end == at + timedelta(hours=1):
+            return unavailable
+    except (KeyError, ValueError, TypeError, OverflowError, OSError):
+        return unavailable
+    data = _forecast_periods(taf, start, end, now)
+    if data is None:
+        return unavailable
+    valid_start, valid_end, periods = data
 
     boundaries = {start, end}
     for boundary in (valid_start, valid_end):
@@ -494,7 +527,7 @@ def forecast_window(taf, window, now):
     boundaries = sorted(boundaries)
     segments = []
     for a, b in zip(boundaries, boundaries[1:]):
-        conditions = prevailing(a + (b - a) / 2)
+        conditions = _prevailing(periods, a + (b - a) / 2)
         segments.append({"start": _iso(a), "end": _iso(b), "category": forecast_category(conditions)})
     alternatives = []
     for a, b, becoming, row in periods:
@@ -506,7 +539,79 @@ def forecast_window(taf, window, now):
             alternatives.append(item)
     covered = sum((_stamp(row["end"]) - _stamp(row["start"])).total_seconds() for row in segments if row["category"] is not None)
     return {"coverage": "full" if covered == (end - start).total_seconds() else "partial" if covered else "unavailable",
-            "segments": segments, "conditions": prevailing(at), "alternatives": alternatives}
+            "segments": segments, "conditions": _prevailing(periods, at), "alternatives": alternatives}
+
+
+def _matching_hourly(forecast, moments, now):
+    if not isinstance(forecast, dict) or forecast.get("source") != "National Weather Service":
+        return {}
+    try:
+        if (not 0 <= (now - _stamp(forecast.get("checked_at"))).total_seconds() < CACHE_MAX_AGE
+                or not 0 <= (now - _stamp(forecast.get("issued_at"))).total_seconds() < TAF_MAX_AGE):
+            return {}
+    except (ValueError, OverflowError, OSError):
+        return {}
+    matched = {}
+    periods = forecast.get("periods")
+    for period in periods[:200] if isinstance(periods, list) else []:
+        try:
+            start, end = _stamp(period["start"]), _stamp(period["end"])
+        except (KeyError, TypeError, ValueError, OverflowError, OSError):
+            continue
+        if end - start != timedelta(hours=1):
+            continue
+        for moment in moments:
+            if start <= moment < end:
+                matched[moment] = period if moment not in matched else None
+    return matched
+
+
+def forecast_tiles(card, times, now):
+    """Sample prevailing TAF and independent NWS surface weather at exact times."""
+    now = _now(now)
+    moments = [_now(value) if isinstance(value, datetime) else _stamp(value) for value in times]
+    if not moments:
+        return []
+    taf = card.get("taf")
+    dates = (_forecast_periods(taf, min(moments), max(moments) + timedelta(microseconds=1), now)
+             if isinstance(taf, dict) and taf.get("icao") == card.get("icao") else None)
+    periods = dates[2] if dates else []
+    hourly = _matching_hourly(card.get("hourly"), moments, now)
+    tiles = []
+    for moment in moments:
+        conditions = _prevailing(periods, moment)
+        surface = hourly.get(moment)
+        tile = {"has_taf": conditions is not None, "has_nws": surface is not None, "alternatives": []}
+        if conditions is not None:
+            tile.update({name: conditions.get(name) for name in ("ceiling_ft", "visibility_miles",
+                "visibility_greater_than", "wind_direction", "wind_speed_knots", "wind_gust_knots", "summary")})
+            clouds = conditions.get("clouds")
+            tile.update(category=forecast_category(conditions), no_ceiling=bool(clouds)
+                        and all(row.get("cover") in {"SKC", "CLR", "NSC", "NCD", "FEW", "SCT"} for row in clouds)
+                        and conditions.get("vertical_visibility_ft") is None)
+        for start, end, becoming, row in periods:
+            change = row["change"]
+            if not start <= moment < end or change in {"BASE", "FM"} or becoming and becoming <= moment:
+                continue
+            category = forecast_category(row)
+            probability = row.get("probability")
+            label = (f"PROB{probability}" if change == "PROB" and type(probability) is int
+                     else "OTHER" if change == "UNKNOWN" else change)
+            label += " " + category if category else ""
+            if label not in tile["alternatives"]:
+                tile["alternatives"].append(label)
+        if surface is not None:
+            temperature = surface.get("temperature_f")
+            chance = surface.get("precipitation_chance")
+            if _number(temperature, -148, 149):
+                tile["temperature_f"] = temperature
+            if _number(chance, 0, 100):
+                tile["precipitation_chance"] = chance
+            summary = surface.get("summary")
+            if not tile.get("summary") and isinstance(summary, str):
+                tile["summary"] = summary[:120]
+        tiles.append(tile)
+    return tiles
 
 
 def parse_metar(row, station, now):
@@ -638,7 +743,8 @@ class TripWeatherFeed:
         self.path = self.data_dir / "trip-weather.json"
         self._lock, self._poll_lock = threading.RLock(), threading.Lock()
         self._last_attempt, self._identity = -math.inf, None
-        self._targets, self._cache, self._forecasts, self._error = [], {}, {}, None
+        self._targets, self._today, self._cache, self._forecasts, self._error = [], False, {}, {}, None
+        self._trip_stations = set()
         try:
             if self.path.stat().st_size <= MAX_RESPONSE:
                 document = json.loads(self.path.read_text(encoding="utf-8"))
@@ -681,7 +787,7 @@ class TripWeatherFeed:
                 self._forecasts[station] = WeatherFeed(self.data_dir / "trip-weather" / station, settings)
             return self._forecasts[station]
 
-    def poll(self, snapshot, now=None, *, preview=False):
+    def poll(self, snapshot, now=None, *, preview=False, today=False):
         now = _now(now)
         if not self._poll_lock.acquire(blocking=False):
             return self.status(now)
@@ -692,18 +798,23 @@ class TripWeatherFeed:
             if mode == "enabled" and preview is True:
                 planned = preview_airports(snapshot, config, now)
                 codes = {row["iata"] for row in planned}
-                targets = (planned + [row for row in targets if row["iata"] not in codes])[:4]
-            identity = tuple((row["iata"], row["icao"]) for row in targets)
+                targets = (planned + [row for row in targets if row["iata"] not in codes])[:MAX_TRIP_AIRPORTS]
+            today = today is True and airport_today_eligible(snapshot, config)
+            requests = targets
+            if today and not any(row["icao"] == HOME_AIRPORT for row in targets):
+                requests = targets + [{"iata": "VPS", "icao": HOME_AIRPORT, "roles": []}]
+            identity = tuple((row["iata"], row["icao"]) for row in requests)
             with self._lock:
-                self._targets = targets
+                self._targets, self._today = requests, today
+                self._trip_stations = {row["icao"] for row in targets}
                 if identity != self._identity:
                     self._identity, self._last_attempt, self._error = identity, -math.inf, None
                 tick = time.monotonic()
-                if mode != "enabled" or not targets or tick - self._last_attempt < POLL_SECONDS:
+                if mode != "enabled" or not requests or tick - self._last_attempt < POLL_SECONDS:
                     return self.status(now)
                 self._last_attempt = tick
                 cache = copy.deepcopy(self._cache)
-            errors, stations = [], sorted({row["icao"] for row in targets})
+            errors, stations = [], sorted({row["icao"] for row in requests})
             for kind, parser in (("metar", parse_metar), ("taf", parse_taf)):
                 if self._mode() != "enabled":
                     return self.status(now)
@@ -721,7 +832,7 @@ class TripWeatherFeed:
                             errors.append(kind)
                 except (KeyError, TypeError, ValueError, OverflowError, OSError):
                     errors.append(kind)
-            for target in targets:
+            for target in requests:
                 if self._mode() != "enabled":
                     return self.status(now)
                 child = self._forecast(target)
@@ -743,11 +854,12 @@ class TripWeatherFeed:
     def status(self, now=None):
         now, mode = _now(now), self._mode()
         result = {"status": mode, "source": "AviationWeather.gov", "source_url": SOURCE_URL,
-                  "checked_at": None, "airports": [], "error": None}
+                  "checked_at": None, "airports": [], "today_airport": None, "error": None}
         if mode != "enabled":
             return result
         with self._lock:
             targets, cache, error = copy.deepcopy(self._targets), copy.deepcopy(self._cache), self._error
+            today, trip_stations = self._today, self._trip_stations
         if not targets:
             result["status"] = "idle"
             return result
@@ -772,9 +884,16 @@ class TripWeatherFeed:
                 item["forecast"] = {key: weather.get(key) for key in ("status", "source", "source_url", "timezone",
                     "today", "tomorrow", "daily_updated_at", "daily_fetched_at", "error")}
                 item["forecast"].update(issued_at=weather.get("daily_updated_at"), checked_at=weather.get("daily_fetched_at"))
+                hourly = child.hourly_outlook(now)
+                if isinstance(hourly, dict):
+                    item["hourly"] = hourly
             item_checks = [item[kind]["checked_at"] for kind in ("metar", "taf") if item[kind]]
             item["checked_at"] = min(item_checks, key=_stamp) if item_checks else None
-            result["airports"].append(item)
+            if target["icao"] in trip_stations:
+                result["airports"].append(item)
+            if today and target["icao"] == HOME_AIRPORT:
+                result["today_airport"] = {key: item.get(key) for key in
+                    ("iata", "icao", "source_url", "checked_at", "metar", "taf", "forecast", "hourly")}
         result.update(status="ready" if fresh and not missing and not stale and not error else
                       "partial" if fresh else "stale" if stale else "unavailable",
                       checked_at=min(checks, key=_stamp) if checks else None, error=error)

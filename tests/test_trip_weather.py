@@ -359,7 +359,8 @@ class RequestTests(unittest.TestCase):
         for url in ("http://aviationweather.gov/api/data/metar?ids=KATL&format=json",
                     "https://evil.invalid/api/data/metar?ids=KATL&format=json",
                     "https://aviationweather.gov/api/data/metar?ids=KATL&format=json&raw=true",
-                    "https://aviationweather.gov/api/data/taf?ids=KATL,KVPS,KBNA,KPNS,KECP&format=json",
+                    "https://aviationweather.gov/api/data/taf?ids=KATL,KBNA,KPNS,KECP,KSJU&format=json",
+                    "https://aviationweather.gov/api/data/taf?ids=KATL,KVPS,KBNA,KPNS,KECP,KTUL&format=json",
                     "https://aviationweather.gov/api/data/taf?ids=KATL/secret&format=json",
                     "https://aviationweather.gov/api/data/metar?ids=KATL&ids=KVPS&format=json"):
             with self.subTest(url=url), patch("flightwall.trip_weather.urllib.request.build_opener") as opener:

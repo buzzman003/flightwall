@@ -38,7 +38,7 @@ from .personal_tracking import personal_tracking_enabled
 from .delta_travel import DeltaTravel
 from .airline_mail import AirlineMail
 from .weather import WeatherFeed
-from .trip_weather import TripWeatherFeed, preview_airports, select_airports, trip_weather_eligible
+from .trip_weather import TripWeatherFeed, airport_today_eligible, preview_airports, select_airports, trip_weather_eligible
 from .flight_environment import FlightEnvironmentFeed, _radar_context as radar_context
 from .flight_context import build_flight_context
 from .flight_alerts import SOURCE as FLIGHT_SOURCE, fresh_status, stamp as flight_stamp
@@ -289,9 +289,11 @@ class Runtime:
         trip_weather = status["trip_weather"]
         trip_weather["airports"] = [row for row in trip_weather.get("airports", [])
                                     if isinstance(row, dict) and row.get("iata") in weather_airports]
+        if not airport_today_eligible(status, config):
+            trip_weather.pop("today_airport", None)
         status["airport_alerts"]["events"] = [row for row in status["airport_alerts"].get("events", [])
                                               if isinstance(row, dict) and row.get("airport") in airports]
-        if not weather_airports:
+        if not weather_airports and not trip_weather.get("today_airport"):
             if trip_weather.get("status") not in {"demo", "off"}:
                 trip_weather["status"] = "idle"
         if not airports:
@@ -777,7 +779,9 @@ class Runtime:
                 self.commute.poll(snapshot, config, self.feeds, now, presence=presence)
                 snapshot = attach_commute_plan(snapshot, self.data_dir, config, now)
                 context = {"snapshot": snapshot, "presence": presence}
-                self.trip_weather.poll(snapshot, now, preview=trip_weather_eligible(context, self.config.get(), now))
+                config = self.config.get()
+                self.trip_weather.poll(snapshot, now, preview=trip_weather_eligible(context, config, now),
+                                       today=airport_today_eligible(context, config))
             except Exception:
                 pass
             self.stop_event.wait(2)
