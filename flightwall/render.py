@@ -233,7 +233,7 @@ def _footer(draw, state, view, now, tz, personal_item=None):
     elif view == "today_activities":
         status, color = "FAMILY CALENDAR / LOCAL TIME", MUTED
     elif view in {"chris_agenda", "visit_activity", "couple_photos", "home_headlines", "home_events",
-                  "guest_ops", "guest_staying", "guest_messages"}:
+                  "guest_summary", "guest_ops", "guest_staying", "guest_messages"}:
         status, color = "", MUTED
     elif view == "flight_watch":
         card = _selected_card(state, "flight_watch") or {}
@@ -1402,6 +1402,30 @@ def _guest_briefing(draw, view, state, config, now, rows):
     return True
 
 
+def _guest_summary(draw, state, config, now):
+    from .household_policy import guest_operations_summary
+
+    summary = guest_operations_summary(state, config, now)
+    if not summary:
+        return False
+    _header(draw, state, now, "HOST BRIEF", page_scale=2)
+    for x, label, row in zip((15, 262), ("TODAY", "TOMORROW"), summary["rows"]):
+        draw.rectangle((x, 64, x + 235, 215), fill=PANEL, outline=LINE)
+        _text(draw, (x + 10, 75), label, CYAN, 2)
+        _text(draw, (x + 223, 79), date.fromisoformat(row["date"]).strftime("%a %m/%d"),
+              MUTED, align="right")
+        draw.line((x + 10, 96, x + 225, 96), fill=LINE)
+        _text(draw, (x + 11, 106), f'{row["arrivals"]} IN', GREEN, 2, max_width=100)
+        _text(draw, (x + 124, 106), f'{row["departures"]} OUT', AMBER, 2, max_width=100)
+        actions = row["actions"] or ["NO HOST ACTIONS LISTED"]
+        for index, action in enumerate(actions[:5]):
+            _text(draw, (x + 10, 133 + 15 * index), action, WHITE if index == 0 else MUTED,
+                  max_width=216)
+    source = "HOSPITABLE / AI PRIORITY" if summary["ai_ordered"] else "HOSPITABLE"
+    _text(draw, (15, 221), source, MUTED)
+    return True
+
+
 def _home_briefing(draw, view, state, config, now):
     from .household_policy import HEADLINES_PER_PAGE, HOME_BRIEFING_VIEWS, MAX_HEADLINES, home_briefing_sections
 
@@ -1696,8 +1720,10 @@ def render_frame(state, config, size=BASE_SIZE):
             view = "home"
             state = dict(state, view="home")
             _home(draw, state, config, now)
-    elif view in {"home_headlines", "home_events", *_GUEST_TITLES}:
-        if not _home_briefing(draw, view, state, config, now):
+    elif view in {"guest_summary", "home_headlines", "home_events", *_GUEST_TITLES}:
+        shown = (_guest_summary(draw, state, config, now) if view == "guest_summary"
+                 else _home_briefing(draw, view, state, config, now))
+        if not shown:
             view = "home"
             state = dict(state, view="home")
             _home(draw, state, config, now)

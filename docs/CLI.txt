@@ -214,6 +214,16 @@ list with guest first names and listing labels. Approved owner stays are exclude
 The display requires a fresh Chris
 Home report and Guest mode off. Use false to return to counts or hide the section.
 
+To add a two-day Host Brief to the TV:
+
+    "$FW" config --set guest_ops_summary_enabled true
+
+Flight Wall builds the summary from current Hospitable counts. If the OpenAI
+key is configured and there are multiple actions to prioritize, it can make
+one small prioritization request per local day. Only counts and action codes
+are sent. Names and listing labels stay local. The card uses its local
+ordering whenever AI prioritization is unavailable.
+
 For unread Airbnb Support alerts delivered to Chris's connected Gmail account:
 
     "$FW" config --set guest_ops_support_mail_enabled true

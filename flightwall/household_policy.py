@@ -91,6 +91,16 @@ def home_briefing_sections(status, config, now):
             if config.get(flag) is True and section in fresh}
 
 
+def guest_operations_summary(status, config, now, sections=None):
+    if config.get("guest_ops_summary_enabled") is not True:
+        return {}
+    from .host_operations_focus import operations_summary
+
+    if sections is None:
+        sections = home_briefing_sections(status, config, now)
+    return operations_summary(sections, now, config.get("timezone", "UTC"), status.get("guest_ops_focus"))
+
+
 def _flights(status, config):
     snapshot = status.get("snapshot") or {}
     if not isinstance(snapshot, dict) or snapshot.get("demo"):
@@ -471,6 +481,8 @@ def build_rotation(status, config, now=None):
             and visible_activity(status.get("visit_activity"), now, config.get("timezone", "UTC"))):
         add("visit_activity")
     briefing = home_briefing_sections(status, config, now)
+    if guest_operations_summary(status, config, now, briefing):
+        add("guest_summary")
     for view, (section, _) in HOME_BRIEFING_VIEWS.items():
         if section not in briefing:
             continue

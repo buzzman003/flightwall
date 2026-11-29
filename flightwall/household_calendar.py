@@ -39,7 +39,13 @@ _ACTIVITY_ALIASES = {
     "Soccer": ("soccer",) + tuple(alias for aliases in _SOCCER_SUBTYPES.values() for alias in aliases),
     "Viola": ("viola", "viola lesson", "viola lessons", "viola class", "viola classes"),
     "Violin": ("violin", "violin lesson", "violin lessons", "violin class", "violin classes"),
+    "Orchestra": ("orchestra", "orchestra class", "orchestra practice", "orchestra rehearsal"),
 }
+_INITIAL_SEPARATOR = r"(?:\s*,\s*(?:(?:and\b|&)\s*)?|\s*[/&+]\s*|\s+(?:and\s+)?)"
+_LEADING_INITIALS = re.compile(
+    rf"^([^\W\d_](?:{_INITIAL_SEPARATOR}[^\W\d_](?!\w))+)(?=[\s:.\-\u2013\u2014])",
+    re.IGNORECASE,
+)
 
 
 def _agenda_words(value):
@@ -232,7 +238,13 @@ def parse_kids_activities(events, children, activities, now, display_timezone="U
         first_word, last_word = normalized.partition(" ")[0], normalized.rpartition(" ")[2]
         matches = {name for word, name in children.items() if len(word) > 1 and f" {word} " in words}
         if not matches:
-            matches = {children[word] for word in (first_word, last_word) if len(word) == 1 and word in children}
+            group = _LEADING_INITIALS.match(summary.lstrip())
+            if group:
+                initials = [word for word in _agenda_words(group[1]).split() if word != "and"]
+                if all(word in children for word in initials):
+                    matches = {children[word] for word in initials}
+            else:
+                matches = {children[word] for word in (first_word, last_word) if len(word) == 1 and word in children}
         # Without a named child, trust only an exact activity title from the
         # selected family calendar. A longer title may describe an adult event.
         labels = [label for label, aliases in activities.items()

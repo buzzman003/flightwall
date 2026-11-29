@@ -28,7 +28,8 @@ from .content import SourceContent
 from .household_policy import household_context, filter_personal_items, card_visible
 from .chris_agenda import ChrisAgenda, calendar_enabled as chris_calendar_enabled, permitted as chris_agenda_permitted
 from .visit_activity import permitted as visit_activity_permitted
-from .home_briefing import HomeBriefing, permitted as home_briefing_permitted, voice_summary
+from .home_briefing import HomeBriefing, TV_PERMISSIONS, permitted as home_briefing_permitted, voice_summary
+from .host_operations_focus import OperationsFocus
 from .timers import TimerStore, TimerError
 from .shopping import ShoppingAlerts, ShoppingListStore
 from .outlook import family_travel_labels, local_visits, planned_buzz_days, trip_preview
@@ -105,6 +106,8 @@ class Runtime:
         self.household = HouseholdCalendars(data_dir, self.config.get)
         self.chris_agenda = ChrisAgenda(data_dir, self.config.get, lambda: self.household.client_for("chris"))
         self.home_briefing = HomeBriefing(data_dir, self.config.get)
+        self.operations_focus = OperationsFocus(data_dir, self.config.get, self.personal._locked,
+                                               self.dinner_options._key, home_check=self._host_home)
         self.messages = MessageFeeds(data_dir, self.config.get)
         self.content = SourceContent(data_dir, self.config.get)
         self.updater_status = {"status": "disabled"}
@@ -224,7 +227,8 @@ class Runtime:
                 operating_live = None
             if not flight or not live or live.get("flight_id") != flight.get("id"):
                 live = None
-            status = {"version": __version__, "snapshot": snapshot, "config": self.config.public(),
+            tv_config = self.config.public() | {name: config.get(name) is True for name in TV_PERMISSIONS}
+            status = {"version": __version__, "snapshot": snapshot, "config": tv_config,
                     "selected_flight": flight, "on_duty": is_on_duty(flight, config, now),
                     "live": copy.deepcopy(live), "nearby": self.feeds.nearby_for_config(config, now),
                     "nearby_outer": self.feeds.nearby_outer_for_config(config, now),
@@ -342,6 +346,9 @@ class Runtime:
             briefing = self.home_briefing.snapshot(now, config)
             if briefing:
                 status["home_briefing"] = briefing
+                focus = self.operations_focus.selection(briefing, now)
+                if focus is not None:
+                    status["guest_ops_focus"] = focus
         status["personal_travel"] = []
         status["personal_tracking"] = []
         if (snapshot.get("demo") is False and config.get("guest_mode") is False
@@ -453,6 +460,9 @@ class Runtime:
         status.pop("chris_agenda", None)
         status.pop("visit_activity", None)
         status.pop("home_briefing", None)
+        status.pop("guest_ops_focus", None)
+        for name in TV_PERMISSIONS:
+            status["config"].pop(name, None)
         status.pop("personal_travel", None)
         status.pop("personal_tracking", None)
         status["messages"]["lisa"] = []
@@ -661,6 +671,19 @@ class Runtime:
         finally:
             self._update_lock.release()
 
+    def _host_home(self, now):
+        config = self.config.get()
+        context = household_context({"presence": self.presence.snapshot(now)}, config, now)
+        return self.snapshot().get("demo") is False and home_briefing_permitted(config, context)
+
+    def _refresh_home_briefing(self, now):
+        if not self._host_home(now):
+            return
+        self.home_briefing.refresh(now)
+        current = datetime.now(timezone.utc)
+        if self.config.get().get("guest_ops_summary_enabled") is True and self._host_home(current):
+            self.operations_focus.poll(self.home_briefing.snapshot(current, self.config.get()), current)
+
     def _run(self):
         last_sync, last_update, last_mail, last_content = -1000, time.monotonic(), -1000, -1_000_000
         last_briefing = -1000
@@ -687,7 +710,7 @@ class Runtime:
             if (snapshot.get("demo") is False and home_briefing_permitted(config, context)
                     and tick - last_briefing >= 30
                     and (self._home_briefing_worker is None or not self._home_briefing_worker.is_alive())):
-                self._home_briefing_worker = threading.Thread(target=self.home_briefing.refresh, args=(now,),
+                self._home_briefing_worker = threading.Thread(target=self._refresh_home_briefing, args=(now,),
                                                                name="flightwall-home-briefing", daemon=True)
                 self._home_briefing_worker.start()
                 last_briefing = tick

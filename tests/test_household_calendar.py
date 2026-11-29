@@ -588,6 +588,35 @@ class HouseholdManagerTests(unittest.TestCase):
             {"title": "Nora Dance", "start": "2026-10-22T21:00:00Z", "end": "2026-10-22T22:00:00Z"},
         ])
 
+    def test_family_agenda_expands_grouped_private_initials_for_orchestra(self):
+        private_json(self.manager.agenda_path, {
+            "children": ["Rory", "Nora", "Jules"],
+            "child_aliases": {"R": "Rory", "N": "Nora", "J": "Jules"},
+        })
+
+        def agenda_api(client, path, parameters):
+            result = self.api(client, path, parameters)
+            if "family" in path:
+                result["items"].extend([
+                    event("R and N orchestra", "2026-10-22T17:00:00Z", "2026-10-22T18:00:00Z"),
+                    event("R, J, & N: Orchestra Rehearsal", "2026-10-22T18:00:00Z", "2026-10-22T19:00:00Z"),
+                    event("N/J Orchestra", "2026-10-22T19:00:00Z", "2026-10-22T20:00:00Z"),
+                    event("R and X Orchestra", "2026-10-22T20:00:00Z", "2026-10-22T21:00:00Z"),
+                    event("Orchestra near R park", "2026-10-22T21:00:00Z", "2026-10-22T22:00:00Z"),
+                    event("Rory Orchestra", "2026-10-22T22:00:00Z", "2026-10-22T23:00:00Z"),
+                ])
+            return result
+
+        with patch.object(CalendarClient, "_api", autospec=True, side_effect=agenda_api):
+            rows = self.manager.sync()["custody_outlook"]["activities"]
+        self.assertEqual([(row["title"], row["start"][11:16], row["end"][11:16]) for row in rows], [
+            ("Nora Orchestra", "17:00", "18:00"), ("Rory Orchestra", "17:00", "18:00"),
+            ("Jules Orchestra", "18:00", "19:00"), ("Nora Orchestra", "18:00", "19:00"),
+            ("Rory Orchestra", "18:00", "19:00"),
+            ("Jules Orchestra", "19:00", "20:00"), ("Nora Orchestra", "19:00", "20:00"),
+            ("Rory Orchestra", "22:00", "23:00"),
+        ])
+
     def test_credentials_are_not_reported_connected_before_actual_api_success(self):
         profile = self.manager.status()["connected_profiles"]["chris"]
         self.assertTrue(profile["credentials_present"])

@@ -1,3 +1,12 @@
+FLIGHT WALL 0.4.43 — HOST BRIEF AND FAMILY ACTIVITIES
+
+Detailed Hospitable cards now honor the saved TV settings. The optional
+Host Brief highlights today’s and tomorrow’s check-ins, checkouts and items
+to review. It uses local booking totals. OpenAI can prioritize the first
+action using counts alone. A fresh Chris Home report is required.
+The family agenda recognizes Orchestra and joint initials such as T and E
+when those initials are assigned in the private family agenda.
+
 FLIGHT WALL 0.4.42 — WEATHER IN MOTION
 
 Weather icons on Home Weather, KVPS Today and Trip Weather animate inside

@@ -18,6 +18,7 @@ FRESHNESS = {"headlines": timedelta(hours=3), "events": timedelta(hours=8),
              "guest_ops": timedelta(hours=2), "guest_staying": timedelta(minutes=35),
              "guest_messages": timedelta(minutes=20)}
 HOST_SECTIONS = {"guest_ops", "guest_staying", "guest_messages"}
+TV_PERMISSIONS = ("guest_ops_details_enabled", "guest_ops_support_mail_enabled", "guest_ops_summary_enabled")
 MAX_HOST_ROWS = 128
 SUPPORT_MAIL = "guest_support"
 

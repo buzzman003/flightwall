@@ -108,6 +108,8 @@ def fresh_household_status(status, config, now=None, *, backend_available=True):
             result["home_briefing"] = sections
         else:
             result.pop("home_briefing")
+    if "guest_ops" not in (result.get("home_briefing") or {}):
+        result.pop("guest_ops_focus", None)
     return result
 
 
@@ -191,6 +193,11 @@ def entry_render_state(status, config, entry, now=None):
         briefing = status.get("home_briefing", {})
         state["home_briefing"] = {section: briefing[section]} if section in briefing else {}
         state["briefing_page"] = entry.get("briefing_page", 0)
+    elif view == "guest_summary":
+        briefing = home_briefing_sections(status, config, now)
+        state["home_briefing"] = {section: briefing[section]
+                                  for section in ("guest_ops", "guest_messages") if section in briefing}
+        state["guest_ops_focus"] = status.get("guest_ops_focus")
     if view in {"personal", "message", "inspiration", "health", "layover", "local_visit", "flight_watch", "flight_status", "flight_brief", "trip_summary", "trip_map", "home", "setup", "custody_outlook", "today_activities", "operating_map", "trip_weather", "national_radar", "airport_alerts", "dinner_options"}:
         state["demo"] = False
     if view == "inspiration" and image_data and card_visible(view, item, context, config, now):

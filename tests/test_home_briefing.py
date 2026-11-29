@@ -4,7 +4,9 @@ from unittest.mock import patch
 
 from flightwall.backend import Runtime
 from flightwall.config import DEFAULTS
-from flightwall.home_briefing import HomeBriefing, SEED_FILE, visible_sections, voice_payload, voice_summary
+from flightwall.display import entry_render_state, fresh_household_status
+from flightwall.home_briefing import HomeBriefing, SEED_FILE, TV_PERMISSIONS, visible_sections, voice_payload, voice_summary
+from flightwall.household_policy import build_rotation, guest_operations_summary
 
 
 NOW = datetime(2026, 11, 28, 5, 45, tzinfo=timezone.utc)
@@ -55,6 +57,40 @@ def test_maintenance_status_excludes_home_briefing(tmp_path):
     sample = runtime.display_status(NOW) | {"home_briefing": {"guest_ops": {"rows": four_days()}}}
     with patch.object(runtime, "display_status", return_value=sample):
         assert "home_briefing" not in runtime.status(NOW)
+
+
+def test_host_summary_uses_tv_flags_and_expires_with_host_presence(tmp_path):
+    config = CFG | dict.fromkeys(TV_PERMISSIONS, True)
+    runtime = Runtime(tmp_path, tmp_path / "install")
+    home = {"chris": {"state": "home", "stale": False, "last_seen": NOW.isoformat()}}
+    details = {"guest_ops": {"synced": NOW.isoformat(), "detail": True, "day": "2026-11-27", "rows": [
+        {"date": "2026-11-27", "kind": "departure", "guest": "Sample",
+         "listing": "Sample Inn", "platform": "Vrbo"},
+        {"date": "2026-11-28", "kind": "arrival", "guest": "Example",
+         "listing": "Sample Inn", "platform": "Airbnb"},
+    ]}}
+    with patch.object(runtime.config, "get", return_value=config), \
+            patch.object(runtime, "snapshot", return_value={"demo": False}), \
+            patch.object(runtime.presence, "snapshot", return_value=home), \
+            patch.object(runtime.home_briefing, "snapshot", return_value=details):
+        status = runtime.display_status(NOW) | {"backend_available": True}
+        assert all(status["config"][key] is True for key in TV_PERMISSIONS)
+        maintenance = runtime.status(NOW)
+        assert all(key not in maintenance["config"] for key in TV_PERMISSIONS)
+        assert "guest_ops_focus" not in maintenance
+
+    tv_config = status["config"]
+    deck = build_rotation(status, tv_config, NOW)
+    assert "guest_ops" in {entry["view"] for entry in deck}
+    entry = next(entry for entry in deck if entry["view"] == "guest_summary")
+    state = entry_render_state(status, tv_config, entry, NOW)
+    summary = guest_operations_summary(state, tv_config, NOW)
+    assert [row["arrivals"] for row in summary["rows"]] == [0, 1]
+    assert [row["departures"] for row in summary["rows"]] == [1, 0]
+    assert not guest_operations_summary(state, tv_config | {"guest_mode": True}, NOW)
+    assert not guest_operations_summary(state | {"backend_available": False}, tv_config, NOW)
+    expired = fresh_household_status(status, tv_config, NOW + timedelta(minutes=90))
+    assert not guest_operations_summary(expired, tv_config, NOW + timedelta(minutes=90))
 
 
 def test_host_details_are_opt_in_bound_to_account_and_projected(tmp_path):

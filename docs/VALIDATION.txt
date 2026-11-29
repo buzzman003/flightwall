@@ -1,3 +1,12 @@
+0.4.43 HOST BRIEF AND FAMILY ACTIVITIES
+
+Verify that the private TV transport honors the detailed Hospitable setting
+while maintenance status still omits the host cards and controls. Test the
+summary using a simulated OpenAI response, and verify that a stale Home
+report, Guest mode or an unavailable backend removes the card. Verify joint
+initials against the configured child aliases and a current Orchestra event.
+On the physical TV, confirm the news and guest cards with a fresh Home report.
+
 0.4.42 WEATHER IN MOTION
 
 Test integer-pixel animation bounds, the lightning cadence, the motion switch,
