@@ -1,3 +1,8 @@
+FLIGHT WALL 0.4.45 — GUEST MESSAGE FOLLOW-UPS
+
+Common guest acknowledgments show as FYI. When Hospitable returns movements
+without a verified message section, Flight Wall makes one early refresh.
+
 FLIGHT WALL 0.4.44 — HOST CARDS AND FAMILY CORRECTIONS
 
 Host Brief, Guest Operations, Currently Staying and Guest Messages now

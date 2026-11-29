@@ -14,6 +14,7 @@ SEED_FILE = "guest-ops-snapshot.json"
 PUBLIC_SECTIONS = {"headlines": fetch_headlines, "events": fetch_events}
 REFRESH = {"headlines": timedelta(minutes=30), "events": timedelta(hours=2),
            "guest_ops": timedelta(minutes=15), "guest_support": timedelta(minutes=15)}
+HOST_THREAD_RETRY = timedelta(seconds=90)
 FRESHNESS = {"headlines": timedelta(hours=3), "events": timedelta(hours=8),
              "guest_ops": timedelta(hours=2), "guest_staying": timedelta(minutes=35),
              "guest_messages": timedelta(minutes=20)}
@@ -191,6 +192,7 @@ class HomeBriefing:
         self.message_summary = message_summary
         self.sections = {}
         self.attempts = {}
+        self.host_retry_scope = None
 
     def _token(self):
         try:
@@ -233,9 +235,17 @@ class HomeBriefing:
                 binding = hashlib.sha256(token.encode("ascii")).digest()
                 detail = config.get("guest_ops_details_enabled") is True
                 summaries = config.get("guest_message_summaries_enabled") is True
-                if self._due("guest_ops", now, (zone_name, today, binding, detail, summaries)):
+                scope = zone_name, today, binding, detail, summaries
+                if self._due("guest_ops", now, scope):
+                    retry = self.host_retry_scope == scope
+                    self.host_retry_scope = None
                     if detail:
-                        self._refresh_host(token, today, now.astimezone(ZoneInfo(zone_name)), binding, summaries)
+                        thread_missing = self._refresh_host(token, today, now.astimezone(ZoneInfo(zone_name)),
+                                                            binding, summaries)
+                        if thread_missing and not retry:
+                            # Make one early retry when other host sections succeeded.
+                            self.attempts["guest_ops"] = scope, now - REFRESH["guest_ops"] + HOST_THREAD_RETRY
+                            self.host_retry_scope = scope
                     else:
                         self._refresh_section("guest_ops", now, lambda: fetch_operations(token, today), binding)
                 if (detail and config.get("guest_ops_support_mail_enabled") is True
@@ -247,15 +257,16 @@ class HomeBriefing:
             options = {"message_summary": self.message_summary} if summaries and self.message_summary else {}
             sections = fetch_host_operations(token, today, now=now, **options)
         except (OSError, TypeError, ValueError, OverflowError, RecursionError):
-            return
+            return False
         if not isinstance(sections, dict):
-            return
+            return False
         rest = {key: value for key, value in self.sections.items() if key not in HOST_SECTIONS}
         for key in HOST_SECTIONS:
             if isinstance(sections.get(key), list):
                 rest[key] = {"synced": now.isoformat(), "day": today.isoformat(), "detail": True,
                              "rows": sections[key], "binding": binding}
         self.sections = rest
+        return bool(sections) and "guest_messages" not in sections
 
     def _refresh_support(self, now, zone_name, today, binding):
         from .host_support_mail import fetch_airbnb_support

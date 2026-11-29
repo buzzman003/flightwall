@@ -120,6 +120,24 @@ def test_host_details_are_opt_in_bound_to_account_and_projected(tmp_path):
         assert not source.snapshot(NOW, config)
 
 
+def test_detailed_host_refresh_retries_missing_message_section_once(tmp_path):
+    config = CFG | {"guest_ops_details_enabled": True, "guest_message_summaries_enabled": True}
+    source = HomeBriefing(tmp_path, lambda: config)
+    (tmp_path / "hospitable.key").write_text("test-credential", encoding="utf-8")
+    with patch("flightwall.home_briefing.PUBLIC_SECTIONS", {}), \
+            patch("flightwall.home_briefing.fetch_host_operations", return_value={"guest_ops": []}) as fetch:
+        source.refresh(NOW)
+        source.refresh(NOW + timedelta(seconds=89))
+        assert fetch.call_count == 1
+        source.refresh(NOW + timedelta(seconds=90))
+        source.refresh(NOW + timedelta(minutes=5))
+        assert fetch.call_count == 2
+        fetch.return_value = {"guest_ops": [], "guest_messages": []}
+        source.refresh(NOW + timedelta(minutes=17))
+        source.refresh(NOW + timedelta(minutes=19))
+        assert fetch.call_count == 3
+
+
 def test_voice_projection_contains_only_public_headlines_and_counts():
     today = datetime.fromisoformat("2026-11-27").date()
     sections = {"guest_ops": {"detail": True, "rows": [{"date": today.isoformat(), "kind": "departure", "guest": "Confidential"}]},

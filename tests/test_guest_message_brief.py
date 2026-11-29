@@ -44,6 +44,27 @@ def test_unclear_and_unsafe_projections_remain_generic():
     assert message_brief_lines(None) == ("GUEST MESSAGE / DETAILS UNAVAILABLE", "REVIEW IN HOSPITABLE")
 
 
+@pytest.mark.parametrize("body", [
+    "Thank you for the update. Have a great day!",
+    "Okay, thank you for letting us know!",
+    "Thank you so much for getting back to me.",
+    "We really appreciate your quick response.",
+    "Thanks for following up. Have a nice evening!",
+    "Sounds good!",
+])
+def test_gratitude_and_standard_acknowledgments_are_fyi(body):
+    assert message_facts(body) == ({"topic": "thanks", "action": "notice"},)
+
+
+@pytest.mark.parametrize("body", [
+    "Thank you, we need help with something.",
+    "Thanks, please see https://example.invalid/report",
+    "We appreciate it if someone could look into that.",
+])
+def test_gratitude_does_not_mask_substantive_or_unclear_content(body):
+    assert not any(fact["topic"] == "thanks" for fact in message_facts(body))
+
+
 def _response(topic):
     return {"status": "completed", "output": [{"type": "message", "role": "assistant",
                                                "content": [{"type": "output_text", "text": json.dumps({"topic": topic})}]}]}

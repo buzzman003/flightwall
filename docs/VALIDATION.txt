@@ -1,3 +1,9 @@
+0.4.45 GUEST MESSAGE FOLLOW-UPS
+
+Check acknowledgment wording and substantive follow-ups. Exercise a missing
+message section alongside successful movements, one earlier retry and the
+return to the standard refresh interval.
+
 0.4.44 HOST CARDS AND FAMILY CORRECTIONS
 
 Verify contiguous host pages, Local Events after the activities, 14-night

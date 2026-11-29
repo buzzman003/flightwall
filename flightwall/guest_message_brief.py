@@ -26,7 +26,18 @@ _PROBLEM = re.compile(r"\b(?:leak(?:s|ing)?|broken|clogged|flood(?:ed|ing)?|miss
 _NEGATED_PROBLEM = re.compile(r"\b(?:no|not|never)\s+(?:a\s+)?(?:longer\s+)?(?:leak(?:s|ing)?|broken|clogged|missing|blocked)\b")
 _CHECK_TIME = re.compile(r"\b(?:we|i)\s+(?:will|plan to|expect to|are(?: going to)?)\b|\bi am\b|\b(?:we'll|i'll|we're)\b")
 _CHECKED_OUT = re.compile(r"\b(?:we|i)(?: have|'ve)? (?:already )?(?:checked out|left the (?:house|property|unit))\b")
-_THANKS = re.compile(r"^(?:(?:great|perfect|okay|ok)[!., ]+)?(?:thanks(?: so much)?|thank you(?: so much)?)[!., ]*$")
+_ACK = r"(?:great|perfect|okay|ok|sounds good|got it|understood|will do|that works(?: for (?:me|us))?)"
+_THANKS_FOR = (
+    r"(?:(?:the|your) (?:update|info(?:rmation)?|help|(?:quick )?(?:reply|response))"
+    r"|letting (?:me|us) know|getting back to (?:me|us)|confirming|following up)"
+)
+_THANKS = re.compile(
+    rf"(?:(?:hi|hello|hey)[!., ]+)?(?:{_ACK}[!., ]+)?"
+    rf"(?:thank(?: you|s)(?: (?:so much|very much|again))?(?: for {_THANKS_FOR})?"
+    rf"|(?:(?:i|we) )?(?:really )?appreciate (?:it|that|{_THANKS_FOR})|{_ACK})"
+    r"(?:[!., ]+(?:you too|have a (?:good|great|nice|wonderful|lovely) (?:day|night|evening|weekend)))?"
+    r"[!., ]*"
+)
 _LINK_OR_EMAIL = re.compile(r"(?i)\b(?:https?://|www\.)\S+|\b[^\s@]+@[^\s@]+")
 _PATTERNS = {
     "pool": r"\b(?:pool|hot tub|spa)\b",
@@ -76,10 +87,11 @@ def message_facts(body):
     """Extract fixed facts locally from bounded plain text."""
     if not isinstance(body, str) or not 0 < len(body) <= MAX_BODY_LENGTH:
         return ()
-    body = _LINK_OR_EMAIL.sub(" ", unicodedata.normalize("NFKC", body).casefold().replace("’", "'"))
-    body = re.sub(r"\b([ap])\s*\.\s*m\.?", r"\1m", body)
+    body = unicodedata.normalize("NFKC", body).casefold().replace("’", "'")
     if _THANKS.fullmatch(" ".join(body.split())):
         return ({"topic": "thanks", "action": "notice"},)
+    body = _LINK_OR_EMAIL.sub(" ", body)
+    body = re.sub(r"\b([ap])\s*\.\s*m\.?", r"\1m", body)
     facts = []
     for match in re.finditer(r"[^?!.;\n]+[?!.;]?", body):
         line = match[0].strip()
