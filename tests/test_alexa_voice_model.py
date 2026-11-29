@@ -16,6 +16,9 @@ def test_concise_voice_commands_map_to_the_expected_intents():
         "CancelTimerIntent": ("cancel my {TimerLabel} timer", "stop the {TimerLabel} timer"),
         "TrackFlightIntent": ("track {Airline} {FlightNumber}", "watch {Airline} flight {FlightNumber}",
                               "watch {Airline} {FlightNumber}"),
+        "ReadHeadlinesIntent": ("read the headlines", "read today's news"),
+        "ReadGuestOperationsIntent": ("guest operations", "read the check in and check out schedule"),
+        "ReadHostBriefingIntent": ("host briefing", "give me the host briefing"),
     }
     intents = {intent["name"]: intent for intent in model["intents"]}
     for name, samples in expected.items():

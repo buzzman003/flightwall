@@ -225,7 +225,7 @@ class RemoteServer:
         operations = {"start_timer", "cancel_timer", "get_timers", "create_flight_watch",
                       "get_shopping_list", "add_shopping_item", "remove_shopping_item",
                       "clear_shopping_list", "show_shopping_list", "select_dinner_option"}
-        if name not in ("create_personal_item", "cancel_personal_item", "get_voice_context") and name not in operations:
+        if name not in ("create_personal_item", "cancel_personal_item", "get_voice_context", "get_voice_briefing") and name not in operations:
             raise ValueError("Unknown voice operation")
         callback = self.callbacks.get(name)
         if callback is None:
@@ -252,6 +252,9 @@ class RemoteServer:
                     {"title", "date", "generation", "request_id"}):
                 raise ValueError("Choose one dinner number or displayed title with its current date and generation")
             return self._redact(callback(payload))
+        if name == "get_voice_briefing":
+            from .home_briefing import voice_payload
+            return self._redact(voice_payload(callback()))
         if name == "get_voice_context":
             value = callback()
             if not isinstance(value, dict):
@@ -481,6 +484,10 @@ class RemoteServer:
                 if path == "/api/v1/voice-context":
                     if self._auth(personal=True):
                         self._personal_action("get_voice_context")
+                    return
+                if path == "/api/v1/voice-briefing":
+                    if self._auth(personal=True):
+                        self._personal_action("get_voice_briefing")
                     return
                 household_reads = {"/api/v1/timers": "get_timers", "/api/v1/shopping-list": "get_shopping_list"}
                 if path in household_reads:

@@ -4,7 +4,7 @@ from unittest.mock import patch
 
 from flightwall.backend import Runtime
 from flightwall.config import DEFAULTS
-from flightwall.home_briefing import HomeBriefing, SEED_FILE, visible_sections
+from flightwall.home_briefing import HomeBriefing, SEED_FILE, visible_sections, voice_payload, voice_summary
 
 
 NOW = datetime(2026, 11, 28, 5, 45, tzinfo=timezone.utc)
@@ -55,3 +55,61 @@ def test_maintenance_status_excludes_home_briefing(tmp_path):
     sample = runtime.display_status(NOW) | {"home_briefing": {"guest_ops": {"rows": four_days()}}}
     with patch.object(runtime, "display_status", return_value=sample):
         assert "home_briefing" not in runtime.status(NOW)
+
+
+def test_host_details_are_opt_in_bound_to_account_and_projected(tmp_path):
+    config = CFG | {"guest_ops_details_enabled": True, "guest_ops_support_mail_enabled": True}
+    source = HomeBriefing(tmp_path, lambda: config)
+    key = tmp_path / "hospitable.key"
+    key.write_text("test-credential-one", encoding="utf-8")
+    details = {"guest_ops": [{"date": "2026-11-27", "kind": "departure", "guest": "Sample Guest",
+                              "listing": "Sample Inn", "platform": "vrbo", "email": "sensitive"}],
+               "guest_staying": [], "guest_messages": []}
+    support = [{"date": "2026-11-27", "kind": "support", "platform": "Airbnb"}]
+    with patch("flightwall.home_briefing.PUBLIC_SECTIONS", {}), \
+            patch("flightwall.home_briefing.fetch_host_operations", return_value=details) as fetch, \
+            patch("flightwall.host_support_mail.fetch_airbnb_support", return_value=support) as mail:
+        source.refresh(NOW)
+        source.refresh(NOW + timedelta(minutes=1))
+        assert fetch.call_count == mail.call_count == 1
+        actual = source.snapshot(NOW, config)
+        assert actual["guest_ops"]["rows"][0]["listing"] == "Sample Inn"
+        assert actual["guest_staying"]["rows"] == []
+        assert actual["guest_messages"]["rows"][0]["source"] == "airbnb_mail"
+        assert "sensitive" not in json.dumps(actual)
+        assert "guest_messages" not in source.snapshot(NOW, config | {"guest_ops_support_mail_enabled": False})
+        assert not source.snapshot(NOW, config | {"guest_ops_details_enabled": False})
+        assert not source.snapshot(NOW + timedelta(minutes=15), config)  # midnight
+        key.write_text("test-credential-two", encoding="utf-8")
+        assert not source.snapshot(NOW, config)
+
+
+def test_voice_projection_contains_only_public_headlines_and_counts():
+    today = datetime.fromisoformat("2026-11-27").date()
+    sections = {"guest_ops": {"detail": True, "rows": [{"date": today.isoformat(), "kind": "departure", "guest": "Confidential"}]},
+                "guest_staying": {"rows": [{"date": today.isoformat(), "listing": "Confidential"}]},
+                "headlines": {"rows": [{"title": "Public story", "source": "BBC"}]},
+                "guest_messages": {"rows": [{"kind": "support", "guest": "Confidential"}]}}
+    summary = voice_summary(sections, today)
+    assert summary == {"headlines": [{"title": "Public story", "source": "BBC"}],
+                       "guest_ops": {"today": {"arrivals": 0, "departures": 1},
+                                     "tomorrow": {"arrivals": 0, "departures": 0}, "staying": 1}}
+    summary["guest_ops"]["today"]["guest"] = "Confidential"
+    summary["guest_messages"] = sections["guest_messages"]
+    assert "Confidential" not in json.dumps(voice_payload(summary))
+
+
+def test_runtime_voice_briefing_requires_fresh_home_and_guest_mode_off(tmp_path):
+    runtime = Runtime(tmp_path, tmp_path / "install")
+    home = {"chris": {"state": "home", "stale": False, "last_seen": NOW.isoformat()}}
+    sections = {"guest_ops": {"rows": four_days()}}
+    with patch.object(runtime.config, "get", return_value=CFG) as get, \
+            patch.object(runtime, "snapshot", return_value={"demo": False}), \
+            patch.object(runtime.presence, "snapshot", return_value=home) as presence, \
+            patch.object(runtime.home_briefing, "snapshot", return_value=sections):
+        assert runtime.get_voice_briefing(NOW)["guest_ops"]["today"]["arrivals"] == 0
+        presence.return_value = {"chris": {"state": "away", "stale": False}}
+        assert runtime.get_voice_briefing(NOW) == {}
+        presence.return_value = home
+        get.return_value = CFG | {"guest_mode": True}
+        assert runtime.get_voice_briefing(NOW) == {}

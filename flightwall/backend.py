@@ -6,6 +6,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import threading
 import time
+from zoneinfo import ZoneInfo
 
 from . import __version__
 from .calendar_client import CalendarClient, CalendarError
@@ -27,7 +28,7 @@ from .content import SourceContent
 from .household_policy import household_context, filter_personal_items, card_visible
 from .chris_agenda import ChrisAgenda, calendar_enabled as chris_calendar_enabled, permitted as chris_agenda_permitted
 from .visit_activity import permitted as visit_activity_permitted
-from .home_briefing import HomeBriefing, permitted as home_briefing_permitted
+from .home_briefing import HomeBriefing, permitted as home_briefing_permitted, voice_summary
 from .timers import TimerStore, TimerError
 from .shopping import ShoppingAlerts, ShoppingListStore
 from .outlook import family_travel_labels, local_visits, planned_buzz_days, trip_preview
@@ -578,6 +579,14 @@ class Runtime:
     def get_voice_context(self):
         return {**self.personal.voice_context(), **self.dinner_options.voice_context()}
 
+    def get_voice_briefing(self, now=None):
+        now = now or datetime.now(timezone.utc)
+        config = self.config.get()
+        context = household_context({"presence": self.presence.snapshot(now)}, config, now)
+        if not home_briefing_permitted(config, context) or self.snapshot().get("demo") is not False:
+            return {}
+        return voice_summary(self.home_briefing.snapshot(now, config), now.astimezone(ZoneInfo(config["timezone"])).date())
+
     def select_dinner_option(self, payload):
         from .card_preferences import card_enabled
         def queue(option, day, generation):
@@ -844,6 +853,7 @@ class Runtime:
             "create_personal_item": self.create_personal_item,
             "cancel_personal_item": self.cancel_personal_item,
             "get_voice_context": self.get_voice_context,
+            "get_voice_briefing": self.get_voice_briefing,
             "select_dinner_option": self.select_dinner_option,
             "start_timer": self.start_timer, "cancel_timer": self.cancel_timer, "get_timers": self.get_timers,
             "create_flight_watch": self.create_flight_watch,

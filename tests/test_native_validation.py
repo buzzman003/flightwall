@@ -56,9 +56,9 @@ class NativeGateTests(unittest.TestCase):
     def test_current_baseline_is_independently_pinned(self):
         path = self.root / "not-published-current.tar.gz"
         path.write_bytes(b"synthetic different current installer")
-        self.assertEqual(gate.CURRENT_BASELINE_VERSION, "0.4.38")
+        self.assertEqual(gate.CURRENT_BASELINE_VERSION, "0.4.39")
         self.assertEqual(gate.CURRENT_BASELINE_SHA256,
-                         "13728905e403defd0709b95f088ee646ef84145557bc28327d2a5afe0339b016")
+                         "f34b0257cd1302fc21110dd046f9eb1457ad18d80457ab201a2cd48a2a183a05")
         with self.assertRaisesRegex(ValueError, "SHA-256"):
             gate.verify_current_baseline(path)
 
@@ -66,9 +66,9 @@ class NativeGateTests(unittest.TestCase):
         workflow = (MODULE.parents[1] / ".github/workflows/release.yml").read_text(encoding="utf-8")
         self.assertIn("releases/tags/v" + gate.CURRENT_BASELINE_VERSION, workflow)
         self.assertIn("sha256:" + gate.CURRENT_BASELINE_SHA256, workflow)
-        self.assertIn("assets[0].get('size') != 53015358", workflow)
-        self.assertIn("assets[0].get('id') != 777275592", workflow)
-        self.assertIn("release.get('target_commitish') != 'f0a34a8f70d278e7c207749859beffecaea99152'", workflow)
+        self.assertIn("assets[0].get('size') != 53054884", workflow)
+        self.assertIn("assets[0].get('id') != 803463613", workflow)
+        self.assertIn("release.get('target_commitish') != '57b6dc3910f5e78ae299099ded7efe2a5417ba1a'", workflow)
         reports = set(re.findall(r"native-validation-from-([0-9]+\.[0-9]+\.[0-9]+)\.json", workflow))
         self.assertEqual(reports, {gate.CURRENT_BASELINE_VERSION})
         self.assertNotIn("flightwall-batocera-0.4.6.tar.gz", workflow)

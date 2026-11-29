@@ -507,15 +507,19 @@ Version 0.4.10 integration:
 
 ## Private agenda and reservation changes (0.4.33)
 
-### Home Briefing (0.4.39)
+### Home and Host Briefing (0.4.39–0.4.40)
 
 Optional headlines and municipal public events carry their source and date.
 Guest operations uses a separate owner-provisioned read-only Hospitable
-credential and displays scheduled arrival and departure totals only. Keep
-guest data, access codes, exact property identities and credential values out
-of displays, logs, MCP and releases. A fresh Chris Home report and Guest mode
-off are required on every frame. Old rental dates must not carry over at
-local midnight. A temporary private counts snapshot expires without a refresh.
+credential. Existing installs keep counts until locally opted into details.
+Detailed private display rows may contain provider-supplied guest names,
+listing labels and booking platforms. Keep contact data, message bodies, door
+codes, booking identifiers and credentials out of the card payload. Keep
+all rental details out of persistent storage, logs, MCP, Alexa and releases.
+A fresh Chris Home report and Guest mode off are required on every frame.
+Old rental dates must not carry over at local midnight. A temporary private
+counts snapshot expires without a refresh. The dedicated voice read route
+returns source-attributed public headlines and bounded numeric counts only.
 
 ### Visit Activity (0.4.36)
 

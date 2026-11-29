@@ -636,10 +636,18 @@ also disconnects other remote app clients using that same address.
 
 TECHNICAL REFERENCE AND LIMITS
 
+With the matching 0.4.40 model and Lambda, open the Flight Wall skill and say
+“read the headlines,” “guest operations,” or “host briefing.” Alexa speaks
+public headlines and scheduled rental counts while Chris is Home and Guest
+mode is off. Personal guest and listing details are available on the TV.
+
 Lambda only uses the dedicated voice endpoints:
 
   GET  /api/v1/voice-context
        Board timezone and dinner/appointment defaults; no flight roster.
+
+  GET  /api/v1/voice-briefing
+       Up to three sourced public headlines and numeric guest operations totals.
 
   POST /api/v1/personal-items
        Validated dinner/appointment creation with source=alexa and a request ID.

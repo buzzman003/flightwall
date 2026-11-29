@@ -1,11 +1,11 @@
-from datetime import date
+from datetime import date, datetime, timezone
 import io
 import json
 import unittest
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 
-from flightwall.guest_operations import GuestOperationsError, fetch_operations, project_operations
+from flightwall.guest_operations import GuestOperationsError, fetch_host_operations, fetch_operations, project_operations
 
 
 TODAY = date(2026, 10, 31)
@@ -81,3 +81,106 @@ class GuestOperationsTests(unittest.TestCase):
         b = stay("stay-1", "2026-10-31", "2026-11-02")
         with self.assertRaises(GuestOperationsError):
             project_operations(TODAY, [a, b])
+
+    def test_host_operations_uses_local_dates_windows_and_narrow_fields(self):
+        now = datetime(2026, 11, 1, 4, tzinfo=timezone.utc)
+        in_house = stay("stay-in", "2026-10-31", "2026-11-01",
+                        check_in="2026-10-31T16:00:00-05:00", check_out="2026-11-01T10:00:00-06:00",
+                        guest={"first_name": "Ada", "last_name": "Example", "email": "private@example.com"},
+                        properties={"data": [{"id": LISTING, "name": "Channel listing title"}]},
+                        platform="homeaway", phone="not retained", platform_id="booking code")
+        future = stay("stay-next", "2026-11-01", "2026-11-04",
+                      check_in="2026-11-01T16:00:00-06:00", check_out="2026-11-04T09:00:00-06:00",
+                      platform="airbnb", listings=[{"title": "Wrong listing", "platform": "booking"},
+                                                  {"title": "Treehouse", "platform": "airbnb"}])
+        departed = stay("stay-out", "2026-10-29", "2026-10-31",
+                        check_in="2026-10-29T16:00:00-05:00", check_out="2026-10-31T10:00:00-05:00",
+                        guest={"first_name": "Guest", "last_name": "example@private.invalid"},
+                        listing={"name": "1B", "platform": "direct"}, platform="direct")
+        owner = stay("owner-stay", "2026-10-31", "2026-11-02", owner_stay=True)
+        canceled = stay("cancelled-stay", "2026-10-31", "2026-11-01", status="cancelled")
+        distant = stay("distant", "2026-11-02", "2026-11-04",
+                       check_in="2026-11-02T16:00:00-06:00", check_out="2026-11-04T10:00:00-06:00")
+        with patch("flightwall.guest_operations.build_opener") as build:
+            opener = build.return_value
+            opener.open.side_effect = [
+                page([{"id": LISTING, "name": "1A"}]),
+                page([in_house, future, distant]),
+                page([departed, in_house, owner, canceled]),
+                page([in_house, future, distant, departed]),
+                page([]),
+            ]
+            result = fetch_host_operations("fixture-token", TODAY, now=now)
+        guest = {"guest": "Ada Example", "listing": "1A", "platform": "vrbo"}
+        self.assertEqual(result, {
+            "guest_ops": [
+                {"date": "2026-10-31", "kind": "departure", "guest": "Guest", "listing": "1B", "platform": "direct"},
+                {"date": "2026-10-31", "kind": "arrival", **guest},
+                {"date": "2026-11-01", "kind": "departure", **guest},
+                {"date": "2026-11-01", "kind": "arrival", "guest": "", "listing": "Treehouse", "platform": "airbnb"},
+            ],
+            "guest_staying": [{"date": "2026-11-01", **(guest | {"guest": "Ada"})}],
+            "guest_messages": [],
+        })
+        requests = [call.args[0] for call in opener.open.call_args_list]
+        self.assertEqual([urlsplit(request.full_url).path for request in requests],
+                         ["/v2/properties", "/v2/reservations", "/v2/reservations", "/v2/reservations",
+                          "/v2/reservations"])
+        for request in requests[1:]:
+            query = parse_qs(urlsplit(request.full_url).query)
+            self.assertEqual(query["include"], ["guest,properties,listings"])
+            self.assertEqual(query["properties[]"], [LISTING])
+            self.assertEqual(query["status[]"], ["accepted"])
+
+    def test_host_operations_omits_only_unavailable_or_overflowing_section(self):
+        overflow = [stay(f"fixture-{idx}", "2026-10-31", "2026-11-01") for idx in range(65)]
+        now = datetime(2026, 10, 31, 23, tzinfo=timezone.utc)
+        with patch("flightwall.guest_operations.build_opener") as build:
+            opener = build.return_value
+            opener.open.side_effect = [page([{"id": LISTING}]), page(overflow), page([]), page([]),
+                                       page([], last=5)]
+            self.assertEqual(fetch_host_operations("fixture-token", TODAY, now=now), {"guest_staying": []})
+            opener.open.side_effect = [page([{"id": LISTING}]), page([]), page([]), page([], last=5),
+                                       page([], last=5)]
+            self.assertEqual(fetch_host_operations("fixture-token", TODAY, now=now), {"guest_ops": []})
+
+    def test_host_messages_project_only_recent_valid_latest_guest_rows(self):
+        now = datetime(2026, 10, 31, 23, tzinfo=timezone.utc)
+        ids = [f"10000000-0000-4000-8000-{i:012}" for i in range(10)]
+        candidates = [
+            stay(identity, "2026-10-31", "2026-11-01", status="booking",
+                 last_message_at=f"2026-10-31T21:{i:02}:00Z", platform="homeaway",
+                 guest={"full_name": "Ada Example", "phone": "unnecessary"},
+                 properties=[{"id": LISTING, "name": "Public listing title"}])
+            for i, identity in enumerate(ids)
+        ]
+
+        def reply(i, sides):
+            return io.BytesIO(json.dumps({"data": [
+                {"reservation_id": ids[i], "sender_type": side, "created_at": stamp,
+                 "body": "This fixture must never appear in output.", "attachments": [{"url": "https://contact.invalid/"}]}
+                for side, stamp in sides
+            ]}).encode())
+
+        with patch("flightwall.guest_operations.build_opener") as build:
+            opener = build.return_value
+            opener.open.side_effect = [
+                page([{"id": LISTING, "name": "1C"}]), page([]), page([]), page([]), page(candidates),
+                reply(9, [("guest", "2026-10-31T21:08:00Z"), ("host", "2026-10-31T21:09:00Z")]),
+                reply(8, [("guest", "2026-10-31T21:08:00Z"), ("host", "2026-10-31T21:02:00Z")]),
+                reply(0, [("guest", "2026-10-31T21:10:00Z")]),  # wrong reservation
+                reply(6, [("guest", "2026-10-31T21:02:00Z")]),  # incomplete history
+                reply(5, [("other", "2026-10-31T21:05:00Z")]),  # unknown direction
+                reply(4, [("host", "2026-10-31T21:05:00Z"), ("guest", "2026-10-31T21:04:00Z")]),
+                reply(3, [("host", "2026-10-31T21:05:00Z"), ("guest", "2026-10-31T21:04:00Z")]),
+                reply(2, [("host", "2026-10-31T21:05:00Z"), ("guest", "2026-10-31T21:04:00Z")]),
+            ]
+            result = fetch_host_operations("fixture-token", TODAY, now=now)
+        self.assertEqual(result, {"guest_ops": [], "guest_staying": [], "guest_messages": [
+            {"date": "2026-10-31", "kind": "pending", "guest": "Ada Example", "listing": "1C", "platform": "vrbo"}
+        ]})
+        requests = [call.args[0] for call in opener.open.call_args_list]
+        self.assertEqual(parse_qs(urlsplit(requests[4].full_url).query)["last_message_at"],
+                         ["2026-10-24 23:00:00"])
+        self.assertEqual([urlsplit(request.full_url).path for request in requests[5:]],
+                         [f"/v2/reservations/{identity}/messages" for identity in reversed(ids[2:])])

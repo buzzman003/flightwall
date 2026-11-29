@@ -18,9 +18,12 @@ HOME_BRIEFING_VIEWS = {
     "home_headlines": ("headlines", "home_briefing_enabled"),
     "home_events": ("events", "home_briefing_enabled"),
     "guest_ops": ("guest_ops", "guest_ops_enabled"),
+    "guest_staying": ("guest_staying", "guest_ops_details_enabled"),
+    "guest_messages": ("guest_messages", "guest_ops_details_enabled"),
 }
 HEADLINES_PER_PAGE = 2
 MAX_HEADLINES = 6
+GUEST_ROWS_PER_PAGE = 4
 
 
 def _time(value):
@@ -71,6 +74,19 @@ def home_briefing_sections(status, config, now):
     if seen is None or type(ttl) is not int or not -300 <= (now - seen).total_seconds() < ttl * 60:
         return {}
     fresh = visible_sections(payload, now, config.get("timezone", "UTC"))
+    if config.get("guest_ops_details_enabled") is not True:
+        if fresh.get("guest_ops", {}).get("detail") is True:
+            fresh.pop("guest_ops", None)
+        fresh.pop("guest_staying", None)
+        fresh.pop("guest_messages", None)
+    if config.get("guest_ops_enabled") is not True:
+        for section in ("guest_ops", "guest_staying", "guest_messages"):
+            fresh.pop(section, None)
+    if "guest_messages" in fresh and config.get("guest_ops_support_mail_enabled") is not True:
+        messages = fresh["guest_messages"]
+        messages["rows"] = [row for row in messages["rows"] if row.get("source") != "airbnb_mail"]
+        if not messages["rows"]:
+            fresh.pop("guest_messages")
     return {section: fresh[section] for section, flag in HOME_BRIEFING_VIEWS.values()
             if config.get(flag) is True and section in fresh}
 
@@ -457,6 +473,10 @@ def build_rotation(status, config, now=None):
         if view == "home_headlines":
             count = min(len(briefing[section]["rows"]), MAX_HEADLINES)
             for page in range(math.ceil(count / HEADLINES_PER_PAGE)):
+                add(view, f"{view}:{page}", briefing_page=page)
+        elif briefing[section].get("detail") is True:
+            count = len(briefing[section]["rows"])
+            for page in range(max(1, math.ceil(count / GUEST_ROWS_PER_PAGE))):
                 add(view, f"{view}:{page}", briefing_page=page)
         else:
             add(view)

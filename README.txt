@@ -1,3 +1,12 @@
+FLIGHT WALL 0.4.40 — HOST BRIEFING
+
+Guest Operations can show today's and tomorrow's check-ins and check-outs,
+with the guest name, listing and booking platform supplied by Hospitable.
+A separate card shows scheduled stays with first names and listings. Guest Messages only appears when
+the available sources identify a message that may need attention. A local
+opt-in enables detailed cards while Chris is Home and Guest mode is off.
+See docs/CLI.txt for the options and docs/ALEXA-SETUP.txt for voice commands.
+
 FLIGHT WALL 0.4.39 — HOME BRIEFING
 
 With a fresh Home report for Chris, Flight Wall can rotate dated NPR and BBC

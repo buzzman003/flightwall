@@ -196,18 +196,21 @@ def _clock(draw, state, now):
         _text(draw, (353, 12), "DEMO", AMBER)
 
 
-def _header(draw, state, now, page, *, page_scale=1, page_tracking=0, page_color=CYAN):
-    for row in range(3):
-        for col in range(3):
-            draw.rectangle((15 + col * 4, 10 + row * 4, 16 + col * 4, 11 + row * 4), fill=AMBER if row + col == 2 else CYAN)
-    _text(draw, (35, 10), "FLIGHTWALL", WHITE, 2)
-    _clock(draw, state, now)
+def _header(draw, state, now, page, *, page_scale=1, page_tracking=0, page_color=CYAN, compact=False):
+    if not compact:
+        for row in range(3):
+            for col in range(3):
+                draw.rectangle((15 + col * 4, 10 + row * 4, 16 + col * 4, 11 + row * 4), fill=AMBER if row + col == 2 else CYAN)
+        _text(draw, (35, 10), "FLIGHTWALL", WHITE, 2)
+        _clock(draw, state, now)
+    notice_x = 497 if compact else 250
+    notice_align = "right" if compact else "center"
     if state.get("rotation_paused") is True:
-        _text(draw, (250, 13), "PAUSED", AMBER, align="center", max_width=130)
+        _text(draw, (notice_x, 13), "PAUSED", AMBER, align=notice_align, max_width=130)
     elif type(state.get("rotation_hold_seconds")) is int and state["rotation_hold_seconds"] > 0:
-        _text(draw, (250, 13), f"DELAY {state['rotation_hold_seconds']}S", CYAN, align="center", max_width=130)
+        _text(draw, (notice_x, 13), f"DELAY {state['rotation_hold_seconds']}S", CYAN, align=notice_align, max_width=130)
     draw.line((14, 31, 497, 31), fill=LINE)
-    _text(draw, (15, 40), page, page_color, page_scale, tracking=page_tracking)
+    _text(draw, (15, 10 if compact else 40), page, page_color, page_scale, tracking=page_tracking)
 
 
 def deck_footer_width(state):
@@ -224,10 +227,9 @@ def _footer(draw, state, view, now, tz, personal_item=None):
         status, color = ("SCHEDULE UNAVAILABLE / UNKNOWN IS NOT AWAY", AMBER) if outlook.get("stale", True) else ("FAMILY PLAN / CALENDAR SCHEDULE", MUTED)
     elif view == "today_activities":
         status, color = "FAMILY CALENDAR / LOCAL TIME", MUTED
-    elif view in {"chris_agenda", "visit_activity", "couple_photos", "home_headlines", "home_events"}:
+    elif view in {"chris_agenda", "visit_activity", "couple_photos", "home_headlines", "home_events",
+                  "guest_ops", "guest_staying", "guest_messages"}:
         status, color = "", MUTED
-    elif view == "guest_ops":
-        status, color = "HOSPITABLE / SCHEDULED", MUTED
     elif view == "flight_watch":
         card = _selected_card(state, "flight_watch") or {}
         status, color = "PUBLIC REQUEST / " + str(card.get("date") or "DATE UNKNOWN")[:10], MUTED
@@ -1322,13 +1324,90 @@ def _visit_activity(draw, state, config, now):
     return True
 
 
+_GUEST_TITLES = {"guest_ops": "GUEST OPERATIONS", "guest_staying": "CURRENTLY STAYING",
+                 "guest_messages": "GUEST MESSAGES"}
+
+
+def _guest_briefing(draw, view, state, config, now, rows):
+    from .household_policy import GUEST_ROWS_PER_PAGE
+
+    today = now.astimezone(_tz(config)).date()
+    if view == "guest_ops" and rows and "arrivals" in rows[0]:
+        # Older installations may still have a private counts-only snapshot.
+        _header(draw, state, now, _GUEST_TITLES[view], page_scale=2, compact=True)
+        _text(draw, (264, 52), "ARRIVALS", CYAN, align="center")
+        _text(draw, (416, 52), "DEPARTURES", CYAN, align="center")
+        for index, row in enumerate(sorted(rows, key=lambda item: item["date"])[:4]):
+            y = 67 + 39 * index
+            scheduled = date.fromisoformat(row["date"])
+            label = "TODAY" if scheduled == today else scheduled.strftime("%a").upper()
+            draw.rectangle((15, y, 497, y + 34), fill=PANEL, outline=CYAN if scheduled == today else LINE)
+            _text(draw, (24, y + 13), label + " " + scheduled.strftime("%m/%d"), WHITE)
+            _text(draw, (264, y + 10), str(row["arrivals"]), WHITE, 2, align="center")
+            _text(draw, (416, y + 10), str(row["departures"]), WHITE, 2, align="center")
+        return True
+
+    page = state.get("briefing_page", 0)
+    pages = max(1, math.ceil(len(rows) / GUEST_ROWS_PER_PAGE))
+    if type(page) is not int or not 0 <= page < pages or (not rows and view == "guest_messages"):
+        return False
+    _header(draw, state, now, _GUEST_TITLES[view], page_scale=2, compact=True)
+    if not rows:
+        summary, period = (("NO ARRIVALS OR DEPARTURES", "TODAY OR TOMORROW") if view == "guest_ops"
+                           else ("NO SCHEDULED STAYS", "CURRENT CHECK-IN WINDOW"))
+        _text(draw, (256, 111), summary, WHITE, 2, align="center")
+        _text(draw, (256, 135), period, MUTED, align="center")
+        return True
+    page_label = f"{page + 1} / {pages}" if pages > 1 else ""
+    label = " / ".join(part for part in ("SCHEDULED" if view == "guest_staying" else "", page_label) if part)
+    if label:
+        _text(draw, (497, 36), label, MUTED, align="right")
+
+    start = page * GUEST_ROWS_PER_PAGE
+    for index, row in enumerate(rows[start:start + GUEST_ROWS_PER_PAGE]):
+        y = 48 + 45 * index
+        platform = row.get("platform") or "-"
+        if platform == "booking":
+            platform = "BOOKING.COM"
+        guest = row.get("guest") or "GUEST NAME UNAVAILABLE"
+        listing = row.get("listing") or "LISTING UNAVAILABLE"
+        if view == "guest_ops":
+            arrival = row["kind"] == "arrival"
+            action, accent = ("CHECK-IN", GREEN) if arrival else ("CHECK-OUT", AMBER)
+        elif view == "guest_staying":
+            action, accent = "CHECKS OUT", CYAN
+        elif row["kind"] == "support":
+            action, accent = "AIRBNB SUPPORT", AMBER
+            count = row.get("count")
+            guest = f"{count} UNREAD UPDATES" if type(count) is int and count > 1 else "UNREAD UPDATE"
+            listing = "CHECK YOUR AIRBNB SUPPORT INBOX"
+        else:
+            action, accent = "NEEDS REPLY", CYAN
+        scheduled = date.fromisoformat(row["date"])
+        day = {today: "TODAY", today + timedelta(days=1): "TOMORROW"}.get(scheduled, scheduled.strftime("%a"))
+        draw.rectangle((15, y, 497, y + 40), fill=PANEL, outline=LINE)
+        draw.line((125, y + 1, 125, y + 39), fill=LINE)
+        _text(draw, (24, y + 8), action, accent, max_width=93)
+        _text(draw, (24, y + 26), day + " " + scheduled.strftime("%m/%d"), MUTED, max_width=93)
+        name_scale = 2 if _width(guest, 2) <= 256 else 1
+        _text(draw, (138, y + (6 if name_scale == 2 else 9)), guest, WHITE, name_scale, max_width=256)
+        _text(draw, (138, y + 26), listing, WHITE, max_width=348)
+        draw.rectangle((405, y + 6, 488, y + 18), outline=LINE)
+        _text(draw, (447, y + 9), platform, CYAN, align="center", max_width=75)
+    return True
+
+
 def _home_briefing(draw, view, state, config, now):
     from .household_policy import HEADLINES_PER_PAGE, HOME_BRIEFING_VIEWS, MAX_HEADLINES, home_briefing_sections
 
     section = home_briefing_sections(state, config, now).get(HOME_BRIEFING_VIEWS[view][0])
-    if not section or not section["rows"]:
+    if not section:
         return False
     rows = section["rows"]
+    if view in _GUEST_TITLES:
+        return _guest_briefing(draw, view, state, config, now, rows)
+    if not rows:
+        return False
     if view == "home_headlines":
         page = state.get("briefing_page", 0)
         count = min(len(rows), MAX_HEADLINES)
@@ -1352,19 +1431,6 @@ def _home_briefing(draw, view, state, config, now):
             _text(draw, (65, y + 20), scheduled.strftime("%m/%d"), WHITE, align="center")
             _draw_title(draw, row["title"], (119, y + 3), 366, 23, scales=(2, 1))
             _text(draw, (119, y + 25), row["source"], MUTED, max_width=366)
-    else:
-        _header(draw, state, now, "GUEST OPERATIONS", page_scale=2)
-        _text(draw, (264, 72), "ARRIVALS", CYAN, align="center")
-        _text(draw, (416, 72), "DEPARTURES", CYAN, align="center")
-        today = now.astimezone(_tz(config)).date()
-        for index, row in enumerate(sorted(rows, key=lambda item: item["date"])[:4]):
-            y = 89 + 32 * index
-            scheduled = date.fromisoformat(row["date"])
-            label = "TODAY" if scheduled == today else scheduled.strftime("%a").upper()
-            draw.rectangle((15, y, 497, y + 28), fill=PANEL, outline=CYAN if scheduled == today else LINE)
-            _text(draw, (23, y + 8), label + " " + scheduled.strftime("%m/%d"), WHITE)
-            _text(draw, (264, y + 7), str(row["arrivals"]), WHITE, 2, align="center")
-            _text(draw, (416, y + 7), str(row["departures"]), WHITE, 2, align="center")
     return True
 
 
@@ -1625,7 +1691,7 @@ def render_frame(state, config, size=BASE_SIZE):
             view = "home"
             state = dict(state, view="home")
             _home(draw, state, config, now)
-    elif view in {"home_headlines", "home_events", "guest_ops"}:
+    elif view in {"home_headlines", "home_events", *_GUEST_TITLES}:
         if not _home_briefing(draw, view, state, config, now):
             view = "home"
             state = dict(state, view="home")

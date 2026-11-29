@@ -31,6 +31,7 @@ WELCOME = "Flight Wall. What would you like?"
 HELP = ("You can say, start a pasta timer for five minutes, list timers, or cancel the pasta timer. "
         "For an appointment, say, add a dentist appointment on Friday at nine A.M. "
         "To watch a public flight, say, track Delta flight one twenty three on Friday. "
+        "Say read the headlines or guest operations for the latest briefing. "
         "Say shopping list to show it, add olives, or remove olives. Clear shopping list asks for confirmation. "
         "I confirm appointments and flight requests before saving. For dinner instructions, say dinner help.")
 DINNER_HELP = ("Say, set dinner card to chicken teriyaki. "
@@ -38,6 +39,13 @@ DINNER_HELP = ("Say, set dinner card to chicken teriyaki. "
 DINNER_DAY_INTENTS = {"AddDinnerTodayIntent": 0, "AddDinnerTomorrowIntent": 1}
 DINNER_TEXT_SLOTS = {"AddDinnerIntent": "Meal", **dict.fromkeys(DINNER_DAY_INTENTS, "Meal"),
                      "SetDinnerSidesIntent": "Sides", "SetDinnerReadyTimeIntent": "ReadyTime"}
+BRIEFING_INTENTS = {
+    "ReadHeadlinesIntent": ("headlines",),
+    "ReadGuestOperationsIntent": ("guest_ops",),
+    "ReadHostBriefingIntent": ("guest_ops", "headlines"),
+}
+HEADLINE_SOURCES = {"NPR", "BBC News"}
+MAX_SPOKEN_HEADLINES = 3
 DINNER_CANCEL_PHRASES = {"cancel", "cancel that", "cancel dinner", "cancel the dinner", "stop",
                          "stop dinner", "never mind", "nevermind"}
 DINNER_SKIP_PHRASES = {"skip", "skip that", "no", "none", "skip the sides", "no sides",
@@ -92,11 +100,11 @@ class BoardClient:
         self.opener = build_opener(_NoRedirect())
 
     def _request(self, path, payload=None):
-        if path not in ("/api/v1/voice-context", "/api/v1/personal-items", "/api/v1/timers",
+        if path not in ("/api/v1/voice-context", "/api/v1/voice-briefing", "/api/v1/personal-items", "/api/v1/timers",
                         "/api/v1/timers/cancel", "/api/v1/flight-watches", "/api/v1/shopping-list",
                         "/api/v1/shopping-list/add", "/api/v1/shopping-list/remove",
                         "/api/v1/shopping-list/clear", "/api/v1/shopping-list/show",
-                        "/api/v1/dinner-options/select"):
+                        "/api/v1/dinner-options/select") or (path == "/api/v1/voice-briefing" and payload is not None):
             raise BoardError(retryable=False)
         data = None if payload is None else json.dumps(payload, separators=(",", ":")).encode("utf-8")
         request = Request(self.base + path, data=data, headers={
@@ -170,6 +178,9 @@ class BoardClient:
                    if flag in context},
                 **({"dinner_options_date": option_date, "dinner_options_generation": generation}
                    if option_date is not None else {})}
+
+    def briefing(self):
+        return self._request("/api/v1/voice-briefing")
 
     def save(self, payload):
         result = self._request("/api/v1/personal-items", payload)
@@ -434,6 +445,64 @@ def _speech(text, pending=None, *, end=False, reprompt=None):
 def _complete(text):
     """One ordinary follow-up opportunity; Alexa controls its listening timeout."""
     return _speech(text.rstrip() + " Anything else?", reprompt="Anything else? Say no to finish.")
+
+
+def _headline_briefing(rows):
+    sentences = []
+    if not isinstance(rows, list):
+        return sentences
+    for row in rows[:MAX_SPOKEN_HEADLINES]:
+        if not isinstance(row, dict):
+            continue
+        source = row.get("source")
+        title = row.get("title")
+        if (not isinstance(source, str) or source not in HEADLINE_SOURCES
+                or not isinstance(title, str) or not title.strip() or len(title) > MAX_TITLE
+                or not title.isprintable()):
+            continue
+        sentence = f"From {source}, {title.strip()}"
+        sentences.append(sentence if sentence.endswith((".", "!", "?")) else sentence + ".")
+    return sentences
+
+
+def _count_words(count, singular, plural):
+    return f"{count} {singular if count == 1 else plural}"
+
+
+def _guest_operations_briefing(section):
+    sentences = []
+    if not isinstance(section, dict):
+        return sentences
+    for day in ("today", "tomorrow"):
+        row = section.get(day)
+        if not isinstance(row, dict):
+            continue
+        arrivals, departures = row.get("arrivals"), row.get("departures")
+        if all(type(count) is int and 0 <= count <= 1000 for count in (arrivals, departures)):
+            check_ins = _count_words(arrivals, "check-in", "check-ins")
+            check_outs = _count_words(departures, "check-out", "check-outs")
+            sentences.append(f"{day.capitalize()}, {check_ins} and {check_outs} are scheduled.")
+    staying = section.get("staying")
+    if type(staying) is int and 0 <= staying <= 1000:
+        stays = _count_words(staying, "current guest stay", "current guest stays")
+        sentences.append(f"The schedule shows {stays}.")
+    return sentences
+
+
+def _read_briefing(client, sections):
+    try:
+        briefing = client.briefing()
+    except BoardError:
+        return _complete("I could not reach the Flight Wall briefing. Try again in a moment.")
+    sentences = []
+    for section in sections:
+        if section == "headlines":
+            sentences.extend(_headline_briefing(briefing.get(section))
+                             or ["Flight Wall has no current headlines available."])
+        else:
+            sentences.extend(_guest_operations_briefing(briefing.get(section))
+                             or ["Guest operations are unavailable right now."])
+    return _complete(" ".join(sentences))
 
 
 def _elicit_dinner(pending, slot, prompt):
@@ -1099,6 +1168,8 @@ def lambda_handler(event, lambda_context):
         if name == "AMAZON.YesIntent" and not pending:
             return _speech("There is no request waiting for confirmation. What would you like?")
         client = BoardClient()
+        if name in BRIEFING_INTENTS:
+            return _read_briefing(client, BRIEFING_INTENTS[name])
         if name in {"ShowShoppingListIntent", "ReadShoppingListIntent", "AddShoppingItemIntent",
                     "RemoveShoppingItemIntent", "ClearShoppingListIntent"}:
             return _shopping_dialog(client, name, values, pending, request)

@@ -1,3 +1,14 @@
+0.4.40 HOST BRIEFING
+
+Verify the two-day movement cards, scheduled stays and message alerts against
+the real Hospitable account while Chris Home. Verify they leave the rotation
+on Away, expiry, Guest mode and backend outage, including while paused.
+Sign and activate the native release before testing the matching Alexa model
+and Lambda. Check the real Echo separately from an intent or simulator test.
+Airbnb Support alerts require the existing Chris read-only Gmail connection
+and a supported unread Airbnb Support notice. The notification shows a date
+only and depends on what Airbnb delivers to that mailbox.
+
 0.4.39 HOME BRIEFING
 
 Public-source checks covered NPR and BBC RSS and the official Destin and Fort

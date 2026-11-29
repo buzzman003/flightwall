@@ -381,6 +381,20 @@
           "samples": ["read the shopping list", "what is on the shopping list", "what is on my list"]
         },
         {
+          "name": "ReadHeadlinesIntent",
+          "samples": ["read the headlines", "what are the headlines", "read today's news",
+                      "read the news headlines", "give me the news headlines"]
+        },
+        {
+          "name": "ReadGuestOperationsIntent",
+          "samples": ["guest operations", "read guest operations", "guest check ins and check outs",
+                      "read the check in and check out schedule", "tell me about guest arrivals and departures"]
+        },
+        {
+          "name": "ReadHostBriefingIntent",
+          "samples": ["host briefing", "read my host briefing", "give me the host briefing"]
+        },
+        {
           "name": "AddShoppingItemIntent",
           "slots": [{"name": "Item", "type": "AMAZON.SearchQuery"}],
           "samples": ["add {Item}", "add {Item} to the list", "add {Item} to the shopping list",

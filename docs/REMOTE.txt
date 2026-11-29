@@ -49,10 +49,13 @@ disabled until alexa_enabled is set locally. Never give the Alexa Lambda functio
 your administrator control token. The Alexa token can use only these routes:
 
     GET  /api/v1/voice-context
+    GET  /api/v1/voice-briefing
     POST /api/v1/personal-items
     POST /api/v1/personal-items/cancel
 
 Voice context contains only the display timezone and appointment/dinner defaults.
+Voice briefing contains public headlines and rental counts while Chris is Home.
+The voice credential cannot retrieve any guest names, listings or messages.
 This token cannot read your flight roster, change settings, refresh Google, check
 updates or call MCP. The existing administrator token can use personal-card
 routes for your own maintenance. Alexa does not gain Google Calendar write access.

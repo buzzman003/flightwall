@@ -443,6 +443,76 @@ class AlexaHttpBoundaryTests(unittest.TestCase):
             self.assertEqual(request.get_method(), "GET")
             self.assertEqual(opener.return_value.open.call_args.kwargs["timeout"], 2.5)
 
+    def test_host_briefing_speaks_only_aggregate_counts_and_bounded_public_headlines(self):
+        briefing = {
+            "headlines": [
+                {"source": "NPR", "title": "Synthetic news one"},
+                {"source": "BBC News", "title": "Synthetic news two", "guest": "hidden visitor"},
+                {"source": "NPR", "title": "Synthetic news three!"},
+                {"source": "NPR", "title": "Synthetic news four"},
+            ],
+            "guest_ops": {
+                "today": {"arrivals": 1, "departures": 0, "guest": "hidden visitor"},
+                "tomorrow": {"arrivals": 0, "departures": 2, "listing": "hidden listing"},
+                "staying": 3,
+                "messages": ["hidden message"],
+            },
+        }
+        path = "https://board.example.test/api/v1/voice-briefing"
+        with patch.object(alexa, "build_opener") as opener:
+            opener.return_value.open.return_value = Response(json.dumps(briefing).encode(), path)
+            result = alexa.lambda_handler(event("ReadHostBriefingIntent"), None)
+        self.assertEqual(result["response"]["outputSpeech"]["type"], "PlainText")
+        self.assertIn("Today, 1 check-in and 0 check-outs", speech(result))
+        self.assertIn("Tomorrow, 0 check-ins and 2 check-outs", speech(result))
+        self.assertIn("3 current guest stays", speech(result))
+        self.assertIn("From NPR, Synthetic news one.", speech(result))
+        self.assertIn("From BBC News, Synthetic news two.", speech(result))
+        self.assertIn("Synthetic news three!", speech(result))
+        self.assertNotIn("Synthetic news four", speech(result))
+        self.assertNotIn("hidden ", json.dumps(result))
+        opener.return_value.open.assert_called_once()
+        request = opener.return_value.open.call_args.args[0]
+        self.assertEqual(request.full_url, path)
+        self.assertEqual(request.get_method(), "GET")
+        self.assertIsNone(request.data)
+        self.assertEqual(request.get_header("Authorization"), "Bearer " + os.environ["FLIGHTWALL_ALEXA_TOKEN"])
+
+    def test_briefing_commands_keep_unrequested_sections_out_and_skip_malformed_data(self):
+        briefing = {"headlines": [{"source": "NPR", "title": "Synthetic news"},
+                                  {"source": "Non-news source", "title": "hidden content"}],
+                    "guest_ops": {"today": {"arrivals": 0, "departures": 0},
+                                  "tomorrow": {"arrivals": False, "departures": 4},
+                                  "staying": "hidden count"}}
+        path = "https://board.example.test/api/v1/voice-briefing"
+        with patch.object(alexa, "build_opener") as opener:
+            opener.return_value.open.side_effect = lambda *args, **kwargs: Response(json.dumps(briefing).encode(), path)
+            headlines = speech(alexa.lambda_handler(event("ReadHeadlinesIntent"), None))
+            guests = speech(alexa.lambda_handler(event("ReadGuestOperationsIntent"), None))
+        self.assertIn("Synthetic news", headlines)
+        self.assertNotIn("check-in", headlines)
+        self.assertIn("Today, 0 check-ins and 0 check-outs", guests)
+        for unexpected in ("Synthetic news", "Tomorrow", "hidden", "current guest stay"):
+            self.assertNotIn(unexpected, guests)
+        self.assertNotIn("hidden", headlines)
+
+    def test_missing_and_uncertain_briefing_returns_a_generic_read_only_response(self):
+        path = "https://board.example.test/api/v1/voice-briefing"
+        with patch.object(alexa, "build_opener") as opener:
+            opener.return_value.open.return_value = Response(b"{}", path)
+            result = speech(alexa.lambda_handler(event("ReadHostBriefingIntent"), None))
+            self.assertIn("Guest operations are unavailable", result)
+            self.assertIn("no current headlines", result)
+            self.assertNotIn("0 check-ins", result)
+            opener.return_value.open.side_effect = OSError("private failure detail")
+            failure = speech(alexa.lambda_handler(event("ReadGuestOperationsIntent"), None))
+            self.assertIn("Try again in a moment", failure)
+            self.assertNotIn("private", failure)
+            opener.return_value.open.reset_mock()
+            with self.assertRaises(alexa.BoardError):
+                alexa.BoardClient()._request("/api/v1/voice-briefing", {})
+            opener.return_value.open.assert_not_called()
+
     def test_idempotent_created_false_response_is_accepted(self):
         with patch.object(alexa, "build_opener") as opener:
             opener.return_value.open.return_value = Response(b'{"created":false,"item":{"id":"existing"}}', "https://board.example.test/api/v1/personal-items")
