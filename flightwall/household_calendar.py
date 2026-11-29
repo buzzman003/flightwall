@@ -527,6 +527,33 @@ def _apply_custody_trips(kids, outlook, intervals, cached, rules, scope, now, zo
         outlook["stale"] = True
 
 
+def _confirm_kids_home_today(path, binding, kids, outlook, now, zone):
+    """Apply an owner-confirmed local date while its bound calendar is fresh."""
+    if kids.get("stale") is not False or outlook.get("stale") is not False:
+        return
+    try:
+        if path.is_symlink():
+            return
+        with path.open("rb") as stream:
+            raw = stream.read(257)
+        day = now.astimezone(zone).date()
+        if len(raw) > 256 or json.loads(raw) != {"day": day.isoformat(), "binding": binding}:
+            return
+        start = _midnight(day.isoformat(), zone.key)
+        end = _midnight((day + timedelta(days=1)).isoformat(), zone.key)
+        if start is None or end is None or not start <= now < end:
+            return
+    except (OSError, ValueError, RecursionError, OverflowError):
+        return
+    row = next((row for row in outlook["days"] if row["date"] == day.isoformat()), None)
+    if row is None:
+        return
+    kids.update(state="home", parent="Mom", until=_iso(end), error=None)
+    state = {"state": "home", "start": _iso(start), "end": _iso(end)}
+    row.update(state="home", segments=[state])
+    outlook.get("custody_trip_days", {}).pop(day.isoformat(), None)
+
+
 def _merge_flights(snapshots):
     flights = []
     for snapshot in snapshots:
@@ -572,6 +599,7 @@ class HouseholdCalendars:
         self.path = self.data_dir / "household-calendars.json"
         self.agenda_path = self.data_dir / "family-agenda.json"
         self.trip_rules_path = self.data_dir / "custody-travel.json"
+        self.kids_home_date_path = self.data_dir / "kids-home-date.json"
         self.lock = threading.RLock()
         self._migrate_chris()
 
@@ -821,10 +849,14 @@ class HouseholdCalendars:
                                   failed=bool(family.get("error") or not config.get("family_calendar_id")))
         if kids["enabled"]:
             rules = _custody_trip_rules(self.trip_rules_path, config)
+            zone = ZoneInfo(config.get("timezone", "UTC"))
             _apply_custody_trips(kids, outlook, family.get("intervals", []), family.get("custody_trips"),
-                                 rules, family.get("custody_trip_scope"), now, ZoneInfo(config.get("timezone", "UTC")))
+                                 rules, family.get("custody_trip_scope"), now, zone)
             if config.get("guest_mode") or config.get("demo"):
                 outlook.pop("custody_trip_days", None)
+            else:
+                _confirm_kids_home_today(self.kids_home_date_path, self._family_binding(config), kids, outlook,
+                                         now, zone)
         if outlook.get("stale") is False and config.get("kids_filter_enabled") is True and not config.get("guest_mode"):
             children, activities, agenda_policy = _agenda_preferences(self.agenda_path)
             activity_sync = family.get("activity_last_sync")

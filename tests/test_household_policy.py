@@ -3,6 +3,7 @@ from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 import unittest
 
+from flightwall.config import DEFAULTS
 from flightwall.household_policy import build_rotation, card_visible, filter_personal_items, household_context
 
 
@@ -28,6 +29,55 @@ def card_fixture(**extra):
     return {"id": "fictional-card", "title": "Fictional card for testing", "body": "Test metadata only.",
             "source": "Example source", "source_url": "https://example.org/article",
             "published_at": (NOW - timedelta(days=1)).isoformat(), "observed_at": NOW.isoformat(), **extra}
+
+
+def test_host_pages_stay_together_and_events_follow_all_agenda_pages():
+    config = DEFAULTS | {"demo": False, "timezone": "UTC", "presence_enabled": True,
+                         "home_briefing_enabled": True, "guest_ops_enabled": True,
+                         "guest_ops_details_enabled": True, "guest_ops_summary_enabled": True,
+                         "kids_filter_enabled": True}
+    now_iso = NOW.isoformat()
+    today = NOW.date().isoformat()
+    tomorrow = (NOW.date() + timedelta(days=1)).isoformat()
+    detail = {"detail": True, "day": today, "synced": now_iso}
+    briefing = {
+        "headlines": {"synced": now_iso, "rows": [
+            {"date": today, "title": f"Headline {i}", "source": "Test News"} for i in range(3)]},
+        "events": {"synced": now_iso, "rows": [
+            {"date": tomorrow, "title": "Concert", "source": "City Events"}]},
+        "guest_ops": detail | {"rows": [
+            {"date": tomorrow, "kind": "arrival", "listing": f"Unit {i}"} for i in range(5)]},
+        "guest_staying": detail | {"rows": [
+            {"date": tomorrow, "guest": f"Guest {i}", "listing": f"Unit {i}"} for i in range(5)]},
+        "guest_messages": detail | {"rows": [
+            {"date": today, "kind": "pending", "guest": f"Guest {i}"} for i in range(5)]},
+    }
+    status = status_fixture() | {"backend_available": True, "home_briefing": briefing,
+                                "presence": {"chris": person("home") | {"last_seen": now_iso}}}
+    host = ["guest_summary", "guest_ops:0", "guest_ops:1", "guest_staying:0",
+            "guest_staying:1", "guest_messages:0", "guest_messages:1", "guest_messages:2"]
+
+    for offset in (0, 1):
+        start = NOW + timedelta(hours=1, days=offset)
+        status["custody_outlook"] = {
+            "stale": False, "last_sync": now_iso, "activity_last_sync": now_iso,
+            "activity_dates": [today, tomorrow], "days": [{"date": today}],
+            "activities": [{"title": f"Activity {i}", "start": start.isoformat(),
+                            "end": (start + timedelta(hours=1)).isoformat()} for i in range(7)],
+        }
+        keys = [entry["key"] for entry in build_rotation(status, config, NOW)]
+        first_host = keys.index(host[0])
+        assert keys[first_host:first_host + len(host)] == host
+        assert keys[first_host + len(host):first_host + len(host) + 2] == ["home_headlines:0", "home_headlines:1"]
+        first_activity = keys.index("today_activities:0")
+        assert keys[first_activity:first_activity + 3] == [
+            "today_activities:0", "today_activities:1", "home_events"]
+
+    briefing["guest_staying"]["rows"] = []
+    status.pop("custody_outlook")
+    keys = [entry["key"] for entry in build_rotation(status, config, NOW)]
+    assert not any(key.startswith("guest_staying") for key in keys)
+    assert "home_events" in keys
 
 
 class HouseholdPolicyTests(unittest.TestCase):

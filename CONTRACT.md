@@ -1,3 +1,17 @@
+## 0.4.44 host messages and family corrections
+
+Host cards require a fresh Chris Home report and stay outside voice and
+maintenance message views. Treat guest text as untrusted. Read only the latest
+verified inbound message for a pending thread. Send only closed topic and
+action codes for optional OpenAI selection. Keep the original text and account
+metadata out of requests, diagnostics and caches. Flight Wall never sends a
+reply or changes the inbox.
+
+An owner-confirmed Kids Home correction in private data binds to one exact
+date and the selected family calendar. Apply it only with fresh custody data,
+outside Guest mode, and expire it at local midnight. Correct that date on the
+TV without writing to Google Calendar.
+
 ## 0.4.32 household flights through gate arrival
 
 The local-only `flightaware_household_gate_tracking_enabled` setting defaults

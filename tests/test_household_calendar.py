@@ -13,6 +13,7 @@ from unittest.mock import patch
 from flightwall.calendar_client import CalendarClient, CalendarError, SCOPES
 from flightwall.config import private_json
 from flightwall.household_calendar import HouseholdCalendars, kids_snapshot, parse_kids_activities, parse_kids_events, parse_labelled_layovers
+from flightwall.household_policy import pending_dinner
 
 
 UTC = timezone.utc
@@ -440,6 +441,50 @@ class HouseholdManagerTests(unittest.TestCase):
             result = self.manager.sync()
             self.assertEqual(set(result["custody_outlook"]["custody_trip_days"]), {"2026-10-23", "2026-10-24"})
             self.assertEqual(result["kids"]["state"], "unknown")
+
+    def test_owner_correction_restores_only_its_fresh_calendar_day(self):
+        correction = self.root / "kids-home-date.json"
+        private_json(correction, {"day": "2026-10-22", "binding": self.manager._family_binding(self.config)})
+        private_json(self.manager.trip_rules_path, {"profile": "chris", "calendar_id": "family-shared",
+                     "rules": [{"title": "Cove weekend", "parent": "Mom", "place": "Cove"}]})
+
+        def load(client, path, parameters):
+            if "family-shared" in path:
+                return {"timeZone": "America/Chicago",
+                        "items": [all_day("Cove weekend", "2026-10-22", "2026-10-24")]}
+            if "family-different" in path:
+                return {"timeZone": "America/Chicago", "items": [all_day("Dad")]}
+            return self.api(client, path, parameters)
+
+        with patch.object(CalendarClient, "_api", autospec=True, side_effect=load):
+            corrected = self.manager.sync()
+            kids, outlook = corrected["kids"], corrected["custody_outlook"]
+            self.assertEqual((kids["state"], kids["parent"]), ("home", "Mom"))
+            self.assertEqual(dt(kids["until"]), dt("2026-10-23T05:00:00Z"))
+            self.assertEqual(outlook["days"][0]["state"], "home")
+            self.assertEqual(outlook["custody_trip_days"], {"2026-10-23": {"parent": "Mom", "place": "Cove"}})
+            self.assertTrue(pending_dinner(corrected, self.config, self.now)["snack_only"])
+
+            self.now += timedelta(minutes=31)
+            stale = self.manager.status()
+            self.assertEqual(stale["kids"]["state"], "unknown")
+            self.assertTrue(stale["custody_outlook"]["stale"])
+            self.assertIsNone(pending_dinner(stale, self.config, self.now))
+
+            self.now = dt("2026-10-23T04:59:00Z")
+            self.assertEqual(self.manager.sync()["kids"]["state"], "home")
+            self.now += timedelta(minutes=1)
+            expired = self.manager.sync()
+            self.assertEqual(expired["kids"]["state"], "unknown")
+            self.assertEqual(expired["custody_outlook"]["custody_trip_days"],
+                             {"2026-10-23": {"parent": "Mom", "place": "Cove"}})
+            self.assertIsNone(pending_dinner(expired, self.config, self.now))
+
+            self.now = NOW
+            self.config["family_calendar_id"] = "family-different"
+            changed = self.manager.sync()
+            self.assertEqual(changed["kids"]["state"], "away")
+            self.assertIsNone(pending_dinner(changed, self.config, self.now))
 
     def test_shared_family_calendar_works_with_chris_only_and_flights_deduplicate(self):
         with self.patched_api():

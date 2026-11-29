@@ -65,6 +65,11 @@ def _host_rows(section, rows, today):
             item["kind"] = kind
         if section == "guest_messages" and kind == "support" and row.get("source") == "airbnb_mail":
             item["source"] = "airbnb_mail"
+        if section == "guest_messages" and kind == "pending":
+            from .guest_message_brief import message_brief
+            brief = message_brief(row.get("message_brief"))
+            if brief is not None:
+                item["message_brief"] = brief
         for key, limit in (("guest", 70), ("listing", 90), ("platform", 24)):
             if _label(row.get(key), limit):
                 item[key] = row[key]
@@ -180,9 +185,10 @@ def voice_payload(value):
 class HomeBriefing:
     """Refresh on a single worker and expose only validated rows to the TV."""
 
-    def __init__(self, data_dir, config_getter):
+    def __init__(self, data_dir, config_getter, *, message_summary=None):
         self.data_dir = Path(data_dir)
         self.config = config_getter
+        self.message_summary = message_summary
         self.sections = {}
         self.attempts = {}
 
@@ -226,18 +232,20 @@ class HomeBriefing:
             if token:
                 binding = hashlib.sha256(token.encode("ascii")).digest()
                 detail = config.get("guest_ops_details_enabled") is True
-                if self._due("guest_ops", now, (zone_name, today, binding, detail)):
+                summaries = config.get("guest_message_summaries_enabled") is True
+                if self._due("guest_ops", now, (zone_name, today, binding, detail, summaries)):
                     if detail:
-                        self._refresh_host(token, today, now.astimezone(ZoneInfo(zone_name)), binding)
+                        self._refresh_host(token, today, now.astimezone(ZoneInfo(zone_name)), binding, summaries)
                     else:
                         self._refresh_section("guest_ops", now, lambda: fetch_operations(token, today), binding)
                 if (detail and config.get("guest_ops_support_mail_enabled") is True
                         and self._due(SUPPORT_MAIL, now, (zone_name, today, binding))):
                     self._refresh_support(now, zone_name, today, binding)
 
-    def _refresh_host(self, token, today, now, binding):
+    def _refresh_host(self, token, today, now, binding, summaries):
         try:
-            sections = fetch_host_operations(token, today, now=now)
+            options = {"message_summary": self.message_summary} if summaries and self.message_summary else {}
+            sections = fetch_host_operations(token, today, now=now, **options)
         except (OSError, TypeError, ValueError, OverflowError, RecursionError):
             return
         if not isinstance(sections, dict):
@@ -291,6 +299,9 @@ class HomeBriefing:
                 sections["guest_ops"] = {key: seed.get(key) for key in ("synced", "rows")}
         zone_name = config["timezone"]
         result = visible_sections(sections, now, zone_name)
+        if config.get("guest_message_summaries_enabled") is not True:
+            for row in result.get("guest_messages", {}).get("rows", []):
+                row.pop("message_brief", None)
         support = sections.get(SUPPORT_MAIL, {})
         if (detail_enabled and token and support.get("binding") == binding
                 and config.get("guest_ops_support_mail_enabled") is True):

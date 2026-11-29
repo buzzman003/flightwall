@@ -28,7 +28,6 @@ def words_on_guest_card(view, rows, **state):
     ("guest_ops", "arrival", "GUEST OPERATIONS", "CHECK-IN"),
     ("guest_ops", "departure", "GUEST OPERATIONS", "CHECK-OUT"),
     ("guest_staying", None, "CURRENTLY STAYING", "CHECKS OUT"),
-    ("guest_messages", "pending", "GUEST MESSAGES", "NEEDS REPLY"),
 ])
 def test_guest_cards_use_compact_header_and_have_room_for_booking_details(view, kind, title, action):
     shown, words = words_on_guest_card(view, [GUEST | {"kind": kind}], rotation_paused=True)
@@ -47,13 +46,23 @@ def test_guest_cards_paginate_and_handle_empty_and_missing_details():
     assert words_on_guest_card("guest_messages", []) == (False, [])
     shown, empty = words_on_guest_card("guest_ops", [])
     assert shown and "NO ARRIVALS OR DEPARTURES" in empty
-    shown, vacant = words_on_guest_card("guest_staying", [])
-    assert shown and "NO SCHEDULED STAYS" in vacant
+    assert words_on_guest_card("guest_staying", []) == (False, [])
     shown, unknown = words_on_guest_card("guest_messages", [{"date": "2026-11-27", "kind": "pending"}])
-    assert shown and {"NEEDS REPLY", "GUEST NAME UNAVAILABLE", "LISTING UNAVAILABLE"} <= set(unknown)
+    assert shown and {"GUEST MESSAGES", "GUEST MESSAGE"} <= set(unknown)
     shown, support = words_on_guest_card("guest_messages", [
         {"date": "2026-11-27", "kind": "support", "platform": "Airbnb", "count": 3}])
     assert shown and {"AIRBNB SUPPORT", "3 UNREAD UPDATES", "CHECK YOUR AIRBNB SUPPORT INBOX"} <= set(support)
+
+
+def test_guest_message_cards_give_each_topic_and_action_room():
+    rows = [GUEST | {"kind": "pending", "guest": f"Guest {i}",
+                     "message_brief": {"topic": "checkout_time", "action": "notice", "minutes": 360}}
+            for i in range(3)]
+    shown, words = words_on_guest_card("guest_messages", rows, briefing_page=1)
+    assert shown and {"GUEST MESSAGES", "2 / 2", "GUEST 2", "VRBO / 11/28"} <= set(words)
+    assert not {"GUEST 0", "GUEST 1"} & set(words)
+    assert any("6:00" in word for word in words)
+    assert any("NO REPLY" in word or "FYI" in word for word in words)
 
 
 def test_guest_second_page_survives_projection_and_hides_on_away_even_when_paused():

@@ -235,6 +235,16 @@ Guest-message reminders check up to eight accepted reservation threads with
 activity in the past seven days. A more recent guest message can flag a thread
 for review. This check cannot determine the unread state of the entire inbox.
 
+To add message topics and suggested next actions to the private TV card:
+
+    "$FW" config --set guest_message_summaries_enabled true
+
+Flight Wall classifies the latest guest message locally. With an OpenAI key
+configured, it can use one of its bounded daily requests to choose from
+recognized topics and actions. Raw messages, guest names and listing labels
+stay local. An unrecognized message points back to Hospitable. Flight Wall
+does not send or mark messages as read.
+
 DIAGNOSTICS
 
     "$FW" diagnose

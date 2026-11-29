@@ -59,6 +59,7 @@ def test_config_and_home_gate_then_only_relative_aggregate_counts_cross_the_boun
 
     fallback = operations_summary(state, NOW, ZONE)
     assert fallback["rows"][0]["actions"][0] == "VERIFY 1 POSSIBLE SAME-LISTING TURNOVER"
+    assert fallback["rows"][0]["turnover_listings"] == ["Private Listing"]
     with patch("flightwall.host_operations_focus.request_json", side_effect=request) as call:
         source.poll(state, NOW)
         config["guest_ops_summary_enabled"] = True

@@ -15,6 +15,7 @@ API = "https://public.api.hospitable.com/v2/"
 WINDOW_DAYS = 4
 HOST_MOVEMENT_DAYS = 2
 HOST_STAY_LOOKAHEAD_DAYS = 90
+MAX_CURRENT_STAY_NIGHTS = 14
 HOST_MAX_ROWS = 128
 MESSAGE_LOOKBACK_DAYS = 7
 MAX_MESSAGE_THREADS = 8
@@ -263,14 +264,15 @@ def _is_staying(arrival, departure, checkin, checkout, civil_clock, now):
     return anchor is not None and arrival < now.astimezone(anchor.tzinfo).date() < departure
 
 
-def _latest_guest_message(opener, token, identity, listed_at, now):
+def _latest_guest_message(opener, token, identity, listed_at, now, message_summary):
     # The documented thread endpoint does not expose sparse fields. Read this
-    # bounded response in memory and select only direction and timestamp.
+    # bounded response in memory and pass only fixed facts to the summary callback.
     document = _get_page(opener, f"reservations/{identity}/messages", token, ())
     messages = document.get("data") if isinstance(document, dict) else None
     if not isinstance(messages, list) or not 0 < len(messages) <= MAX_THREAD_MESSAGES:
         raise GuestOperationsError("Hospitable thread history could not be verified.")
     latest = {}
+    latest_body = None
     for message in messages:
         if not isinstance(message, dict) or message.get("reservation_id") != identity:
             raise GuestOperationsError("Hospitable returned a message for an unknown reservation.")
@@ -280,14 +282,27 @@ def _latest_guest_message(opener, token, identity, listed_at, now):
             raise GuestOperationsError("Hospitable message direction or date could not be verified.")
         if side not in latest or created > latest[side]:
             latest[side] = created
+            if side == "guest" and message_summary is not None:
+                latest_body = message.get("body")
+        elif side == "guest" and created == latest[side] and message.get("body") != latest_body:
+            latest_body = None
     if max(latest.values()) < listed_at:
         raise GuestOperationsError("Hospitable thread history did not include its latest message.")
     guest = latest.get("guest")
     host = latest.get("host")
-    return guest if guest is not None and (host is None or guest > host) else None
+    if guest is None or (host is not None and guest <= host):
+        return None
+    brief = None
+    if message_summary is not None and latest_body:
+        from .guest_message_brief import message_brief, message_facts
+
+        facts = message_facts(latest_body)
+        if facts:
+            brief = message_brief(message_summary(facts))
+    return guest, brief
 
 
-def _pending_messages(opener, token, today, now, property_labels):
+def _pending_messages(opener, token, today, now, property_labels, message_summary):
     since = now - timedelta(days=MESSAGE_LOOKBACK_DAYS)
     recent_parameter = (("last_message_at", since.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")),)
     rows = _request_stays(opener, token, sorted(property_labels), today - timedelta(days=MESSAGE_LOOKBACK_DAYS + 1),
@@ -313,20 +328,24 @@ def _pending_messages(opener, token, today, now, property_labels):
     recent = sorted(candidates.items(), key=lambda item: (item[1][0], item[0]), reverse=True)
     for identity, (listed_at, labels) in recent[:MAX_MESSAGE_THREADS]:
         try:
-            created = _latest_guest_message(opener, token, identity, listed_at, now)
+            message = _latest_guest_message(opener, token, identity, listed_at, now, message_summary)
         except _PROVIDER_ERRORS:
             unavailable = True
             continue
-        if created is not None:
+        if message is not None:
+            created, brief = message
             day = created.astimezone(now.tzinfo).date().isoformat()
-            pending.append({"date": day, "kind": "pending", **labels})
+            row = {"date": day, "kind": "pending", **labels}
+            if brief is not None:
+                row["message_brief"] = brief
+            pending.append(row)
     if unavailable and not pending:
         raise GuestOperationsError("Hospitable message status could not be verified.")
     return pending
 
 
-def fetch_host_operations(token, today, *, now=None):
-    """Read two days of turns and accepted scheduled stays for the private TV.
+def fetch_host_operations(token, today, *, now=None, message_summary=None):
+    """Read two days of turns and active short stays for the private TV.
 
     Movement and active-stay results are independent. A provider failure or
     result above the display ceiling omits its section rather than claiming
@@ -363,18 +382,19 @@ def fetch_host_operations(token, today, *, now=None):
 
     try:
         checkouts = _request_stays(opener, token, properties, window_start,
-                                   today + timedelta(days=HOST_STAY_LOOKAHEAD_DAYS + 1), "checkout")
+                                   today + timedelta(days=MAX_CURRENT_STAY_NIGHTS + 1), "checkout")
         stays = _host_stays(checkouts, property_labels, first_name_only=True)
         staying = [{"date": departure.isoformat(), **detail}
                    for arrival, departure, detail, checkin, checkout, civil_clock in stays
-                   if _is_staying(arrival, departure, checkin, checkout, civil_clock, now)]
+                   if (departure - arrival).days <= MAX_CURRENT_STAY_NIGHTS
+                   and _is_staying(arrival, departure, checkin, checkout, civil_clock, now)]
         if len(staying) <= HOST_MAX_ROWS:
             sections["guest_staying"] = sorted(staying, key=_host_row_order)
     except _PROVIDER_ERRORS:
         pass
 
     try:
-        sections["guest_messages"] = _pending_messages(opener, token, today, now, property_labels)
+        sections["guest_messages"] = _pending_messages(opener, token, today, now, property_labels, message_summary)
     except _PROVIDER_ERRORS:
         pass
 

@@ -1,3 +1,12 @@
+FLIGHT WALL 0.4.44 — HOST CARDS AND FAMILY CORRECTIONS
+
+Host Brief, Guest Operations, Currently Staying and Guest Messages now
+rotate together. The brief emphasizes follow-ups and possible same-day turns.
+Currently Staying shows stays of up to 14 nights and skips empty days.
+Guest Messages can show the topic and any action worth checking. Local Events
+follows the family activity pages. A local family correction can restore a
+confirmed Kids Home day while the selected calendar remains fresh.
+
 FLIGHT WALL 0.4.43 — HOST BRIEF AND FAMILY ACTIVITIES
 
 Detailed Hospitable cards now honor the saved TV settings. The optional

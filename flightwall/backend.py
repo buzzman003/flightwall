@@ -30,6 +30,7 @@ from .chris_agenda import ChrisAgenda, calendar_enabled as chris_calendar_enable
 from .visit_activity import permitted as visit_activity_permitted
 from .home_briefing import HomeBriefing, TV_PERMISSIONS, permitted as home_briefing_permitted, voice_summary
 from .host_operations_focus import OperationsFocus
+from .guest_message_brief import GuestMessageSummaries
 from .timers import TimerStore, TimerError
 from .shopping import ShoppingAlerts, ShoppingListStore
 from .outlook import family_travel_labels, local_visits, planned_buzz_days, trip_preview
@@ -105,7 +106,9 @@ class Runtime:
         self.shopping_alerts = ShoppingAlerts(data_dir, self.config.get, list_source=self.shopping_list)
         self.household = HouseholdCalendars(data_dir, self.config.get)
         self.chris_agenda = ChrisAgenda(data_dir, self.config.get, lambda: self.household.client_for("chris"))
-        self.home_briefing = HomeBriefing(data_dir, self.config.get)
+        self.guest_message_summaries = GuestMessageSummaries(
+            data_dir, self.config.get, self.personal._locked, self.dinner_options._key, home_check=self._host_home)
+        self.home_briefing = HomeBriefing(data_dir, self.config.get, message_summary=self.guest_message_summaries)
         self.operations_focus = OperationsFocus(data_dir, self.config.get, self.personal._locked,
                                                self.dinner_options._key, home_check=self._host_home)
         self.messages = MessageFeeds(data_dir, self.config.get)

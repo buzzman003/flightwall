@@ -132,6 +132,26 @@ class GuestOperationsTests(unittest.TestCase):
             self.assertEqual(query["properties[]"], [LISTING])
             self.assertEqual(query["status[]"], ["accepted"])
 
+    def test_current_stays_respects_local_night_limit_and_keeps_long_stay_checkout(self):
+        now = datetime(2026, 11, 1, 3, tzinfo=timezone.utc)
+        short = stay("14-nights", "2026-10-18", "2026-11-01",
+                     check_in="2026-10-18T08:00:00-05:00", check_out="2026-11-01T11:00:00-06:00",
+                     guest={"first_name": "Ada", "last_name": "Example"})
+        long = stay("15-nights", "2026-10-17", "2026-11-01",
+                    check_in="2026-10-17T16:00:00-05:00", check_out="2026-11-01T11:00:00-06:00",
+                    guest={"first_name": "Casey"})
+        with patch("flightwall.guest_operations.build_opener") as build:
+            opener = build.return_value
+            opener.open.side_effect = [page([{"id": LISTING}]), page([]), page([short, long]),
+                                       page([long], last=2), page([short], current=2, last=2), page([])]
+            result = fetch_host_operations("fixture-token", TODAY, now=now)
+        self.assertEqual([row["guest"] for row in result["guest_staying"]], ["Ada"])
+        self.assertEqual([(row["kind"], row["guest"]) for row in result["guest_ops"]],
+                         [("departure", "Ada Example"), ("departure", "Casey")])
+        stay_queries = [parse_qs(urlsplit(call.args[0].full_url).query) for call in opener.open.call_args_list[3:5]]
+        self.assertEqual([query["page"] for query in stay_queries], [["1"], ["2"]])
+        self.assertEqual([query["end_date"] for query in stay_queries], [["2026-11-15"], ["2026-11-15"]])
+
     def test_host_operations_omits_only_unavailable_or_overflowing_section(self):
         overflow = [stay(f"fixture-{idx}", "2026-10-31", "2026-11-01") for idx in range(65)]
         now = datetime(2026, 10, 31, 23, tzinfo=timezone.utc)

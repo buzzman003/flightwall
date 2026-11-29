@@ -1333,10 +1333,54 @@ _GUEST_TITLES = {"guest_ops": "GUEST OPERATIONS", "guest_staying": "CURRENTLY ST
                  "guest_messages": "GUEST MESSAGES"}
 
 
+def _guest_message_briefing(draw, state, now, today, rows):
+    from .guest_message_brief import message_brief_lines
+    from .household_policy import GUEST_MESSAGES_PER_PAGE
+
+    page = state.get("briefing_page", 0)
+    pages = math.ceil(len(rows) / GUEST_MESSAGES_PER_PAGE)
+    if type(page) is not int or not 0 <= page < pages:
+        return False
+    _header(draw, state, now, _GUEST_TITLES["guest_messages"], page_scale=2, compact=True)
+    if pages > 1:
+        _text(draw, (497, 36), f"{page + 1} / {pages}", MUTED, align="right")
+    start = page * GUEST_MESSAGES_PER_PAGE
+    for index, row in enumerate(rows[start:start + GUEST_MESSAGES_PER_PAGE]):
+        y = 48 + index * 88
+        support = row["kind"] == "support"
+        title = "AIRBNB SUPPORT" if support else row.get("guest") or "GUEST MESSAGE"
+        platform = "AIRBNB" if support else (row.get("platform") or "")
+        platform = "BOOKING.COM" if platform == "booking" else platform
+        scheduled = date.fromisoformat(row["date"])
+        if scheduled == today:
+            day = "TODAY"
+        else:
+            day = scheduled.strftime("%m/%d")
+        tag = " / ".join(value for value in (platform, day) if value)
+        if support:
+            count = row.get("count")
+            listing = f"{count} UNREAD UPDATES" if type(count) is int and count > 1 else "UNREAD UPDATE"
+        else:
+            listing = row.get("listing") or ""
+        summary, action = (("CHECK YOUR AIRBNB SUPPORT INBOX", "REVIEW SUPPORT UPDATE") if support
+                           else message_brief_lines(row.get("message_brief")))
+        draw.rectangle((15, y, 497, y + 81), fill=PANEL, outline=LINE)
+        scale = 2 if _width(title, 2) <= 295 else 1
+        _text(draw, (24, y + 8), title, WHITE, scale, max_width=295)
+        _text(draw, (488, y + 9), tag, MUTED, align="right", max_width=155)
+        _text(draw, (24, y + 26), listing, CYAN, max_width=464)
+        draw.line((24, y + 38, 488, y + 38), fill=LINE)
+        _paragraph(draw, summary, (24, y + 44), 464, lines=2, gap=2)
+        _text(draw, (24, y + 69), action, AMBER, max_width=464)
+    return True
+
+
 def _guest_briefing(draw, view, state, config, now, rows):
     from .household_policy import GUEST_ROWS_PER_PAGE
 
     today = now.astimezone(_tz(config)).date()
+    if view == "guest_messages":
+        return _guest_message_briefing(draw, state, now, today, rows)
     if view == "guest_ops" and rows and "arrivals" in rows[0]:
         # Older installations may still have a private counts-only snapshot.
         _header(draw, state, now, _GUEST_TITLES[view], page_scale=2, compact=True)
@@ -1354,14 +1398,12 @@ def _guest_briefing(draw, view, state, config, now, rows):
 
     page = state.get("briefing_page", 0)
     pages = max(1, math.ceil(len(rows) / GUEST_ROWS_PER_PAGE))
-    if type(page) is not int or not 0 <= page < pages or (not rows and view == "guest_messages"):
+    if type(page) is not int or not 0 <= page < pages or (not rows and view == "guest_staying"):
         return False
     _header(draw, state, now, _GUEST_TITLES[view], page_scale=2, compact=True)
     if not rows:
-        summary, period = (("NO ARRIVALS OR DEPARTURES", "TODAY OR TOMORROW") if view == "guest_ops"
-                           else ("NO SCHEDULED STAYS", "CURRENT CHECK-IN WINDOW"))
-        _text(draw, (256, 111), summary, WHITE, 2, align="center")
-        _text(draw, (256, 135), period, MUTED, align="center")
+        _text(draw, (256, 111), "NO ARRIVALS OR DEPARTURES", WHITE, 2, align="center")
+        _text(draw, (256, 135), "TODAY OR TOMORROW", MUTED, align="center")
         return True
     page_label = f"{page + 1} / {pages}" if pages > 1 else ""
     label = " / ".join(part for part in ("SCHEDULED" if view == "guest_staying" else "", page_label) if part)
@@ -1379,15 +1421,8 @@ def _guest_briefing(draw, view, state, config, now, rows):
         if view == "guest_ops":
             arrival = row["kind"] == "arrival"
             action, accent = ("CHECK-IN", GREEN) if arrival else ("CHECK-OUT", AMBER)
-        elif view == "guest_staying":
-            action, accent = "CHECKS OUT", CYAN
-        elif row["kind"] == "support":
-            action, accent = "AIRBNB SUPPORT", AMBER
-            count = row.get("count")
-            guest = f"{count} UNREAD UPDATES" if type(count) is int and count > 1 else "UNREAD UPDATE"
-            listing = "CHECK YOUR AIRBNB SUPPORT INBOX"
         else:
-            action, accent = "NEEDS REPLY", CYAN
+            action, accent = "CHECKS OUT", CYAN
         scheduled = date.fromisoformat(row["date"])
         day = {today: "TODAY", today + timedelta(days=1): "TOMORROW"}.get(scheduled, scheduled.strftime("%a"))
         draw.rectangle((15, y, 497, y + 40), fill=PANEL, outline=LINE)
@@ -1415,12 +1450,18 @@ def _guest_summary(draw, state, config, now):
         _text(draw, (x + 223, 79), date.fromisoformat(row["date"]).strftime("%a %m/%d"),
               MUTED, align="right")
         draw.line((x + 10, 96, x + 225, 96), fill=LINE)
-        _text(draw, (x + 11, 106), f'{row["arrivals"]} IN', GREEN, 2, max_width=100)
-        _text(draw, (x + 124, 106), f'{row["departures"]} OUT', AMBER, 2, max_width=100)
-        actions = row["actions"] or ["NO HOST ACTIONS LISTED"]
-        for index, action in enumerate(actions[:5]):
-            _text(draw, (x + 10, 133 + 15 * index), action, WHITE if index == 0 else MUTED,
-                  max_width=216)
+        for offset, count, heading, color in ((10, row["arrivals"], "CHECK-INS", GREEN),
+                                                (126, row["departures"], "CHECKOUTS", AMBER)):
+            _text(draw, (x + offset, 104), str(count), color, 2, max_width=100)
+            _text(draw, (x + offset, 126), heading, MUTED)
+        actions = []
+        for action in row["actions"]:
+            if action.startswith("VERIFY "):
+                actions.extend(f"VERIFY TURNOVER / {name}" for name in row["turnover_listings"][:2])
+            elif action.startswith("REVIEW "):
+                actions.append(action)
+        for index, action in enumerate(actions[:4] or ["NO FOLLOW-UPS LISTED"]):
+            _text(draw, (x + 10, 147 + 16 * index), action, WHITE if index == 0 else MUTED, max_width=216)
     source = "HOSPITABLE / AI PRIORITY" if summary["ai_ordered"] else "HOSPITABLE"
     _text(draw, (15, 221), source, MUTED)
     return True

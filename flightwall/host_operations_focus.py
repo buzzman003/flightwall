@@ -34,7 +34,7 @@ def _project(sections, now, timezone_name):
     operations = sections.get("guest_ops")
     if operations is None:
         return None
-    facts = {}
+    facts, turnover_listings = {}, {}
     for offset, label in enumerate(_DAYS):
         civil_day = (today + timedelta(days=offset)).isoformat()
         rows = [row for row in operations["rows"] if row["date"] == civil_day]
@@ -46,8 +46,12 @@ def _project(sections, now, timezone_name):
             # something to verify, and send only its count to the model.
             arriving = Counter(row["listing"].casefold() for row in arrivals if row.get("listing"))
             departing = Counter(row["listing"].casefold() for row in departures if row.get("listing"))
-            if arriving and departing:
-                fact["possible_turnovers"] = sum((arriving & departing).values())
+            matches = arriving & departing
+            if matches:
+                fact["possible_turnovers"] = sum(matches.values())
+                labels = {row["listing"].casefold(): row["listing"]
+                          for row in arrivals if row.get("listing")}
+                turnover_listings[label] = [labels[key] for key in sorted(matches)]
         else:
             fact = {kind: rows[0][kind] for kind in ("arrivals", "departures")}
         if offset == 0 and "guest_messages" in sections:
@@ -55,7 +59,7 @@ def _project(sections, now, timezone_name):
             fact["pending_messages"] = sum(row["kind"] == "pending" for row in messages)
             fact["support_followups"] = sum(row["kind"] == "support" for row in messages)
         facts[label] = fact
-    return today, facts
+    return today, facts, turnover_listings
 
 
 def _fingerprint(today, facts):
@@ -73,7 +77,7 @@ def operations_summary(sections, now, timezone_name, focus=None):
     projected = _project(sections, now, timezone_name)
     if projected is None:
         return {}
-    today, facts = projected
+    today, facts, turnover_listings = projected
     choices = _codes(facts)
     current = _fingerprint(today, facts)
     ordered = (isinstance(focus, dict) and focus.get("fingerprint") == current
@@ -89,7 +93,7 @@ def operations_summary(sections, now, timezone_name, focus=None):
                    for code in codes if code != _IDLE]
         rows.append({"date": (today + timedelta(days=offset)).isoformat(),
                      "arrivals": fact["arrivals"], "departures": fact["departures"],
-                     "actions": actions})
+                     "actions": actions, "turnover_listings": turnover_listings.get(label, [])})
     return {"rows": rows, "ai_ordered": bool(ordered)}
 
 
@@ -154,7 +158,7 @@ class OperationsFocus:
         if cached is None or not self.enabled(now):
             return None
         projected = _project(sections, now, self.config_getter().get("timezone", "UTC"))
-        if projected is not None and _fingerprint(*projected) == cached["fingerprint"]:
+        if projected is not None and _fingerprint(*projected[:2]) == cached["fingerprint"]:
             return cached.copy()
         return None
 
@@ -187,7 +191,7 @@ class OperationsFocus:
             projected = _project(sections, now, zone_name)
             if projected is None:
                 return
-            today, facts = projected
+            today, facts, _ = projected
             choices = _codes(facts)
             if all(len(codes) <= 1 for codes in choices.values()):
                 return

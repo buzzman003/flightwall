@@ -45,18 +45,19 @@ def test_home_briefing_deck_and_individually_projected_cards():
     status = fresh_household_status(status_with_briefing(), CONFIG, NOW)
     entries = briefing_entries(status, CONFIG, NOW)
     assert [entry["key"] for entry in entries] == [
-        "home_headlines:0", "home_headlines:1", "home_headlines:2", "home_events", "guest_ops"]
+        "guest_ops", "home_headlines:0", "home_headlines:1", "home_headlines:2", "home_events"]
     assert not ANIMATED_VIEWS.intersection(HOME_BRIEFING_VIEWS)
     assert "home_briefing" not in entry_render_state(status, CONFIG, {"view": "home"}, NOW)
+    entries_by_key = {entry["key"]: entry for entry in entries}
     for entry in entries:
         state = entry_render_state(status, CONFIG, entry, NOW)
         assert set(state["home_briefing"]) == {HOME_BRIEFING_VIEWS[entry["view"]][0]}
-    headline = text_on_frame(entry_render_state(status, CONFIG, entries[1], NOW), CONFIG)
+    headline = text_on_frame(entry_render_state(status, CONFIG, entries_by_key["home_headlines:1"], NOW), CONFIG)
     assert "HEADLINES" in headline and "HEADLINE 2" in headline and "HEADLINE 0" not in headline
     assert "BUREAU / 11/27" in headline
-    events = text_on_frame(entry_render_state(status, CONFIG, entries[-2], NOW), CONFIG)
+    events = text_on_frame(entry_render_state(status, CONFIG, entries_by_key["home_events"], NOW), CONFIG)
     assert "LOCAL EVENTS" in events and "LIBRARY OPEN HOUSE" in events
-    ops = text_on_frame(entry_render_state(status, CONFIG, entries[-1], NOW), CONFIG)
+    ops = text_on_frame(entry_render_state(status, CONFIG, entries_by_key["guest_ops"], NOW), CONFIG)
     assert "GUEST OPERATIONS" in ops and "TODAY 11/27" in ops and "MON 11/30" in ops
     assert "ARRIVALS" in ops and "DEPARTURES" in ops and "0" in ops
 

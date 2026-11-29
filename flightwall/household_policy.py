@@ -24,6 +24,7 @@ HOME_BRIEFING_VIEWS = {
 HEADLINES_PER_PAGE = 2
 MAX_HEADLINES = 6
 GUEST_ROWS_PER_PAGE = 4
+GUEST_MESSAGES_PER_PAGE = 2
 
 
 def _time(value):
@@ -82,6 +83,8 @@ def home_briefing_sections(status, config, now):
     if config.get("guest_ops_enabled") is not True:
         for section in ("guest_ops", "guest_staying", "guest_messages"):
             fresh.pop(section, None)
+    if not fresh.get("guest_staying", {}).get("rows"):
+        fresh.pop("guest_staying", None)
     if "guest_messages" in fresh and config.get("guest_ops_support_mail_enabled") is not True:
         messages = fresh["guest_messages"]
         messages["rows"] = [row for row in messages["rows"] if row.get("source") != "airbnb_mail"]
@@ -483,19 +486,21 @@ def build_rotation(status, config, now=None):
     briefing = home_briefing_sections(status, config, now)
     if guest_operations_summary(status, config, now, briefing):
         add("guest_summary")
-    for view, (section, _) in HOME_BRIEFING_VIEWS.items():
-        if section not in briefing:
+    for view in ("guest_ops", "guest_staying", "guest_messages"):
+        section = briefing.get(view)
+        if section is None:
             continue
-        if view == "home_headlines":
-            count = min(len(briefing[section]["rows"]), MAX_HEADLINES)
-            for page in range(math.ceil(count / HEADLINES_PER_PAGE)):
-                add(view, f"{view}:{page}", briefing_page=page)
-        elif briefing[section].get("detail") is True:
-            count = len(briefing[section]["rows"])
-            for page in range(max(1, math.ceil(count / GUEST_ROWS_PER_PAGE))):
+        if section.get("detail") is True:
+            count = len(section["rows"])
+            page_size = GUEST_MESSAGES_PER_PAGE if view == "guest_messages" else GUEST_ROWS_PER_PAGE
+            for page in range(max(1, math.ceil(count / page_size))):
                 add(view, f"{view}:{page}", briefing_page=page)
         else:
             add(view)
+    if "headlines" in briefing:
+        count = min(len(briefing["headlines"]["rows"]), MAX_HEADLINES)
+        for page in range(math.ceil(count / HEADLINES_PER_PAGE)):
+            add("home_headlines", f"home_headlines:{page}", briefing_page=page)
     if config.get("custody_outlook_enabled", True) and outlook.get("days"):
         add("custody_outlook")
     if snapshot.get("demo") is not True and card_enabled("today_activities", config):
@@ -504,6 +509,8 @@ def build_rotation(status, config, now=None):
             pages = max(1, math.ceil(len(agenda["rows"]) / ACTIVITIES_PER_PAGE))
             for page in range(pages):
                 add("today_activities", f"today_activities:{page}", agenda_page=page)
+    if "events" in briefing:
+        add("home_events")
     if config.get("local_visits_enabled", True):
         for item in _cards(status.get("local_visits")):
             if card_visible("local_visit", item, context, config, now):

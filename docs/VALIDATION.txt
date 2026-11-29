@@ -1,3 +1,13 @@
+0.4.44 HOST CARDS AND FAMILY CORRECTIONS
+
+Verify contiguous host pages, Local Events after the activities, 14-night
+Current Stays limits, and message topics and actions in the private TV view.
+Guest message tests use a simulated API and sanitized action codes. Unknown
+messages should prompt a check in Hospitable and voice/maintenance should
+omit guest message details. A local Kids Home correction must honor the
+bound calendar, calendar freshness, Guest mode and the local midnight cutoff.
+On the TV, verify both the snack notice and the existing dinner window.
+
 0.4.43 HOST BRIEF AND FAMILY ACTIVITIES
 
 Verify that the private TV transport honors the detailed Hospitable setting
