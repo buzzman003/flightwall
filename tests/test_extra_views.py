@@ -5,7 +5,7 @@ import math
 import unittest
 from unittest.mock import patch
 
-from PIL import Image, ImageDraw
+from PIL import Image, ImageChops, ImageDraw
 
 from flightwall import render
 from flightwall.extra_views import render_nearby, render_weather
@@ -103,6 +103,23 @@ class WeatherViewTests(unittest.TestCase):
                 image = Image.new("RGB", (24, 18))
                 _weather_icon(ImageDraw.Draw(image), (0, 0), expected)
                 self.assertIsNotNone(image.getbbox())
+
+    def test_sprite_motion_is_bounded_and_thunder_has_one_small_accent_per_cycle(self):
+        from flightwall.extra_views import _weather_icon
+
+        for kind in ("rain", "snow", "thunder", "moon", "sun", "cloud", "fog", "unknown"):
+            with self.subTest(kind=kind):
+                frames = []
+                for tick in range(40):
+                    image = Image.new("RGB", (40, 28), render.PANEL)
+                    _weather_icon(ImageDraw.Draw(image), (4, 4), kind, motion_tick=tick)
+                    frames.append(image)
+                    bounds = ImageChops.difference(image, Image.new("RGB", image.size, render.PANEL)).getbbox()
+                    self.assertTrue(bounds and 4 <= bounds[0] < bounds[2] <= 28 and 4 <= bounds[1] < bounds[3] <= 22)
+                self.assertEqual(len({image.tobytes() for image in frames}) > 1, kind != "unknown")
+                if kind == "thunder":
+                    self.assertEqual([tick for tick, image in enumerate(frames)
+                                      if any(color == render.AMBER for _, color in image.getcolors())], [0, 1])
 
     def test_tonight_low_omits_unneeded_daytime_high_explanation(self):
         now = datetime(2026, 11, 1, 0, 15, tzinfo=timezone.utc)

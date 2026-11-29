@@ -198,9 +198,14 @@ def _clock(draw, state, now):
 
 def _header(draw, state, now, page, *, page_scale=1, page_tracking=0, page_color=CYAN, compact=False):
     if not compact:
+        sweep = state.get("card_entry_logo_step")
         for row in range(3):
             for col in range(3):
-                draw.rectangle((15 + col * 4, 10 + row * 4, 16 + col * 4, 11 + row * 4), fill=AMBER if row + col == 2 else CYAN)
+                diagonal = row + col
+                color = AMBER if diagonal == 2 else CYAN
+                if type(sweep) is int and diagonal == sweep:
+                    color = (255, 214, 135) if diagonal == 2 else (160, 242, 240)
+                draw.rectangle((15 + col * 4, 10 + row * 4, 16 + col * 4, 11 + row * 4), fill=color)
         _text(draw, (35, 10), "FLIGHTWALL", WHITE, 2)
         _clock(draw, state, now)
     notice_x = 497 if compact else 250

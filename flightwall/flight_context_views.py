@@ -405,20 +405,24 @@ def _weather_alternatives(draw, xy, labels, max_width=470):
     _text(draw, xy, label + (f" +{extra}" if extra else ""), AMBER, max_width=max_width)
 
 
-def _airport_icon(draw, xy, tile):
+def _airport_icon(draw, xy, tile, tick):
     from .extra_views import _weather_icon, _weather_icon_kind
     summary = _text_value(tile.get("summary"))
-    kind = _weather_icon_kind(summary)
+    night = tile.get("is_daytime") is False
+    kind = _weather_icon_kind(summary, night=night)
     if kind == "unknown":
         # AWC uses decoded cloud layers, while NWS generally uses prose.
         if re.search(r"\b(?:broken clouds|obscured sky)\b", summary, re.I):
             kind = "cloud"
         elif re.search(r"\b(?:few|scattered) clouds\b", summary, re.I):
-            kind = "partly"
-    _weather_icon(draw, xy, kind)
+            kind = "night_partly" if night else "partly"
+    if tick is None:
+        _weather_icon(draw, xy, kind)
+    else:
+        _weather_icon(draw, xy, kind, motion_tick=tick)
 
 
-def _trip_tile(draw, x, y, width, heading, tile):
+def _trip_tile(draw, x, y, width, heading, tile, tick):
     from .render import LINE, MUTED, PANEL, WHITE, _text
     category = tile.get("category")
     available = tile.get("has_taf") is True or tile.get("has_nws") is True
@@ -431,13 +435,14 @@ def _trip_tile(draw, x, y, width, heading, tile):
     _text(draw, (x + 4, y + 15), f"CIG {ceiling} / VIS {visibility}", WHITE if tile.get("has_taf") else MUTED,
           max_width=width - 8)
     if available:
-        _airport_icon(draw, (x + width - 27, y + 24), tile)
+        _airport_icon(draw, (x + width - 27, y + 24), tile, tick)
     _text(draw, (x + 4, y + 25), f"WIND {wind}" + (" KT" if "/" in wind else ""), WHITE if wind != "--" else MUTED,
           max_width=width - 33)
     _text(draw, (x + 4, y + 35), f"{temp} / PRECIP {chance}", WHITE if available else MUTED, max_width=width - 33)
 
 
 def _preview_weather(draw, state, config, now, card):
+    from .extra_views import weather_motion_tick
     from .render import AMBER, CYAN, MUTED, WHITE, _dt, _header, _text, _tz
     from .trip_weather import forecast_tiles, forecast_window, preview_airports
     target = next((row for row in preview_airports(state.get("snapshot", state), config, now)
@@ -468,7 +473,8 @@ def _preview_weather(draw, state, config, now, card):
         board_zone = _tz(config)
         for column, (at, tile, marker) in enumerate(zip(times, tiles, ("-1H", "AT", "+1H"))):
             time = format_time(at.astimezone(board_zone), include_zone=True).replace(":00 ", " ")
-            _trip_tile(draw, 14 + column * 163, y + 11, 157, f"{marker} {time}", tile)
+            tick = weather_motion_tick(state, offset=(index * 3 + column) * 7)
+            _trip_tile(draw, 14 + column * 163, y + 11, 157, f"{marker} {time}", tile, tick)
         projected = forecast_window(taf if taf_ready else {}, window, now)
         alternatives = [_taf_label(row, "ALTERNATIVE") + (" " + row["category"] if row["category"] else "")
                         for row in projected["alternatives"]]
@@ -501,7 +507,7 @@ def _preview_weather(draw, state, config, now, card):
     _footer(draw, state, _airport_sources(card, all_tiles, config, now))
 
 
-def _airport_hour(draw, x, y, width, heading, tile):
+def _airport_hour(draw, x, y, width, heading, tile, tick):
     from .render import BG, LINE, MUTED, PANEL, WHITE, _text
     category = tile.get("category")
     color = _category_color(category)
@@ -510,7 +516,7 @@ def _airport_hour(draw, x, y, width, heading, tile):
     draw.rectangle((x, y, x + width, y + 108), fill=PANEL, outline=LINE)
     _text(draw, (center, y + 5), heading, WHITE, align="center", max_width=width - 4)
     if tile.get("has_taf") is True or tile.get("has_nws") is True:
-        _airport_icon(draw, (center - 12, y + 17), tile)
+        _airport_icon(draw, (center - 12, y + 17), tile, tick)
     draw.rectangle((x + 3, y + 38, x + width - 3, y + 50), fill=color if category else BG)
     _text(draw, (center, y + 41), category or "TAF --", BG if category else MUTED, align="center")
     for offset, value in ((55, f"CIG {ceiling}"), (66, f"VIS {visibility}"), (77, wind + ("KT" if "/" in wind else "")),
@@ -520,6 +526,7 @@ def _airport_hour(draw, x, y, width, heading, tile):
 
 
 def _airport_today(draw, image, state, config, now):
+    from .extra_views import weather_motion_tick
     from .render import AMBER, CYAN, LINE, MUTED, WHITE, _header, _text
     from .trip_weather import airport_today_eligible, airport_today_hours, forecast_tiles
     zone = ZoneInfo("America/Chicago")
@@ -553,7 +560,7 @@ def _airport_today(draw, image, state, config, now):
     else:
         for index, (at, tile) in enumerate(zip(times, tiles)):
             clock = format_time(at.astimezone(zone), include_zone=True).replace(":00 ", " ")
-            _airport_hour(draw, 14 + index * 81, 103, 78, clock, tile)
+            _airport_hour(draw, 14 + index * 81, 103, 78, clock, tile, weather_motion_tick(state, offset=index * 7))
         _weather_alternatives(draw, (15, 220), [label for tile in tiles for label in tile.get("alternatives", [])])
     _footer(draw, state, _airport_sources(card, tiles, local_config, now))
 

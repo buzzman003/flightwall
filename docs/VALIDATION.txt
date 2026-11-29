@@ -1,3 +1,10 @@
+0.4.42 WEATHER IN MOTION
+
+Test integer-pixel animation bounds, the lightning cadence, the motion switch,
+and that the badge sweep changes only the current header. Weather cards stay
+outside the previous-frame transition cache. Verify animation on the physical
+TV after the signed Ports launch. Motion uses the display clock only.
+
 0.4.41 AIRPORT FORECAST BOARD
 
 Synthetic inputs cover exact forecast boundaries, conditional TAFs, distinct

@@ -220,6 +220,31 @@ def test_same_key_content_change_and_guard_changes_drop_cached_pixels():
         assert not animation.active and animation._last is None and animation._previous is None
 
 
+def test_weather_icon_clock_and_logo_chase_are_local_to_visible_cards(monkeypatch):
+    slots = [{"key": "airport_today", "view": "airport_today", "duration_seconds": 15}]
+    config = status_for(trip_weather_enabled=True)
+    frames = [[], [], [], []]
+    report = gui(monkeypatch, frames, slots=slots, times=[0, .125, .55, .75], status=config)
+    assert [state["weather_motion_tick"] for state in report.states] == [0, 1, 4, 6]
+    assert [state.get("card_entry_logo_step") for state in report.states] == [0, 1, None, None]
+    assert report.rates == [12, 12, 8]
+    assert report.caches == [(False, True, True)] * len(frames)
+    config["config"]["motion_effects"] = False
+    still = gui(monkeypatch, frames, slots=slots, times=[0, .125, .55, .75], status=config)
+    assert all("weather_motion_tick" not in state and "card_entry_logo_step" not in state for state in still.states)
+    assert still.rates == [4, 4, 4]
+
+
+def test_header_chase_never_changes_labels_or_board_brightness():
+    from PIL import ImageChops, ImageDraw
+    from flightwall.render import _header
+
+    plain, chasing = (Image.new("RGB", (512, 256)) for _ in range(2))
+    _header(ImageDraw.Draw(plain), {}, NOW, "FLIGHT WALL")
+    _header(ImageDraw.Draw(chasing), {"card_entry_logo_step": 3}, NOW, "FLIGHT WALL")
+    assert ImageChops.difference(plain, chasing).getbbox() == (19, 14, 25, 20)
+
+
 def test_signature_detects_same_key_content_presence_config_and_live_cutoff_but_not_timer_tick():
     status = household_status(shared=True, expires=30)
     entries = [{"key": "same", "view": "personal", "item": status["personal_items"][0]}]

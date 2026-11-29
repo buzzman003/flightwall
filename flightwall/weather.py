@@ -353,7 +353,7 @@ class WeatherFeed:
             cutoff = now + timedelta(days=3)
             periods = [
                 {"start": _iso(_stamp(row["start"])), "end": _iso(_stamp(row["end"])),
-                 "summary": row["summary"], "temperature_f": row["temperature"],
+                 "summary": row["summary"], "is_daytime": row["is_daytime"], "temperature_f": row["temperature"],
                  "precipitation_chance": row["precipitation_probability"]}
                 for row in feed["periods"] if _stamp(row["end"]) > now and _stamp(row["start"]) < cutoff
             ]

@@ -6,7 +6,7 @@ RADIUS_PRESETS = (2.5, 5, 10, 25, 50, 100)
 RADAR_SCOPES = ('national', 'southeast', 'local', 'hyperlocal')
 GROUPS = (
     ('DISPLAY', ('brightness', 'dot_gap', 'display_scale_mode', 'rotation_seconds',
-                 'led_effect', 'sleep_enabled', 'shopping_ticker_visible')),
+                 'led_effect', 'motion_effects', 'sleep_enabled', 'shopping_ticker_visible')),
     ('CARDS', tuple(CARD_LABELS)),
     ('MAPS', ('nearby_radius_miles', 'national_radar_scope', 'national_radar_flight_only')),
     ('TIMING', tuple('timing:' + name for name in TIMING_LABELS)),
@@ -14,7 +14,7 @@ GROUPS = (
 LABELS = {
     'brightness': 'Brightness', 'dot_gap': 'Dot spacing',
     'display_scale_mode': 'Display fit', 'rotation_seconds': 'Card seconds',
-    'led_effect': 'LED effect', 'sleep_enabled': 'Sleep schedule',
+    'led_effect': 'LED effect', 'motion_effects': 'Motion effects', 'sleep_enabled': 'Sleep schedule',
     'shopping_ticker_visible': 'Shopping ticker', 'nearby_radius_miles': 'Aircraft radius',
     'national_radar_scope': 'Radar area', 'national_radar_flight_only': 'Radar schedule',
     **CARD_LABELS,
@@ -49,7 +49,8 @@ def next_value(config, name, direction):
         else:
             values.pop(key, None)
         return json.dumps(values, sort_keys=True, separators=(',', ':'))
-    if name in CARD_LABELS or name in {'led_effect', 'sleep_enabled', 'shopping_ticker_visible', 'national_radar_flight_only'}:
+    if name in CARD_LABELS or name in {'led_effect', 'motion_effects', 'sleep_enabled',
+                                     'shopping_ticker_visible', 'national_radar_flight_only'}:
         return not config.get(name, True)
     if name == 'nearby_radius_miles':
         return _choice(nearby_radius(config), RADIUS_PRESETS, direction)

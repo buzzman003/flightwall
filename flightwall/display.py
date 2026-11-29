@@ -285,6 +285,8 @@ ANIMATED_VIEWS = frozenset({
     "flight_status", "personal", "local_visit",
 })
 CARD_EFFECTS = ("wipe_left", "wipe_right", "wipe_up", "wipe_down")
+WEATHER_MOTION_VIEWS = frozenset({"weather", "airport_today", "trip_weather"})
+HEADER_MOTION_VIEWS = WEATHER_MOTION_VIEWS | {"home", "details", "schedule", "map", "trip_summary", "trip_map"}
 
 
 def transition_signature(status, config, entries, backend_available, now=None):
@@ -1074,6 +1076,7 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
     entries = build_rotation(initial_status, config, datetime.now(timezone.utc))
     cursor = RotationCursor(entries, time.monotonic())
     card_transition = CardTransition()
+    logo_key, logo_started = None, 0.0
     analog_navigation = AnalogNavigation()
     couple_photos = LocalPhotoDeck(getattr(connection, "data_dir", None))
     automatic, settings_open, settings_row, help_open = True, False, 0, False
@@ -1236,6 +1239,19 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
             state["rotation_paused"] = not automatic
             state["rotation_hold_seconds"] = max(0, math.ceil(cursor.hold_until - now))
             state["defer_display_overlays"] = True
+            animations_allowed = (config.get("motion_effects", True) is True
+                                  and not (settings_open or help_open or sleeping or error
+                                           or config.get("guest_mode") is True or not backend_available))
+            weather_motion = animations_allowed and state["view"] in WEATHER_MOTION_VIEWS
+            if weather_motion:
+                state["weather_motion_tick"] = int(now * 8)
+            if not animations_allowed:
+                logo_key = None
+            elif entry["key"] != logo_key:
+                logo_key, logo_started = entry["key"], now
+            logo_sweep = animations_allowed and state["view"] in HEADER_MOTION_VIEWS and 0 <= now - logo_started < .5
+            if logo_sweep:
+                state["card_entry_logo_step"] = min(4, int((now - logo_started) * 10))
             frame = render_frame(state, config)
             agenda_shown_ids = tuple(frame.info.pop("agenda_shown_ids", ()))
             try:
@@ -1253,8 +1269,6 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
                 report_display_activity(connection, desired_activity)
                 last_activity = now
             activity_view = desired_activity
-            animations_allowed = not (settings_open or help_open or sleeping or error
-                                      or config.get("guest_mode") is True or not backend_available)
             guard = (transition_signature(current_status, config, entries, backend_available, wall_now)
                      if animations_allowed and state["view"] in ANIMATED_VIEWS else None)
             frame = card_transition.render(frame, entry["key"], guard, now, view=state["view"], enabled=animations_allowed)
@@ -1319,7 +1333,7 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
                               and card_enabled("national_radar", config)
                               and isinstance(state.get("national_radar", {}).get("animation"), dict))
             clock.tick((30 if screen.gl else 12) if transitioning or ticker_active else
-                       (12 if screen.gl or animated_radar else 4))
+                       (12 if screen.gl or animated_radar or logo_sweep else 8 if weather_motion else 4))
     finally:
         if max_frames is None and activity_view != "other":
             report_display_activity(connection, "other")

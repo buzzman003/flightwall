@@ -52,41 +52,78 @@ def _weather_icon_kind(summary, *, night=False):
     return "unknown"
 
 
-def _weather_icon(draw, xy, kind):
-    """Original crisp 24x17 pixel symbols; no glow, font or raster assets."""
+def weather_motion_tick(state, offset=0):
+    """Use a local display tick, with a stagger for adjacent icons."""
+    tick = state.get("weather_motion_tick")
+    return tick + offset if type(tick) is int and tick >= 0 else None
+
+
+def _weather_icon(draw, xy, kind, *, motion_tick=None):
+    """Draw crisp 24x18 pixel symbols with optional integer-step motion."""
     from .render import AMBER, CYAN, MUTED, PANEL, WHITE, _text
     x, y = xy
+    tick = motion_tick
 
     def sun():
         draw.ellipse((x + 3, y + 3, x + 9, y + 9), fill=AMBER)
-        for a, b in (((6, 0), (6, 1)), ((6, 11), (6, 12)), ((0, 6), (1, 6)), ((11, 6), (12, 6)),
-                     ((1, 1), (2, 2)), ((10, 10), (11, 11)), ((1, 11), (2, 10)), ((10, 2), (11, 1))):
-            draw.line((x + a[0], y + a[1], x + b[0], y + b[1]), fill=AMBER)
+        rays = (((6, 0), (6, 1)), ((11, 1), (10, 2)), ((12, 6), (11, 6)), ((11, 11), (10, 10)),
+                ((6, 12), (6, 11)), ((1, 11), (2, 10)), ((0, 6), (1, 6)), ((1, 1), (2, 2)))
+        for index, (a, b) in enumerate(rays):
+            color = AMBER if tick is None or (index - tick // 3) % 8 < 4 else (180, 116, 45)
+            draw.line((x + a[0], y + a[1], x + b[0], y + b[1]), fill=color)
+
+    def rain(columns):
+        for index, dx in enumerate(columns):
+            if tick is None:
+                draw.line((x + dx, y + 13, x + dx - 1, y + 15), fill=CYAN)
+                continue
+            phase = (tick + index * 2) % 6
+            tip = x + dx - phase // 3
+            if phase == 5:
+                draw.line((tip - 1, y + 17, tip + 1, y + 17), fill=(68, 144, 165))
+            else:
+                top = y + 12 + phase
+                draw.line((tip, top, tip - 1, min(top + 2, y + 17)), fill=CYAN)
 
     if kind in {"sun", "partly"}:
         sun()
     elif kind in {"moon", "night_partly"}:
         draw.ellipse((x + 2, y + 1, x + 12, y + 11), fill=AMBER)
-        draw.ellipse((x + 6, y - 1, x + 14, y + 8), fill=PANEL)
+        draw.ellipse((x + 6, y, x + 14, y + 8), fill=PANEL)
+        if tick is not None:
+            draw.point((x + 14, y + 3), fill=MUTED)
+            if tick % 24 < 4:
+                draw.line((x + 18, y, x + 18, y + 2), fill=WHITE)
+                draw.line((x + 17, y + 1, x + 19, y + 1), fill=WHITE)
+            else:
+                draw.point((x + 18, y + 1), fill=MUTED)
     if kind in {"cloud", "rain", "thunder", "snow", "fog", "partly", "night_partly"}:
         cloud = WHITE if kind in {"partly", "night_partly"} else MUTED
-        draw.ellipse((x + 3, y + 5, x + 12, y + 11), fill=cloud)
-        draw.ellipse((x + 8, y + 2, x + 17, y + 10), fill=cloud)
-        draw.ellipse((x + 14, y + 5, x + 22, y + 11), fill=cloud)
-        draw.rectangle((x + 7, y + 8, x + 19, y + 11), fill=cloud)
+        drift = (0, 1, 0, -1)[tick // 6 % 4] if tick is not None and kind in {"cloud", "partly", "night_partly", "fog"} else 0
+        cloud_x = x + drift
+        draw.ellipse((cloud_x + 3, y + 5, cloud_x + 12, y + 11), fill=cloud)
+        draw.ellipse((cloud_x + 8, y + 2, cloud_x + 17, y + 10), fill=cloud)
+        draw.ellipse((cloud_x + 14, y + 5, cloud_x + 22, y + 11), fill=cloud)
+        draw.rectangle((cloud_x + 7, y + 8, cloud_x + 19, y + 11), fill=cloud)
     if kind == "rain":
-        for dx in (6, 12, 18):
-            draw.line((x + dx, y + 13, x + dx - 1, y + 15), fill=CYAN)
+        rain((6, 12, 18))
     elif kind == "thunder":
+        if tick is not None:
+            rain((5, 20))
+        # A small amber accent once per cycle keeps the background steady.
+        bolt = AMBER if tick is None or tick % 40 < 2 else (161, 102, 51)
         draw.polygon(((x + 12, y + 10), (x + 8, y + 14), (x + 12, y + 14),
-                      (x + 10, y + 17), (x + 17, y + 12), (x + 13, y + 12)), fill=AMBER)
+                      (x + 10, y + 17), (x + 17, y + 12), (x + 13, y + 12)), fill=bolt)
     elif kind == "snow":
-        for dx in (7, 16):
-            draw.line((x + dx - 1, y + 14, x + dx + 1, y + 14), fill=CYAN)
-            draw.line((x + dx, y + 13, x + dx, y + 15), fill=CYAN)
+        for index, dx in enumerate((7, 16)):
+            flake = (tick // 2 + index * 2) % 4 if tick is not None else 1
+            fx, fy = x + dx + (0, 0, 1, 2)[flake], y + 13 + flake
+            draw.line((fx - 1, fy, fx + 1, fy), fill=WHITE if tick is not None else CYAN)
+            draw.line((fx, fy - 1, fx, fy + 1), fill=WHITE if tick is not None else CYAN)
     elif kind == "fog":
-        draw.line((x + 4, y + 13, x + 20, y + 13), fill=MUTED)
-        draw.line((x + 7, y + 16, x + 23, y + 16), fill=MUTED)
+        shift = (0, 1, 2, 1)[tick // 4 % 4] if tick is not None else 0
+        draw.line((x + 4 + shift, y + 13, x + 20 + shift, y + 13), fill=MUTED)
+        draw.line((x + 7 - shift, y + 16, x + 23 - shift, y + 16), fill=MUTED)
     elif kind == "unknown":
         _text(draw, (x + 9, y + 5), "?", MUTED)
 
@@ -144,7 +181,12 @@ def render_weather(draw, image, state, config, now):
         draw.rectangle((x, 56, x + 236, 137), fill=PANEL, outline=LINE)
         _text(draw, (x + 8, 62), "TONIGHT" if night_only else name.upper(), CYAN, 2)
         _text(draw, (x + 228, 65), date.strftime("%m/%d"), MUTED, align="right")
-        _weather_icon(draw, (x + 108, 60), _weather_icon_kind(card.get("summary"), night=night_only) if valid and not stale else "unknown")
+        icon = _weather_icon_kind(card.get("summary"), night=night_only) if valid and not stale else "unknown"
+        tick = weather_motion_tick(state, offset * 7)
+        if tick is None:
+            _weather_icon(draw, (x + 108, 60), icon)
+        else:
+            _weather_icon(draw, (x + 108, 60), icon, motion_tick=tick)
         color = MUTED if stale else WHITE
         high = _temperature(card.get("high")) if valid else "--"
         low = _temperature(card.get("low")) if valid else "--"
@@ -217,6 +259,9 @@ def render_weather(draw, image, state, config, now):
     advice = {"possible": "PUT CUSHIONS IN", "low": "NOT A DRY-WEATHER GUARANTEE",
               "unknown": "CHECK UPDATED FORECAST", "stale": "CHECK UPDATED FORECAST"}[risk]
     _text(draw, (22, 201), advice, WHITE, 2 if risk == "possible" else 1, max_width=350)
+    tick = weather_motion_tick(state, 15)
+    if risk == "possible" and tick is not None:
+        _weather_icon(draw, (382, 193), "rain", motion_tick=tick)
     if correct_window and not complete:
         _text(draw, (490, 207), "PARTIAL DATA", AMBER, align="right")
     if not usable:

@@ -603,6 +603,9 @@ def forecast_tiles(card, times, now):
         if surface is not None:
             temperature = surface.get("temperature_f")
             chance = surface.get("precipitation_chance")
+            daytime = surface.get("is_daytime")
+            if type(daytime) is bool:
+                tile["is_daytime"] = daytime
             if _number(temperature, -148, 149):
                 tile["temperature_f"] = temperature
             if _number(chance, 0, 100):

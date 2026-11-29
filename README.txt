@@ -1,3 +1,13 @@
+FLIGHT WALL 0.4.42 — WEATHER IN MOTION
+
+Weather icons on Home Weather, KVPS Today and Trip Weather animate inside
+their own pixel cells. Look for falling rain and snow, a brief amber lightning
+accent, drifting clouds and fog, warm sun rays, and a moonlit twinkle.
+A brief sweep across the Flight Wall badge marks supported card changes.
+Press S and select Motion effects under Display to turn off this decoration
+and card wipes. Radar observations, the timer and the shopping ticker keep
+their existing behavior.
+
 FLIGHT WALL 0.4.41 — AIRPORT FORECAST BOARD
 
 Airport Weather includes a KVPS Today card with up to six hourly snapshots,
