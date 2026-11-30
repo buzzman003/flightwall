@@ -1475,7 +1475,8 @@ def _guest_summary(draw, state, config, now):
 
 
 def _home_briefing(draw, view, state, config, now):
-    from .household_policy import HEADLINES_PER_PAGE, HOME_BRIEFING_VIEWS, MAX_HEADLINES, home_briefing_sections
+    from .household_policy import (HEADLINES_PER_PAGE, HOME_BRIEFING_VIEWS, LOCAL_EVENTS_PER_PAGE,
+                                   MAX_HEADLINES, home_briefing_sections)
 
     section = home_briefing_sections(state, config, now).get(HOME_BRIEFING_VIEWS[view][0])
     if not section:
@@ -1492,22 +1493,46 @@ def _home_briefing(draw, view, state, config, now):
             return False
         start = page * HEADLINES_PER_PAGE
         _header(draw, state, now, "HEADLINES", page_scale=2)
+        checked = _dt(section.get("synced"))
+        if checked is not None:
+            _text(draw, (497, 43), "CHECKED " + format_time(checked.astimezone(_tz(config))), MUTED, align="right")
         for index, row in enumerate(rows[start:min(start + HEADLINES_PER_PAGE, count)]):
             y = 67 + 80 * index
             draw.rectangle((15, y, 497, y + 74), fill=PANEL, outline=LINE)
             _draw_title(draw, row["title"], (25, y + 4), 460, 50, scales=(2, 1))
             published = date.fromisoformat(row["date"]).strftime("%m/%d")
+            posted_at = _dt(row.get("published_at"))
+            if posted_at is not None:
+                published += " " + format_time(posted_at.astimezone(_tz(config)))
             _text(draw, (25, y + 61), row["source"] + " / " + published, MUTED, max_width=460)
     elif view == "home_events":
+        page = state.get("briefing_page", 0)
+        if type(page) is not int or not 0 <= page * LOCAL_EVENTS_PER_PAGE < len(rows):
+            return False
         _header(draw, state, now, "LOCAL EVENTS", page_scale=2)
-        for index, row in enumerate(rows[:4]):
-            y = 67 + 39 * index
+        pages = math.ceil(len(rows) / LOCAL_EVENTS_PER_PAGE)
+        if pages > 1:
+            _text(draw, (497, 43), f"{page + 1} / {pages}", MUTED, align="right")
+        start_row = page * LOCAL_EVENTS_PER_PAGE
+        zone = _tz(config)
+        for index, row in enumerate(rows[start_row:start_row + LOCAL_EVENTS_PER_PAGE]):
+            y = 63 + 82 * index
             scheduled = date.fromisoformat(row["date"])
-            draw.rectangle((15, y, 497, y + 35), fill=PANEL, outline=LINE)
-            _text(draw, (65, y + 6), scheduled.strftime("%a"), CYAN, align="center")
-            _text(draw, (65, y + 20), scheduled.strftime("%m/%d"), WHITE, align="center")
-            _draw_title(draw, row["title"], (119, y + 3), 366, 23, scales=(2, 1))
-            _text(draw, (119, y + 25), row["source"], MUTED, max_width=366)
+            start, end = _dt(row.get("start")), _dt(row.get("end"))
+            timing = "ALL DAY" if row.get("all_day") is True else "TIME UNLISTED"
+            if start is not None:
+                local_start = start.astimezone(zone)
+                timing = format_time(local_start)
+                if end is not None:
+                    local_end = end.astimezone(zone)
+                    timing += " - " + format_time(local_end)
+                    if local_end.date() != local_start.date():
+                        timing += local_end.strftime(" %m/%d")
+            draw.rectangle((15, y, 497, y + 77), fill=PANEL, outline=LINE)
+            _draw_title(draw, row["title"], (25, y + 5), 462, 37, scales=(2, 1))
+            _text(draw, (25, y + 44), scheduled.strftime("%a %m/%d") + " / " + timing, CYAN, max_width=290)
+            _text(draw, (487, y + 44), row["source"], MUTED, align="right", max_width=167)
+            _draw_title(draw, row.get("location") or "VENUE UNLISTED", (25, y + 54), 462, 23, scales=(1,))
     return True
 
 

@@ -535,8 +535,10 @@ A fresh Chris Home report or an unexpired, explicit local Chris check-in and
 Guest mode off are required on every TV frame for the host cards. The local
 check-in applies only to the Home and Host Briefing TV deck. It does not renew
 phone presence or grant voice access and ends with a newer phone observation.
-The optional 5 p.m.–11 a.m. unknown-location fallback serves public headlines
-and Local Events only and is suppressed by confirmed Away or known travel.
+The optional unknown-location fallback serves public headlines and Local Events
+only. It runs from 5 p.m. to 11 a.m. by default and can be set to run all day.
+Confirmed Away or known travel suppresses it. Headlines use a six-hour edition
+and retain publisher times. Events retain only public dates, times and venues.
 Old rental dates must not carry over at local midnight. A temporary private
 counts snapshot expires without a refresh. The dedicated voice read route
 returns source-attributed public headlines and bounded numeric counts only.

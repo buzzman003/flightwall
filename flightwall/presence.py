@@ -383,9 +383,13 @@ class PresenceStore:
             if previous:
                 previous_time = _parse_stamp(previous["observed_at"])
                 if observed == previous_time and record != previous:
-                    if (owntracks and record["state"] == previous["state"]
-                            and previous["source"] in ("owntracks-location", "owntracks-transition")):
-                        return duplicate, "duplicate"
+                    if owntracks and previous["source"] in ("owntracks-location", "owntracks-transition"):
+                        if record["state"] == previous["state"]:
+                            return duplicate, "duplicate"
+                        # An OwnTracks retry keeps its original fix time. A radius
+                        # change or concurrent region event can classify it
+                        # differently, but it cannot supersede the saved fix.
+                        return ignored, "conflict_ignored"
                     raise PresenceError("A newer or conflicting observation is already saved; send a fresh status.",
                                         reason="conflicting_observation")
                 if observed < previous_time:

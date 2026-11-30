@@ -5,14 +5,14 @@ import json
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from .briefing_public import fetch_events, fetch_headlines
+from .briefing_public import HEADLINE_MAX_AGE, fetch_events, fetch_headline_candidates, select_headlines
 from .feeds import parse_time
 from .guest_operations import (GUEST_CALENDAR_DAYS, GUEST_CALENDAR_STATES, LISTING_LABEL_LIMIT,
                                MAX_CALENDAR_LISTINGS, fetch_host_operations, fetch_operations)
 
 
 SEED_FILE = "guest-ops-snapshot.json"
-PUBLIC_SECTIONS = {"headlines": fetch_headlines, "events": fetch_events}
+PUBLIC_SECTIONS = {"headlines": fetch_headline_candidates, "events": fetch_events}
 REFRESH = {"headlines": timedelta(minutes=30), "events": timedelta(hours=2),
            "guest_ops": timedelta(minutes=15), "guest_support": timedelta(minutes=15)}
 HOST_THREAD_RETRY = timedelta(seconds=90)
@@ -21,7 +21,8 @@ FRESHNESS = {"headlines": timedelta(hours=3), "events": timedelta(hours=8),
              "guest_messages": timedelta(minutes=20), "guest_calendar": timedelta(minutes=35)}
 HOST_SECTIONS = {"guest_ops", "guest_staying", "guest_messages", "guest_calendar"}
 TV_PERMISSIONS = ("guest_ops_details_enabled", "guest_ops_support_mail_enabled", "guest_ops_summary_enabled",
-                  "guest_calendar_enabled", "home_briefing_public_fallback_enabled")
+                  "guest_calendar_enabled", "home_briefing_public_fallback_enabled",
+                  "home_briefing_public_fallback_all_day")
 MAX_HOST_ROWS = 128
 SUPPORT_MAIL = "guest_support"
 
@@ -101,7 +102,8 @@ def visible_sections(payload, now, timezone_name):
     if not isinstance(payload, dict):
         return {}
     try:
-        today = now.astimezone(ZoneInfo(timezone_name)).date()
+        zone = ZoneInfo(timezone_name)
+        today = now.astimezone(zone).date()
     except (TypeError, ValueError, ZoneInfoNotFoundError):
         return {}
     result = {}
@@ -143,10 +145,39 @@ def visible_sections(payload, now, timezone_name):
                 counts = [row.get(key) for key in ("arrivals", "departures")]
                 if all(type(n) is int and 0 <= n <= 1000 for n in counts):
                     rows.append({"date": day.isoformat(), "arrivals": counts[0], "departures": counts[1]})
-            elif ((today - timedelta(days=3) <= day <= today if section == "headlines"
-                   else today <= day <= today + timedelta(days=30))
-                  and _label(row.get("title"), 160) and _label(row.get("source"), 48)):
-                rows.append({key: row[key] for key in ("title", "source", "date")})
+            elif _label(row.get("title"), 160) and _label(row.get("source"), 48):
+                public = {key: row[key] for key in ("title", "source", "date")}
+                if section == "headlines":
+                    if not today - timedelta(days=3) <= day <= today:
+                        continue
+                    if "published_at" in row:
+                        try:
+                            stamp = parse_time(row["published_at"])
+                            if (not timedelta(0) <= now - stamp <= HEADLINE_MAX_AGE
+                                    or stamp.astimezone(zone).date() != day):
+                                continue
+                        except (TypeError, ValueError, OverflowError):
+                            continue
+                        public["published_at"] = stamp.isoformat()
+                    rows.append(public)
+                elif today <= day <= today + timedelta(days=30):
+                    if _label(row.get("location"), 160):
+                        public["location"] = row["location"]
+                    if row.get("all_day") is True:
+                        public["all_day"] = True
+                    elif row.get("start"):
+                        try:
+                            start = parse_time(row["start"])
+                            if start.astimezone(zone).date() == day:
+                                public["start"] = start.isoformat()
+                            end = parse_time(row["end"]) if "start" in public and row.get("end") else None
+                            if end is not None and timedelta(0) < end - start <= timedelta(days=7):
+                                if end <= now:
+                                    continue
+                                public["end"] = end.isoformat()
+                        except (TypeError, ValueError, OverflowError):
+                            pass
+                    rows.append(public)
         if section == "guest_ops" and sorted(r["date"] for r in rows) != [
             (today + timedelta(days=offset)).isoformat() for offset in range(4)
         ]:
@@ -249,8 +280,13 @@ class HomeBriefing:
             return
         zone_name = config["timezone"]
         if config.get("home_briefing_enabled") is True:
+            local = now.astimezone(ZoneInfo(zone_name))
             for section, fetch in PUBLIC_SECTIONS.items():
-                if self._due(section, now, zone_name):
+                if section == "headlines":
+                    edition = zone_name, local.date(), local.hour // 6
+                    if self._due(section, now, edition):
+                        self._refresh_headlines(now, lambda: fetch(now, zone_name), edition)
+                elif self._due(section, now, zone_name):
                     self._refresh_section(section, now, lambda: fetch(now, zone_name))
         if allow_host and config.get("guest_ops_enabled") is True:
             today = now.astimezone(ZoneInfo(zone_name)).date()
@@ -310,6 +346,22 @@ class HomeBriefing:
         rows = [dict(row, source="airbnb_mail") for row in rows]
         self.sections = self.sections | {SUPPORT_MAIL: {"synced": now.isoformat(), "day": today.isoformat(),
                                                         "detail": True, "rows": rows, "binding": binding}}
+
+    def _refresh_headlines(self, now, fetch, edition):
+        try:
+            candidates = fetch()
+            if candidates:
+                previous = self.sections.get("headlines", {})
+                recent = {title: seen_at for title, seen_at in previous.get("recent", {}).items()
+                          if timedelta(0) <= now - seen_at <= HEADLINE_MAX_AGE}
+                rows = select_headlines(candidates, previous.get("rows", ()),
+                                        new_edition=previous.get("edition") != edition, recently_shown=recent)
+                recent.update((row["title"].casefold(), now) for row in rows)
+                self.sections = self.sections | {"headlines": {"synced": now.isoformat(), "rows": rows,
+                                                                "edition": edition, "recent": recent}}
+        except (OSError, TypeError, ValueError, OverflowError, RecursionError):
+            # Let the prior verified edition expire normally on a failed publisher check.
+            pass
 
     def _refresh_section(self, section, now, fetch, binding=None):
         try:

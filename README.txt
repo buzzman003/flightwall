@@ -1,3 +1,11 @@
+FLIGHT WALL 0.4.50 — FRESHER HEADLINES AND LOCAL EVENTS
+
+Headline editions rotate every six hours. Local Events lists published times
+and venues with two events per page. The Booking Calendar uses a dark grid
+with color-coded booking states. The optional public Home fallback can run
+all day and still yields to Away or known travel. OwnTracks can now deliver
+new reports after a conflict with the same timestamp is acknowledged.
+
 FLIGHT WALL 0.4.49 — HOME BRIEFING DISPLAY REPAIR
 
 The TV now draws the actual briefing cards when a local Home check-in or the

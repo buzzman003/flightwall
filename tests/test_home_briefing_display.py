@@ -101,6 +101,39 @@ def test_guest_ops_has_its_own_flag_and_expires_with_its_data():
     assert not any(entry["view"] == "guest_ops" for entry in briefing_entries(status, CONFIG, NOW))
 
 
+def test_local_events_show_timed_venues_and_paginate_two_per_card():
+    status = status_with_briefing()
+    day = NOW.date().isoformat()
+    upcoming = {"date": day, "source": "City hall"}
+    status["home_briefing"]["events"]["rows"] = [
+        upcoming | {"title": "Public meeting", "location": "Civic Hall, 24 Oak Ave",
+                    "start": (NOW + timedelta(hours=6)).isoformat(),
+                    "end": (NOW + timedelta(hours=8)).isoformat()},
+        upcoming | {"title": "Fall market", "all_day": True},
+        upcoming | {"title": "Library tour"},
+        upcoming | {"title": "Art exhibit"},
+        upcoming | {"title": "Completed meeting", "start": (NOW - timedelta(hours=3)).isoformat(),
+                    "end": (NOW - timedelta(hours=1)).isoformat()},
+    ]
+    entries = [entry for entry in briefing_entries(status, CONFIG, NOW) if entry["view"] == "home_events"]
+    assert [entry["briefing_page"] for entry in entries] == [0, 1]
+    first, second = (text_on_frame(entry_render_state(status, CONFIG, entry, NOW), CONFIG) for entry in entries)
+    assert "FRI 11/27 / 6:00 PM - 8:00 PM" in first
+    assert {"CIVIC HALL, 24 OAK AVE", "FRI 11/27 / ALL DAY", "1 / 2"} <= set(first)
+    assert {"LIBRARY TOUR", "ART EXHIBIT", "FRI 11/27 / TIME UNLISTED", "2 / 2"} <= set(second)
+    assert "LIBRARY TOUR" not in first and "PUBLIC MEETING" not in second
+    assert "COMPLETED MEETING" not in first + second
+
+
+def test_headlines_show_feed_check_and_publication_clocks():
+    status = status_with_briefing()
+    status["home_briefing"]["headlines"]["rows"][0]["published_at"] = (NOW - timedelta(hours=1)).isoformat()
+    entry = next(entry for entry in briefing_entries(status, CONFIG, NOW) if entry["view"] == "home_headlines")
+    lines = text_on_frame(entry_render_state(status, CONFIG, entry, NOW), CONFIG)
+    assert "CHECKED 12:00 PM" in lines
+    assert "BUREAU / 11/27 11:00 AM" in lines
+
+
 def test_guest_ops_does_not_carry_yesterdays_window_into_the_new_local_day():
     status = status_with_briefing()
     midnight = datetime(2026, 11, 28, 6, tzinfo=timezone.utc)

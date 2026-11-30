@@ -140,6 +140,7 @@ function presenceStatusLine(person, item, attempt) {
   else state = (item.state === 'home' ? 'Home' : 'Away') + lastReport;
   const outcomes = {accepted: 'fresh observation saved', ambiguous: 'accuracy could not resolve Home or Away',
     cached: 'cached position ignored', duplicate: 'repeated observation ignored',
+    conflict_ignored: 'conflicting report with the same fix time ignored',
     out_of_order: 'older than the latest observation', expired: 'observation already expired',
     unrelated_region: 'transition for another region ignored', rejected: 'report rejected'};
   const reasons = {invalid_coordinates: 'invalid GPS fix', invalid_accuracy: 'invalid GPS accuracy',

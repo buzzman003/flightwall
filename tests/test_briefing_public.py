@@ -24,7 +24,8 @@ def test_headlines_keep_recent_source_dates_when_another_feed_fails(monkeypatch)
 
     monkeypatch.setattr(briefing, "_request", request)
     assert briefing.fetch_headlines(NOW, "America/Chicago") == [
-        {"title": "Fresh & useful", "source": "NPR", "date": "2026-11-27"}
+        {"title": "Fresh & useful", "source": "NPR", "date": "2026-11-27",
+         "published_at": "2026-11-28T00:42:00+00:00"}
     ]
 
 
@@ -43,6 +44,18 @@ def test_headlines_ignore_xml_entities_and_limit_rotation(monkeypatch):
     result = briefing.fetch_headlines(NOW, "America/Chicago")
     assert [row["title"] for row in result] == [f"Headline {i}" for i in range(8, 2, -1)]
     assert all(row["source"] == "BBC News" for row in result)
+
+
+def test_headline_edition_replaces_previous_stories_and_keeps_both_publishers():
+    previous = [{"title": f"Previous {i}", "source": "NPR"} for i in range(6)]
+    newer = [{"title": f"New story {i}", "source": "BBC News"} for i in range(6)]
+    alternate = {"title": "Another new story", "source": "NPR"}
+    duplicate = {"title": "NEW STORY 0", "source": "NPR"}
+    assert briefing.select_headlines(newer + previous) == newer[:5] + previous[:1]
+    candidates = newer + [duplicate, alternate] + previous
+    assert briefing.select_headlines(candidates, previous) == newer[:5] + [alternate]
+    assert briefing.select_headlines(candidates, previous, new_edition=False) == previous
+    assert briefing.select_headlines(newer[:1] + previous, previous) == newer[:1] + previous[:5]
 
 
 def test_event_dates_skip_canceled_past_and_invalid_events_and_use_city_civil_date(monkeypatch):
@@ -85,7 +98,9 @@ END:VCALENDAR
     monkeypatch.setattr(briefing, "EVENT_SOURCES", (briefing.EVENT_SOURCES[1],))
     monkeypatch.setattr(briefing, "_request", lambda url, **_: ics)
     assert briefing.fetch_events(NOW, "America/Chicago") == [
-        {"title": "Market, lights and music", "source": "Fort Walton Beach", "date": "2026-11-28"},
-        {"title": "Public workshop", "source": "Fort Walton Beach", "date": "2026-11-30"},
-        {"title": "Arts night", "source": "Fort Walton Beach", "date": "2026-11-30"},
+        {"title": "Market, lights and music", "source": "Fort Walton Beach", "date": "2026-11-28",
+         "start": "2026-11-28T00:15:00-06:00"},
+        {"title": "Public workshop", "source": "Fort Walton Beach", "date": "2026-11-30", "all_day": True},
+        {"title": "Arts night", "source": "Fort Walton Beach", "date": "2026-11-30",
+         "start": "2026-11-30T18:30:00-06:00"},
     ]

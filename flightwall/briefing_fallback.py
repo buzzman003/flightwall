@@ -1,4 +1,4 @@
-"""Evening eligibility for public headlines and Local Events on the TV."""
+"""Unknown-location eligibility for public headlines and Local Events on the TV."""
 from datetime import date, datetime, time, timedelta, timezone
 import json
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -14,7 +14,7 @@ LEASE = timedelta(seconds=30)
 TRAVEL_BUFFER = timedelta(hours=1)
 
 
-def _evening_end(config, now):
+def _lease_deadline(config, now):
     if (config.get("home_briefing_public_fallback_enabled") is not True
             or config.get("home_briefing_enabled") is not True
             or config.get("presence_enabled") is not True
@@ -24,21 +24,24 @@ def _evening_end(config, now):
     try:
         zone = ZoneInfo(config["timezone"])
         local = now.astimezone(zone)
+        lease_end = now.astimezone(timezone.utc) + LEASE
+        if config.get("home_briefing_public_fallback_all_day") is True:
+            return lease_end
         if 11 <= local.hour < 17:
             return None
         day = local.date() + timedelta(days=local.hour >= 17)
-        return datetime.combine(day, time(11), zone).astimezone(timezone.utc)
+        cutoff = datetime.combine(day, time(11), zone).astimezone(timezone.utc)
+        return min(lease_end, cutoff)
     except (KeyError, TypeError, ValueError, OverflowError, ZoneInfoNotFoundError):
         return None
 
 
 def public_briefing_fallback_active(config, until, now):
-    end = _evening_end(config, now)
+    end = _lease_deadline(config, now)
     if end is None:
         return False
     try:
-        now = now.astimezone(timezone.utc)
-        return now < stamp(until) <= min(end, now + LEASE)
+        return now < stamp(until) <= end
     except (TypeError, ValueError, OverflowError):
         return False
 
@@ -119,13 +122,12 @@ def _travel_windows(snapshot, config, bookings, now, operating_status):
 
 def public_briefing_expiry(config, snapshot, bookings, chris_presence, now, *, operating_status=None):
     """Return a short display deadline. Never return or modify a phone state."""
-    end = _evening_end(config, now)
-    if end is None or not isinstance(snapshot, dict) or snapshot.get("demo") is not False:
+    expiry = _lease_deadline(config, now)
+    if expiry is None or not isinstance(snapshot, dict) or snapshot.get("demo") is not False:
         return None
     now = now.astimezone(timezone.utc)
     if _confirmed_presence(chris_presence, config, now):
         return None
-    expiry = min(end, now + LEASE)
     for start, finish in _travel_windows(snapshot, config, bookings, now, operating_status):
         if start <= now < finish:
             return None

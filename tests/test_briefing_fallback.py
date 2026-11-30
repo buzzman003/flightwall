@@ -37,6 +37,18 @@ def test_evening_window_has_an_exclusive_local_cutoff_and_short_lease():
     assert expiry(fall_fold) == fall_fold.astimezone(timezone.utc) + LEASE
 
 
+def test_all_day_opt_in_allows_noon_without_extending_the_lease():
+    noon = NOW - timedelta(hours=5)
+    config = CONFIG | {"home_briefing_public_fallback_all_day": True}
+    deadline = expiry(noon, config=config)
+    assert expiry(noon) is None
+    assert deadline == noon + LEASE
+    assert public_briefing_fallback_active(config, deadline.isoformat(), noon)
+    assert not public_briefing_fallback_active(config, deadline.isoformat(), deadline)
+    assert not public_briefing_fallback_active(CONFIG, deadline.isoformat(), noon)
+    assert expiry(noon, config=config | {"home_briefing_public_fallback_enabled": False}) is None
+
+
 def test_explicit_fresh_phone_state_wins_and_ambiguity_does_not_create_state():
     phone = {"state": "away", "stale": False, "last_seen": NOW.isoformat()}
     assert expiry(phone=phone) is None
@@ -59,6 +71,21 @@ def test_public_switch_guest_mode_and_demo_fail_closed():
 def example_flight(start, end):
     return {"id": "example", "number": "DL123", "origin": "ATL", "destination": "LAX",
             "start": start.isoformat(), "end": end.isoformat()}
+
+
+def test_all_day_opt_in_preserves_away_and_travel_exclusions():
+    noon = NOW - timedelta(hours=5)
+    config = CONFIG | {"home_briefing_public_fallback_all_day": True}
+    away = {"state": "away", "stale": False, "last_seen": noon.isoformat()}
+    flight = example_flight(noon - timedelta(minutes=30), noon + timedelta(hours=1))
+    booking = {key: value for key, value in flight.items() if key != "id"} | {"status": "confirmed"}
+    roster = SNAPSHOT | {"last_sync": noon.isoformat(), "trip_days": [
+        {"start_date": "2026-11-29", "end_date": "2026-11-30"}]}
+
+    assert expiry(noon, config=config, phone=away) is None
+    assert expiry(noon, config=config, snapshot=roster) is None
+    assert expiry(noon, config=config, snapshot=SNAPSHOT | {"flights": [flight]}) is None
+    assert expiry(noon, config=config, bookings=[booking]) is None
 
 
 def test_work_schedule_blocks_only_the_bounded_travel_window_and_clamps_transition():

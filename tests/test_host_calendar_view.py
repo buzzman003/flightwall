@@ -1,6 +1,6 @@
 from datetime import datetime, timedelta, timezone
 
-from PIL import Image
+from PIL import Image, ImageColor
 import pytest
 
 from flightwall.config import DEFAULTS
@@ -47,6 +47,20 @@ def test_private_calendar_pages_follow_host_cards_and_render_without_the_led_fil
     private = visible_sections(data["home_briefing"], NOW, CONFIG["timezone"])
     assert "Unit 7" not in repr(voice_summary(private, NOW.date()))
     assert draw_booking_grid(*calendar_page(state, CONFIG, NOW)[:2], (484, 170)).size == (484, 170)
+
+
+@pytest.mark.parametrize("size", [(484, 170), (1452, 510)])
+def test_calendar_grid_has_dark_surfaces_and_light_outlines_around_booking_colors(size):
+    states = ("arrival", "booked", "departure", "clear", "turnover", "overlap", "clear")
+    image = draw_booking_grid("2026-11-29", (("Sample Unit", states),), size)
+    width, height = size
+    assert max(image.getpixel((2, 2))) < 60
+    assert max(image.getpixel((2, height // 2))) < 40
+    assert max(image.getpixel((2, height - 2))) < 40
+    row = image.crop((width // 3, round(height * .16), width, round(height * .25)))
+    colors = set(row.getdata())
+    expected = ("#198563", "#356acc", "#e69a36", "#172c36", "#8261c5", "#ca5366", "#a2bac4")
+    assert {ImageColor.getrgb(color) for color in expected} <= colors
 
 
 @pytest.mark.parametrize("note", ["guest", "away", "backend", "expired", "disabled", "detail"])

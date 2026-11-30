@@ -178,6 +178,7 @@ class PresenceStoreTests(unittest.TestCase):
 
     def test_attempt_describes_why_reports_did_not_replace_an_observation(self):
         self.store.rotate("chris")
+        self.store.rotate("lisa")
         fix = {"_type": "location", "lat": 33.6407, "lon": -84.4277, "tst": self.now.timestamp()}
         self.store.update("chris", fix, self.now)
         before = self.store.path.read_bytes()
@@ -198,7 +199,6 @@ class PresenceStoreTests(unittest.TestCase):
             ("clock_ahead", dict(fix, tst=self.now.timestamp() + 600)),
             ("invalid_transition", {"_type": "transition", "tst": self.now.timestamp(),
                                     "desc": "private waypoint", "event": "invalid"}),
-            ("conflicting_observation", dict(fix, lat=34)),
         ]
         for offset, (reason, payload) in enumerate(rejected, 5):
             received = self.now + timedelta(seconds=offset)
@@ -207,8 +207,13 @@ class PresenceStoreTests(unittest.TestCase):
             self.assertEqual(self.store.latest_attempts()["chris"], {"outcome": "rejected", "reason": reason,
                                                                      "received_at": received.strftime("%Y-%m-%dT%H:%M:%S.000000Z")})
         self.assertEqual(self.store.path.read_bytes(), before)
+        self.store.update("lisa", self.report("away"), self.now)
+        with self.assertRaises(PresenceError):
+            self.store.update("lisa", fix, self.now)
+        self.assertEqual(self.store.latest_attempts()["lisa"]["reason"], "conflicting_observation")
+        self.assertEqual(self.store.snapshot(self.now)["lisa"]["state"], "away")
 
-    def test_owntracks_expired_and_older_are_discarded_but_fresh_same_clock_conflict_is_rejected(self):
+    def test_owntracks_expired_older_and_conflicting_fixes_are_discarded(self):
         report = {"_type": "location", "lat": 33.6407, "lon": -84.4277, "acc": 10, "tst": self.now.timestamp()}
         self.store.update("chris", report, self.now)
         before = self.store.path.read_bytes()
@@ -217,8 +222,7 @@ class PresenceStoreTests(unittest.TestCase):
                              (report, self.now + timedelta(minutes=90))):
             self.assertTrue(self.store.update("chris", payload, now)["ignored"])
             self.assertEqual(self.store.path.read_bytes(), before)
-        with self.assertRaises(PresenceError):
-            self.store.update("chris", dict(report, lat=34), self.now)
+        self.assertTrue(self.store.update("chris", dict(report, lat=34), self.now)["ignored"])
         self.assertTrue(self.store.update("chris", dict(report, lat=34), self.now + timedelta(minutes=90))["ignored"])
         self.assertEqual(self.store.path.read_bytes(), before)
 
@@ -478,28 +482,34 @@ class PresenceHTTPTests(unittest.TestCase):
         self.assertNotIn("private", json.dumps(error))
         self.assertEqual(self.store.path.read_bytes(), before)
 
-    def test_http_owntracks_same_timestamp_conflicts_and_manual_reports_remain_strict(self):
+    def test_http_owntracks_same_timestamp_conflicts_drain_and_custom_reports_remain_strict(self):
         now = datetime(2026, 11, 5, 18, 0, tzinfo=timezone.utc)
         clock = [now]
         self.callbacks["update_presence"] = lambda person, payload: self.store.update(person, payload, clock[0])
-        current = {"_type": "location", "lat": 33.6407, "lon": -84.4277, "tst": now.timestamp()}
+        current = {"_type": "location", "lat": 33.6407, "lon": -84.4277, "acc": 300, "tst": now.timestamp()}
         self.assertEqual(self.request("/api/v1/presence/chris", self.chris, current), (200, []))
         before = self.store.path.read_bytes()
+        modified = self.store.path.stat().st_mtime_ns
+        self.assertEqual(self.store.snapshot(now)["chris"]["state"], "unknown")
+        self.config["home_radius_m"] = 800
         transition = {"_type": "transition", "desc": "Home", "event": "enter", "tst": now.timestamp()}
-        for at in (now, now + timedelta(minutes=90)):
-            clock[0] = at
-            self.assertEqual(self.request("/api/v1/presence/chris", self.chris, transition), (200, []))
+        for payload in (current, dict(current, lat=34), transition, dict(transition, event="leave")):
+            self.assertEqual(self.request("/api/v1/presence/chris", self.chris, payload), (200, []))
+            self.assertEqual(self.store.latest_attempts()["chris"]["outcome"], "conflict_ignored")
             self.assertEqual(self.store.path.read_bytes(), before)
-            expected = 400 if at == now else 200
-            self.assertEqual(self.request("/api/v1/presence/chris", self.chris, dict(current, lat=34))[0], expected)
-            self.assertEqual(self.request("/api/v1/presence/chris", self.chris, dict(transition, event="leave"))[0], expected)
-            self.assertEqual(self.store.path.read_bytes(), before)
-        self.assertEqual(self.store.snapshot(clock[0])["chris"]["state"], "unknown")
-        clock[0] = now
-        for seconds in (-1, -5400):
+            self.assertEqual(self.store.path.stat().st_mtime_ns, modified)
+        self.assertEqual(self.store.snapshot(now)["chris"]["state"], "unknown")
+        for seconds in (0, -1, -5400):
             payload = {"state": "away", "observed_at": (now + timedelta(seconds=seconds)).isoformat()}
             self.assertEqual(self.request("/api/v1/presence/chris", self.chris, payload)[0], 400)
             self.assertEqual(self.store.path.read_bytes(), before)
+        clock[0] = now + timedelta(seconds=1)
+        self.assertEqual(self.request("/api/v1/presence/chris", self.chris,
+                                      dict(current, tst=clock[0].timestamp())), (200, []))
+        self.assertEqual(self.store.snapshot(clock[0])["chris"]["state"], "home")
+        self.assertEqual(self.request("/api/v1/presence/chris", self.chris,
+                                      dict(transition, tst=clock[0].timestamp())), (200, []))
+        self.assertEqual(self.store.latest_attempts()["chris"]["outcome"], "duplicate")
 
     def test_private_display_requires_static_local_control_token_not_oauth(self):
         self.callbacks["get_display_status"] = lambda: {"private_cards": [{"body": "eligible wall-only content"}]}

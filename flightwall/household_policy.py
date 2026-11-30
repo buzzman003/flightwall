@@ -24,6 +24,7 @@ HOME_BRIEFING_VIEWS = {
     "guest_calendar": ("guest_calendar", "guest_calendar_enabled"),
 }
 HEADLINES_PER_PAGE = 2
+LOCAL_EVENTS_PER_PAGE = 2
 MAX_HEADLINES = 6
 GUEST_ROWS_PER_PAGE = 4
 GUEST_MESSAGES_PER_PAGE = 2
@@ -547,7 +548,9 @@ def build_rotation(status, config, now=None):
             for page in range(pages):
                 add("today_activities", f"today_activities:{page}", agenda_page=page)
     if "events" in briefing:
-        add("home_events")
+        count = len(briefing["events"]["rows"])
+        for page in range(math.ceil(count / LOCAL_EVENTS_PER_PAGE)):
+            add("home_events", "home_events" if page == 0 else f"home_events:{page}", briefing_page=page)
     if config.get("local_visits_enabled", True):
         for item in _cards(status.get("local_visits")):
             if card_visible("local_visit", item, context, config, now):

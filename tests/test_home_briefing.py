@@ -21,6 +21,52 @@ def four_days(today="2026-11-27"):
             for i in range(4)]
 
 
+def test_headlines_rotate_at_six_local_and_keep_polling_every_thirty_minutes(tmp_path):
+    early = datetime(2026, 11, 29, 11, 59, tzinfo=timezone.utc)
+    boundary = early + timedelta(minutes=1)
+
+    def story(title, stamp):
+        return {"title": title, "source": "NPR", "date": "2026-11-29", "published_at": stamp.isoformat()}
+
+    earlier = [story(f"Morning story {i}", early - timedelta(minutes=i + 1)) for i in range(6)]
+    newer = [story(f"Other story {i}", early - timedelta(minutes=i + 7)) for i in range(6)]
+    unused = [story(f"Unused story {i}", early - timedelta(minutes=i + 13)) for i in range(5)]
+    latest = story("New in the feed", boundary + timedelta(minutes=4))
+    pool = earlier + newer + unused
+    fetch = Mock(side_effect=[pool, pool, [latest] + pool, [], [latest] + pool])
+    briefing = HomeBriefing(tmp_path, lambda: CFG)
+    with patch("flightwall.home_briefing.PUBLIC_SECTIONS", {"headlines": fetch}):
+        briefing.refresh(early, allow_host=False)
+        assert briefing.snapshot(early, CFG)["headlines"]["rows"] == earlier
+        briefing.refresh(boundary, allow_host=False)
+        assert briefing.snapshot(boundary, CFG)["headlines"]["rows"] == newer
+        briefing.refresh(boundary + timedelta(minutes=29), allow_host=False)
+        assert fetch.call_count == 2
+        briefing.refresh(boundary + timedelta(minutes=30), allow_host=False)
+        current = briefing.snapshot(boundary + timedelta(minutes=30), CFG)["headlines"]
+        assert current["rows"] == newer
+        briefing.refresh(boundary + timedelta(hours=1), allow_host=False)
+        assert briefing.snapshot(boundary + timedelta(hours=1), CFG)["headlines"] == current
+        midday = boundary + timedelta(hours=6)
+        briefing.refresh(midday, allow_host=False)
+        assert briefing.snapshot(midday, CFG)["headlines"]["rows"] == [latest] + unused
+        assert fetch.call_count == 5
+
+
+def test_headlines_require_recent_publication_timestamps_when_provided():
+    stamp = NOW - timedelta(minutes=2)
+    recent = {"title": "Recent", "source": "NPR", "date": "2026-11-27",
+              "published_at": stamp.isoformat().replace("+00:00", "Z")}
+    future = recent | {"title": "Future", "published_at": (NOW + timedelta(minutes=2)).isoformat()}
+    stale = recent | {"title": "Stale", "date": "2026-11-26",
+                      "published_at": (NOW - timedelta(hours=25)).isoformat()}
+    wrong_day = recent | {"title": "Date mismatch", "date": "2026-11-26"}
+    sections = {"headlines": {"synced": NOW.isoformat(), "rows": [recent, future, stale, wrong_day]}}
+    assert visible_sections(sections, NOW, ZONE)["headlines"]["rows"] == [
+        recent | {"published_at": stamp.isoformat()}
+    ]
+
+
 def test_seed_projects_four_days_with_no_private_fields_and_expires(tmp_path):
     rows = four_days()
     rows[0]["sensitive"] = "synthetic private data"

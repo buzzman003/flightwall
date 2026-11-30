@@ -1,3 +1,12 @@
+0.4.50 HEADLINES, EVENTS AND OWNTRACKS
+
+Check six-hour changes and publication times without duplicate headlines.
+Verify Central event times, all-day and venue fields, pagination, and a dark
+booking grid. Verify the public fallback still yields to Away and a work trip.
+Reproduce a same-time conflicting OwnTracks report followed by a fresh report.
+Check that the conflict receives the normal acknowledgment and changes neither
+the saved observation nor its age.
+
 0.4.49 HOME BRIEFING DISPLAY REPAIR
 
 Pass a live-format Home briefing through slot selection, render state, and

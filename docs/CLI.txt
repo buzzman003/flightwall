@@ -282,6 +282,10 @@ while the phone state is unknown and there's no known travel in progress:
 
     "$FW" config --set home_briefing_public_fallback_enabled true
 
+To use the same public fallback throughout the day, also set:
+
+    "$FW" config --set home_briefing_public_fallback_all_day true
+
 DIAGNOSTICS
 
     "$FW" diagnose
