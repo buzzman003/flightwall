@@ -28,7 +28,9 @@ from .content import SourceContent
 from .household_policy import household_context, filter_personal_items, card_visible
 from .chris_agenda import ChrisAgenda, calendar_enabled as chris_calendar_enabled, permitted as chris_agenda_permitted
 from .visit_activity import permitted as visit_activity_permitted
-from .home_briefing import HomeBriefing, TV_PERMISSIONS, permitted as home_briefing_permitted, voice_summary
+from .home_briefing import HomeBriefing, TV_PERMISSIONS, enabled as briefing_enabled, permitted as home_briefing_permitted, voice_summary
+from .host_checkin import host_checkin_active
+from .briefing_fallback import public_briefing_expiry
 from .host_operations_focus import OperationsFocus
 from .guest_message_brief import GuestMessageSummaries
 from .timers import TimerStore, TimerError
@@ -345,13 +347,19 @@ class Runtime:
             activity = self.chris_agenda.visit_activity(now)
             if activity is not None:
                 status["visit_activity"] = activity
-        if snapshot.get("demo") is False and home_briefing_permitted(config, context):
-            briefing = self.home_briefing.snapshot(now, config)
+        allow_host, checkin, public_expiry = self._briefing_access(config, snapshot, status["presence"], now, operating_status)
+        if allow_host or public_expiry is not None:
+            briefing = self.home_briefing.snapshot(now, config, allow_host=allow_host)
             if briefing:
                 status["home_briefing"] = briefing
-                focus = self.operations_focus.selection(briefing, now)
-                if focus is not None:
-                    status["guest_ops_focus"] = focus
+                if checkin is not None:
+                    status["host_checkin_until"] = checkin.isoformat()
+                if public_expiry is not None:
+                    status["public_briefing_fallback_until"] = public_expiry.isoformat()
+                if allow_host:
+                    focus = self.operations_focus.selection(briefing, now)
+                    if focus is not None:
+                        status["guest_ops_focus"] = focus
         status["personal_travel"] = []
         status["personal_tracking"] = []
         if (snapshot.get("demo") is False and config.get("guest_mode") is False
@@ -463,6 +471,8 @@ class Runtime:
         status.pop("chris_agenda", None)
         status.pop("visit_activity", None)
         status.pop("home_briefing", None)
+        status.pop("host_checkin_until", None)
+        status.pop("public_briefing_fallback_until", None)
         status.pop("guest_ops_focus", None)
         for name in TV_PERMISSIONS:
             status["config"].pop(name, None)
@@ -506,6 +516,7 @@ class Runtime:
                 "nearby_route_diagnostics": {**self.feeds.nearby_route_diagnostics(),
                                              "viewer_active": self.nearby_view_is_active()},
                 "kids": household["kids"], "presence": self.presence.snapshot(),
+                "presence_attempts": self.presence.latest_attempts(),
                 "messages": {person: {key: value for key, value in self.messages.status(person).items() if key != "items"}
                              for person in ("chris", "lisa")},
                 "research": {"last_sync": content.get("research_last_sync"), "error": content.get("research_error")},
@@ -679,13 +690,38 @@ class Runtime:
         context = household_context({"presence": self.presence.snapshot(now)}, config, now)
         return self.snapshot().get("demo") is False and home_briefing_permitted(config, context)
 
-    def _refresh_home_briefing(self, now):
-        if not self._host_home(now):
+    def _briefing_access(self, config, snapshot, presence, now, operating_status=None):
+        if snapshot.get("demo") is not False or not briefing_enabled(config):
+            return False, None, None
+        chris = presence.get("chris", {})
+        if chris.get("stale") is False:
+            if chris.get("state") == "home":
+                return True, None, None
+            if chris.get("state") == "away":
+                return False, None, None
+        checkin = host_checkin_active(self.data_dir, config, presence, now)
+        if checkin is not None:
+            return True, checkin, None
+        if config.get("home_briefing_public_fallback_enabled") is not True or config.get("home_briefing_enabled") is not True:
+            return False, None, None
+        try:
+            bookings = self.personal_travel.list_records()
+        except (OSError, ValueError):
+            return False, None, None
+        expiry = public_briefing_expiry(config, snapshot, bookings, chris, now, operating_status=operating_status)
+        return False, None, expiry
+
+    def _refresh_home_briefing(self, now, operating_status):
+        config = self.config.get()
+        allow_host, _, public_expiry = self._briefing_access(config, self.snapshot(), self.presence.snapshot(now), now, operating_status)
+        if not allow_host and public_expiry is None:
             return
-        self.home_briefing.refresh(now)
+        self.home_briefing.refresh(now, allow_host=allow_host)
         current = datetime.now(timezone.utc)
-        if self.config.get().get("guest_ops_summary_enabled") is True and self._host_home(current):
-            self.operations_focus.poll(self.home_briefing.snapshot(current, self.config.get()), current)
+        config = self.config.get()
+        if allow_host and config.get("guest_ops_summary_enabled") is True:
+            if self._host_home(current):
+                self.operations_focus.poll(self.home_briefing.snapshot(current, config), current)
 
     def _run(self):
         last_sync, last_update, last_mail, last_content = -1000, time.monotonic(), -1000, -1_000_000
@@ -710,10 +746,10 @@ class Runtime:
             recent = self._vps_arrival(snapshot, config, selected, provider, now)
             context = household_context({"presence": self.presence.snapshot(now), "snapshot": snapshot,
                                          "recent_vps_arrival": recent, "operating_status": provider}, config, now)
-            if (snapshot.get("demo") is False and home_briefing_permitted(config, context)
+            if (snapshot.get("demo") is False and briefing_enabled(config)
                     and tick - last_briefing >= 30
                     and (self._home_briefing_worker is None or not self._home_briefing_worker.is_alive())):
-                self._home_briefing_worker = threading.Thread(target=self._refresh_home_briefing, args=(now,),
+                self._home_briefing_worker = threading.Thread(target=self._refresh_home_briefing, args=(now, provider),
                                                                name="flightwall-home-briefing", daemon=True)
                 self._home_briefing_worker.start()
                 last_briefing = tick

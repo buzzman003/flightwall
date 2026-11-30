@@ -261,11 +261,26 @@ To include a private, seven-day booking grid on the TV:
 
     "$FW" config --set guest_calendar_enabled true
 
-The grid also requires detailed Guest Operations and a fresh Chris Home
-report. It shows listing names and confirmed booking days. Grey cells mean
+The grid also requires detailed Guest Operations and Chris's fresh Home
+report or local check-in. It shows listing names and confirmed booking days. Grey cells mean
 no confirmed booking was returned for that cell. The grid is not a pricing
 or availability calendar. Host Brief and Guest Operations show tomorrow
 only from 5 p.m. local time until midnight.
+
+If Chris is physically home and the phone fix is unclear, confirm it on the
+Batocera console to show the Home and Host Briefing cards on the TV:
+
+    "$FW" host-checkin --home
+
+The check-in expires at the configured presence timeout or eight hours,
+whichever comes first. A newer phone observation ends it. To clear it sooner,
+run `"$FW" host-checkin --clear`. A currently confirmed Away report and
+Guest mode take precedence. Alexa and other presence-based cards use the phone.
+
+To keep public headlines and Local Events available from 5 p.m. to 11 a.m.
+while the phone state is unknown and there's no known travel in progress:
+
+    "$FW" config --set home_briefing_public_fallback_enabled true
 
 DIAGNOSTICS
 

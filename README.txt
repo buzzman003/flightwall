@@ -1,3 +1,11 @@
+FLIGHT WALL 0.4.48 — HOME BRIEFING AND PHONE DIAGNOSTICS
+
+Owner Setup shows the last OwnTracks location or transition receipt and its
+outcome. A local manual check-in can briefly restore the host cards on the TV.
+The optional evening fallback uses the roster and known bookings to show
+public headlines and Local Events when Chris's location is unclear and no
+travel is in progress. See docs/CLI.txt for both options.
+
 FLIGHT WALL 0.4.47 — HOSPITABLE BOOKING CALENDAR
 
 At 5 p.m. in the board's time zone, Host Brief and Guest Operations move

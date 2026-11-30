@@ -153,6 +153,49 @@ class PresenceStoreTests(unittest.TestCase):
         self.assertTrue(self.store.update("chris", dict(ping, t="r", tst=later.timestamp()), later)["updated"])
         self.assertEqual(self.store.snapshot(later)["chris"]["state"], "home")
 
+    def test_setup_attempt_is_coarse_runtime_only_and_bound_to_current_pairing(self):
+        self.store.rotate("chris")
+        self.store.rotate("lisa")
+        fix = {"_type": "location", "t": "u", "tst": self.now.timestamp(),
+               "lat": 33.6407, "lon": -84.4277, "acc": 5, "tid": "private"}
+        self.store.update("chris", fix, self.now)
+        before = self.store.path.read_bytes()
+        self.assertEqual(self.store.latest_attempts(), {"chris": {
+            "outcome": "accepted", "received_at": "2026-11-01T14:00:00.000000Z"}})
+        cached = dict(fix, t="p", tst=self.now.timestamp() + 60)
+        self.store.update("chris", cached, self.now + timedelta(minutes=1))
+        self.assertEqual(self.store.latest_attempts()["chris"]["outcome"], "cached")
+        self.store.update("chris", {"_type": "status", "android": {}}, self.now + timedelta(minutes=2))
+        self.assertEqual(self.store.latest_attempts()["chris"]["received_at"], "2026-11-01T14:01:00.000000Z")
+        self.assertEqual(self.store.path.read_bytes(), before)
+        self.store.update("lisa", dict(fix, acc=500), self.now + timedelta(minutes=2))
+        self.assertEqual(self.store.latest_attempts()["lisa"]["outcome"], "ambiguous")
+        self.assertEqual(self.store.snapshot(self.now + timedelta(minutes=2))["lisa"]["state"], "unknown")
+        reopened = PresenceStore(self.temp.name, lambda: self.config)
+        self.assertEqual(reopened.latest_attempts(), {})
+        reopened.rotate("chris")
+        self.assertEqual(set(self.store.latest_attempts()), {"lisa"})
+
+    def test_attempt_describes_why_reports_did_not_replace_an_observation(self):
+        self.store.rotate("chris")
+        fix = {"_type": "location", "lat": 33.6407, "lon": -84.4277, "tst": self.now.timestamp()}
+        self.store.update("chris", fix, self.now)
+        before = self.store.path.read_bytes()
+        attempts = [
+            ("duplicate", fix),
+            ("out_of_order", dict(fix, tst=self.now.timestamp() - 1)),
+            ("expired", dict(fix, tst=self.now.timestamp() - 5400)),
+            ("unrelated_region", {"_type": "transition", "tst": self.now.timestamp(),
+                                  "desc": "private waypoint", "event": "leave"}),
+        ]
+        for offset, (outcome, payload) in enumerate(attempts, 1):
+            self.store.update("chris", payload, self.now + timedelta(seconds=offset))
+            self.assertEqual(self.store.latest_attempts()["chris"]["outcome"], outcome)
+        with self.assertRaises(PresenceError):
+            self.store.update("chris", dict(fix, acc=-1), self.now + timedelta(seconds=5))
+        self.assertEqual(self.store.latest_attempts()["chris"]["outcome"], "rejected")
+        self.assertEqual(self.store.path.read_bytes(), before)
+
     def test_owntracks_expired_and_older_are_discarded_but_fresh_same_clock_conflict_is_rejected(self):
         report = {"_type": "location", "lat": 33.6407, "lon": -84.4277, "acc": 10, "tst": self.now.timestamp()}
         self.store.update("chris", report, self.now)
@@ -327,7 +370,10 @@ class PresenceHTTPTests(unittest.TestCase):
     def test_owntracks_response_is_an_array_and_ack_filters_callback_data(self):
         payload = {"_type": "location", "lat": 33.6407, "lon": -84.4277, "acc": 5,
                    "tst": datetime.now(timezone.utc).timestamp()}
+        self.assertEqual(self.request("/api/v1/presence/chris", self.lisa, payload)[0], 401)
+        self.assertEqual(self.store.latest_attempts(), {})
         self.assertEqual(self.request("/api/v1/presence/chris", self.chris, payload), (200, []))
+        self.assertEqual(self.store.latest_attempts()["chris"]["outcome"], "accepted")
         self.callbacks["update_presence"] = lambda _person, _payload: {"updated": True, "flights": ["private"], "lat": 33.64}
         status, result = self.request("/api/v1/presence/lisa", self.lisa, self.report())
         self.assertEqual(status, 200)

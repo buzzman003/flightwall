@@ -21,7 +21,7 @@ FRESHNESS = {"headlines": timedelta(hours=3), "events": timedelta(hours=8),
              "guest_messages": timedelta(minutes=20), "guest_calendar": timedelta(minutes=35)}
 HOST_SECTIONS = {"guest_ops", "guest_staying", "guest_messages", "guest_calendar"}
 TV_PERMISSIONS = ("guest_ops_details_enabled", "guest_ops_support_mail_enabled", "guest_ops_summary_enabled",
-                  "guest_calendar_enabled")
+                  "guest_calendar_enabled", "home_briefing_public_fallback_enabled")
 MAX_HOST_ROWS = 128
 SUPPORT_MAIL = "guest_support"
 
@@ -243,7 +243,7 @@ class HomeBriefing:
         self.attempts[section] = scope, now
         return True
 
-    def refresh(self, now):
+    def refresh(self, now, *, allow_host=True):
         config = self.config()
         if not enabled(config):
             return
@@ -252,7 +252,7 @@ class HomeBriefing:
             for section, fetch in PUBLIC_SECTIONS.items():
                 if self._due(section, now, zone_name):
                     self._refresh_section(section, now, lambda: fetch(now, zone_name))
-        if config.get("guest_ops_enabled") is True:
+        if allow_host and config.get("guest_ops_enabled") is True:
             today = now.astimezone(ZoneInfo(zone_name)).date()
             token = self._token()
             if token:
@@ -320,11 +320,14 @@ class HomeBriefing:
             # Credentials, provider responses and failure details stay out of logs.
             pass
 
-    def snapshot(self, now, config):
+    def snapshot(self, now, config, *, allow_host=True):
         sections = self.sections.copy()
         if config.get("home_briefing_enabled") is not True:
             sections.pop("headlines", None)
             sections.pop("events", None)
+        if not allow_host:
+            return visible_sections({key: sections[key] for key in PUBLIC_SECTIONS if key in sections},
+                                    now, config["timezone"])
         host_enabled = config.get("guest_ops_enabled") is True
         detail_enabled = host_enabled and config.get("guest_ops_details_enabled") is True
         token = self._token() if host_enabled else None

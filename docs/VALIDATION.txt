@@ -1,3 +1,12 @@
+0.4.48 HOME BRIEFING AND PHONE DIAGNOSTICS
+
+Check the public-only fallback at the 5 p.m. and 11 a.m. boundaries, during
+roster flights and personal travel, and with stale or fresh Away reports.
+Check that a local host check-in expires, yields to newer phone observations,
+respects Guest mode, and cannot renew household presence or voice access.
+Use owner Setup to compare a real OwnTracks location receipt with the last
+saved observation. Stationary reporting still needs a locked-device check.
+
 0.4.47 HOSPITABLE BOOKING CALENDAR
 
 Check the exact board-local 5 p.m. cutoff and midnight reset for both host

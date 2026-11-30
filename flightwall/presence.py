@@ -137,6 +137,7 @@ class PresenceStore:
         self.config_getter = config_getter
         self.path = self.directory / "state.json"
         self._thread_lock = threading.RLock()
+        self._attempts = {}
 
     def _prepare(self):
         self.directory.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -189,6 +190,31 @@ class PresenceStore:
         except (OSError, UnicodeError):
             return False
         return len(stored) >= 32 and hmac.compare_digest(token, stored)
+
+    def _pairing_stamp(self, person):
+        try:
+            info = self.token_path(person).stat()
+        except OSError:
+            return None
+        return info.st_dev, info.st_ino, info.st_mtime_ns
+
+    def _record_attempt(self, person, pairing, now, outcome):
+        if pairing is None:
+            return
+        received_at = _iso(now)
+        with self._thread_lock:
+            previous = self._attempts.get(person)
+            if (pairing == self._pairing_stamp(person)
+                    and (not previous or previous[0] != pairing or previous[1]["received_at"] <= received_at)):
+                self._attempts[person] = pairing, {"outcome": outcome, "received_at": received_at}
+
+    def latest_attempts(self):
+        """Owner setup diagnostics. These never establish presence or persist."""
+        if not self.config_getter().get("presence_enabled", False):
+            return {}
+        with self._thread_lock:
+            return {person: dict(receipt) for person, (pairing, receipt) in self._attempts.items()
+                    if pairing == self._pairing_stamp(person)}
 
     def _read(self):
         try:
@@ -284,12 +310,25 @@ class PresenceStore:
 
     def update(self, person, payload, now=None, *, source=None):
         person, now = _person(person), _now(now)
+        kind = payload.get("_type") if isinstance(payload, dict) else None
+        pairing = self._pairing_stamp(person) if kind in ("location", "transition") else None
+        try:
+            result, outcome = self._update(person, payload, now, source)
+        except PresenceError:
+            self._record_attempt(person, pairing, now, "rejected")
+            raise
+        self._record_attempt(person, pairing, now, outcome)
+        return result
+
+    def _update(self, person, payload, now, source):
         config = self.config_getter()
         if not config.get("presence_enabled", False):
             raise PresenceDisabled("Presence is disabled. Enable it locally after each person opts in.")
         ttl = self._ttl(config)
+        ignored = {"updated": False, "duplicate": False, "ignored": True, "person": person}
+        duplicate = {"updated": False, "duplicate": True, "person": person}
         if _housekeeping(payload, now):
-            return {"updated": False, "duplicate": False, "ignored": True, "person": person}
+            return ignored, None
         if payload.get("_type") == "encrypted":
             raise PresenceError("OwnTracks payload encryption is not supported. Leave its payload encryption key empty; keep HTTPS enabled.")
         record, request_id = self._normalize(payload, config, source)
@@ -300,13 +339,13 @@ class PresenceStore:
         # OwnTracks background pings can contain cached coordinates with a new
         # timestamp. The delivery is valid, but it cannot renew presence.
         if payload.get("_type") == "location" and payload.get("t") == "p":
-            return {"updated": False, "duplicate": False, "ignored": True, "person": person}
+            return ignored, "cached"
         if owntracks and record["state"] is None:
-            return {"updated": False, "duplicate": False, "ignored": True, "person": person}
+            return ignored, "unrelated_region"
         expired = observed <= now - ttl
         if expired:
             if owntracks:
-                return {"updated": False, "duplicate": False, "ignored": True, "person": person}
+                return ignored, "expired"
             raise PresenceError("The observation has expired. Send a fresh phone status.")
         fingerprint = hashlib.sha256(json.dumps(record, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
         request_hash = hashlib.sha256(request_id.encode()).hexdigest() if request_id is not None else None
@@ -318,21 +357,21 @@ class PresenceStore:
             if request_hash in ledger:
                 if ledger[request_hash]["fingerprint"] != fingerprint:
                     raise PresenceError("That request_id was already used for a different observation.")
-                return {"updated": False, "duplicate": True, "person": person}
+                return duplicate, "duplicate"
             previous = stored["people"].get(person)
             if previous:
                 previous_time = _parse_stamp(previous["observed_at"])
                 if observed == previous_time and record != previous:
                     if (owntracks and record["state"] == previous["state"]
                             and previous["source"] in ("owntracks-location", "owntracks-transition")):
-                        return {"updated": False, "duplicate": True, "person": person}
+                        return duplicate, "duplicate"
                     raise PresenceError("A newer or conflicting observation is already saved; send a fresh status.")
                 if observed < previous_time:
                     if owntracks:
-                        return {"updated": False, "duplicate": False, "ignored": True, "person": person}
+                        return ignored, "out_of_order"
                     raise PresenceError("A newer or conflicting observation is already saved; send a fresh status.")
                 if record == previous:
-                    return {"updated": False, "duplicate": True, "person": person}
+                    return duplicate, "duplicate"
             stored["people"][person] = record
             if request_hash is not None:
                 ledger[request_hash] = {"observed_at": record["observed_at"], "fingerprint": fingerprint}
@@ -340,7 +379,8 @@ class PresenceStore:
                     oldest = min(ledger, key=lambda key: ledger[key]["observed_at"])
                     del ledger[oldest]
             private_json(self.path, stored)
-        return {"updated": True, "duplicate": False, "person": person}
+        return {"updated": True, "duplicate": False, "person": person}, (
+            "ambiguous" if record["state"] == "unknown" else "accepted")
 
     def snapshot(self, now=None):
         now, config = _now(now), self.config_getter()

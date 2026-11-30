@@ -193,3 +193,48 @@ def test_runtime_voice_briefing_requires_fresh_home_and_guest_mode_off(tmp_path)
         presence.return_value = home
         get.return_value = CFG | {"guest_mode": True}
         assert runtime.get_voice_briefing(NOW) == {}
+
+
+def test_unknown_phone_fallback_keeps_only_public_rows_and_expires_while_paused(tmp_path):
+    config = CFG | {"home_briefing_public_fallback_enabled": True}
+    runtime = Runtime(tmp_path, tmp_path / "install")
+    runtime.presence.rotate("chris")
+    public = {"synced": NOW.isoformat(), "rows": [
+        {"date": "2026-11-27", "title": "Public news", "source": "NPR"}]}
+    (tmp_path / SEED_FILE).write_text(json.dumps({"synced": NOW.isoformat(), "rows": four_days()}), encoding="utf-8")
+    runtime.home_briefing.sections = {"headlines": public}
+    with patch.object(runtime.config, "get", return_value=config), \
+            patch.object(runtime, "snapshot", return_value={"demo": False, "flights": []}):
+        status = runtime.display_status(NOW) | {"backend_available": True}
+        assert set(status["home_briefing"]) == {"headlines"}
+        assert not status["household_context"]["chris_home"]
+        assert "public_briefing_fallback_until" not in runtime.status(NOW)
+        assert runtime.get_voice_briefing(NOW) == {}
+        assert "home_briefing" not in fresh_household_status(status, status["config"], NOW + timedelta(seconds=30))
+        with patch("flightwall.home_briefing.PUBLIC_SECTIONS", {}), \
+                patch.object(runtime.home_briefing, "_token") as read_token:
+            runtime.home_briefing.refresh(NOW, allow_host=False)
+            read_token.assert_not_called()
+
+
+def test_host_checkin_restores_tv_only_and_ends_with_new_away_report(tmp_path):
+    from flightwall.host_checkin import store_host_checkin
+
+    runtime = Runtime(tmp_path, tmp_path / "install")
+    runtime.config.update({"demo": False, "presence_enabled": True, "guest_ops_enabled": True, "timezone": ZONE})
+    runtime.presence.rotate("chris")
+    (tmp_path / SEED_FILE).write_text(json.dumps({"synced": NOW.isoformat(), "rows": four_days()}), encoding="utf-8")
+    with patch.object(runtime, "snapshot", return_value={"demo": False, "flights": []}):
+        checkin = store_host_checkin(tmp_path, runtime.config.get(), runtime.presence.snapshot(NOW), NOW)
+        status = runtime.display_status(NOW) | {"backend_available": True}
+        assert status["host_checkin_until"] == checkin.isoformat()
+        assert status["presence"]["chris"]["state"] == "unknown"
+        assert not status["household_context"]["chris_home"]
+        assert "guest_ops" in fresh_household_status(status, status["config"], NOW)["home_briefing"]
+        assert "home_briefing" not in fresh_household_status(status, status["config"], NOW, backend_available=False)
+        assert "home_briefing" not in fresh_household_status(status, status["config"] | {"guest_mode": True}, NOW)
+        assert "host_checkin_until" not in runtime.status(NOW)
+        assert runtime.get_voice_briefing(NOW) == {}
+        later = NOW + timedelta(seconds=1)
+        runtime.presence.update("chris", {"state": "away", "observed_at": later.isoformat()}, later)
+        assert "home_briefing" not in runtime.display_status(later)

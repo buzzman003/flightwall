@@ -67,16 +67,25 @@ def home_briefing_sections(status, config, now):
     demo = snapshot.get("demo") if isinstance(snapshot, dict) else status.get("demo")
     if not isinstance(payload, dict) or demo is not False or status.get("backend_available") is not True:
         return {}
-    from .home_briefing import permitted, visible_sections
+    from .home_briefing import PUBLIC_SECTIONS, enabled, visible_sections
+
+    if not enabled(config):
+        return {}
 
     presence = status.get("presence")
     chris = presence.get("chris") if isinstance(presence, dict) else None
-    if not _known(chris, "home") or not permitted(config, {"chris_home": True}):
+    if _known(chris, "away"):
         return {}
-    seen = _time(chris.get("last_seen") or chris.get("observed_at"))
+    seen = _time(chris.get("last_seen") or chris.get("observed_at")) if _known(chris, "home") else None
     ttl = config.get("presence_ttl_minutes", 90)
-    if seen is None or type(ttl) is not int or not -300 <= (now - seen).total_seconds() < ttl * 60:
-        return {}
+    phone_home = seen is not None and type(ttl) is int and -300 <= (now - seen).total_seconds() < ttl * 60
+    checkin_until = _time(status.get("host_checkin_until"))
+    host_allowed = phone_home or (checkin_until is not None and now < checkin_until)
+    if not host_allowed:
+        from .briefing_fallback import public_briefing_fallback_active
+        if not public_briefing_fallback_active(config, status.get("public_briefing_fallback_until"), now):
+            return {}
+        payload = {section: payload[section] for section in PUBLIC_SECTIONS if section in payload}
     fresh = visible_sections(payload, now, config.get("timezone", "UTC"))
     if config.get("guest_ops_details_enabled") is not True:
         if fresh.get("guest_ops", {}).get("detail") is True:

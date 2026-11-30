@@ -531,7 +531,12 @@ Detailed private display rows may contain provider-supplied guest names,
 listing labels and booking platforms. Keep contact data, message bodies, door
 codes, booking identifiers and credentials out of the card payload. Keep
 all rental details out of persistent storage, logs, MCP, Alexa and releases.
-A fresh Chris Home report and Guest mode off are required on every frame.
+A fresh Chris Home report or an unexpired, explicit local Chris check-in and
+Guest mode off are required on every TV frame for the host cards. The local
+check-in applies only to the Home and Host Briefing TV deck. It does not renew
+phone presence or grant voice access and ends with a newer phone observation.
+The optional 5 p.m.–11 a.m. unknown-location fallback serves public headlines
+and Local Events only and is suppressed by confirmed Away or known travel.
 Old rental dates must not carry over at local midnight. A temporary private
 counts snapshot expires without a refresh. The dedicated voice read route
 returns source-attributed public headlines and bounded numeric counts only.

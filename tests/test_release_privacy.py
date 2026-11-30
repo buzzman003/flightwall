@@ -40,7 +40,7 @@ class ReleasePrivacyTests(unittest.TestCase):
                  "adsblol-usage.json", "adsblol-fast-usage.json", "adsblol-usage.lock",
                  "personal-travel.json", "personal-travel.lock",
                  "delta-travel-status.json", "delta-travel-lisa-status.json", "visit-activity.json",
-                 "guest-ops-snapshot.json", "hospitable.key")
+                 "guest-ops-snapshot.json", "host-checkin.json", "hospitable.key")
         for name in names:
             with self.subTest(name=name):
                 path = self.source / name

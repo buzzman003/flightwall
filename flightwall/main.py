@@ -84,6 +84,10 @@ def parser():
     presence = commands.add_parser("presence-pair", help="With that person's approval, rotate their private phone-presence token")
     presence.add_argument("person", choices=["chris", "lisa"])
     presence.add_argument("--show-token", action="store_true", help="Explicitly print the newly generated token locally")
+    host_checkin = commands.add_parser("host-checkin", help="Confirm you are home for the host TV cards on this device")
+    checkin_action = host_checkin.add_mutually_exclusive_group(required=True)
+    checkin_action.add_argument("--home", action="store_true", help="Confirm Chris is home now")
+    checkin_action.add_argument("--clear", action="store_true", help="Clear a manual host check-in")
     revoke = commands.add_parser("remote-revoke", help="Revoke remote OAuth connections while the service is stopped")
     revoke.add_argument("--rotate-token", action="store_true")
     alexa = commands.add_parser("alexa-info", help="Show the separate Alexa bridge connection details")
@@ -382,6 +386,21 @@ def main(argv=None):
             if args.show_token:
                 info["presence_token"] = token
             emit(info)
+        elif command == "host-checkin":
+            from .host_checkin import HOST_CHECKIN_FILE, store_host_checkin
+            from .presence import PresenceStore
+            if args.clear:
+                (store.data_dir / HOST_CHECKIN_FILE).unlink(missing_ok=True)
+                emit({"cleared": True})
+            else:
+                config = store.get()
+                now = datetime.now(timezone.utc)
+                presence = PresenceStore(store.data_dir, store.get).snapshot(now)
+                chris = presence["chris"]
+                if chris["stale"] is False and chris["state"] == "away":
+                    raise ValueError("A fresh Away report is active. Send a new Home location from your phone.")
+                expiry = store_host_checkin(store.data_dir, config, presence, now)
+                emit({"host_checkin_until": expiry.isoformat()})
         elif command == "remote-info":
             from .remote import RemoteServer
             token_path = store.data_dir / "control-token.txt"
