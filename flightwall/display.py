@@ -871,6 +871,27 @@ def _presentation_layer(frame, viewport, name):
     return _project_layer(frame, viewport, frame.info.get(name))
 
 
+def attach_guest_calendar(frame, state, config, screen_size, now, timer_progress=None, ticker_progress=None):
+    frame.info.pop("guest_calendar_patch", None)
+    if state.get("view") != "guest_calendar":
+        return
+    from .host_calendar_view import BOOKING_GRID_BOX, calendar_page, draw_booking_grid
+
+    selected = calendar_page(state, config, now)
+    if selected is None:
+        return
+    day, rows, _, _ = selected
+    x, y, w, h = BOOKING_GRID_BOX
+    left, top, width, height = display_content_bounds(state, now, timer_progress, ticker_progress)
+    box = (left + x * width / 512, top + y * height / 256, w * width / 512, h * height / 256)
+    _, _, dest_w, dest_h = display_viewport(screen_size, frame.size, config.get("display_scale_mode", "fit"))
+    if not dest_w or not dest_h:
+        return
+    size = (max(w, min(2048, round(box[2] * dest_w / 512))),
+            max(h, min(1024, round(box[3] * dest_h / 256))))
+    frame.info["guest_calendar_patch"] = (box, draw_booking_grid(day, rows, size))
+
+
 def _project_layer(frame, viewport, value, max_size=(2048, 1024)):
     try:
         box, image = value
@@ -925,6 +946,12 @@ def _present_frame(frame, config, size):
         if patch:
             image, (x, y, width, height) = patch
             output.paste(image.resize((width, height), Image.Resampling.LANCZOS), (x, y))
+    calendar = _presentation_layer(frame, viewport, "guest_calendar_patch")
+    if calendar:
+        image, (x, y, width, height) = calendar
+        if image.size != (width, height):
+            image = image.resize((width, height), Image.Resampling.LANCZOS)
+        output.paste(image, (x, y))
     photo = _project_layer(frame, viewport, frame.info.get("couple_photo"), max_size=(3840, 2160))
     if photo:
         image, (x, y, width, height) = photo
@@ -1315,6 +1342,8 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
                                           wall_now, timer_progress, ticker_progress)
                     attach_dinner_photos(frame, state, config, display_surface.get_size(),
                                          wall_now, timer_progress, ticker_progress)
+                    attach_guest_calendar(frame, state, config, display_surface.get_size(),
+                                          wall_now, timer_progress, ticker_progress)
                     if show_couple_photo:
                         attach_couple_photo(frame, state, config, couple_photos, display_surface.get_size(),
                                             wall_now, timer_progress, ticker_progress)

@@ -17,6 +17,10 @@ HOST_MOVEMENT_DAYS = 2
 HOST_STAY_LOOKAHEAD_DAYS = 90
 MAX_CURRENT_STAY_NIGHTS = 14
 HOST_MAX_ROWS = 128
+GUEST_CALENDAR_DAYS = 7
+GUEST_CALENDAR_CHECKOUT_LOOKAHEAD_DAYS = 1094
+MAX_CALENDAR_LISTINGS = 128
+GUEST_CALENDAR_STATES = frozenset(("clear", "booked", "arrival", "departure", "turnover", "overlap"))
 MESSAGE_LOOKBACK_DAYS = 7
 MAX_MESSAGE_THREADS = 8
 MAX_THREAD_MESSAGES = 256
@@ -261,12 +265,85 @@ def _host_stays(rows, property_labels, *, first_name_only=False):
     return stays.values()
 
 
-def _request_stays(opener, token, properties, start, end, field, *, extra=()):
+def _request_stays(opener, token, properties, start, end, field, *, extra=(), include="guest,properties,listings"):
     filters = [("start_date", start.isoformat()), ("end_date", end.isoformat()), ("status[]", "accepted"),
-               ("date_query", field), ("include", "guest,properties,listings"), *extra]
+               ("date_query", field), ("include", include), *extra]
     for offset in range(0, len(properties), PAGE_SIZE):
         selected = [("properties[]", identity) for identity in properties[offset:offset + PAGE_SIZE]]
         yield from _rows(opener, "reservations", token, [*filters, *selected])
+
+
+def _calendar_properties(row, property_labels):
+    """Use provider property IDs for joins and discard them before display."""
+    identities = set()
+    resources = _resources(row.get("properties")) or _resources(row.get("property"))
+    references = [item.get("id") for item in resources]
+    if row.get("property_id") is not None:
+        references.append(row["property_id"])
+    for reference in references:
+        if not isinstance(reference, str):
+            raise GuestOperationsError("A booking calendar property could not be verified.")
+        identity = str(UUID(reference))
+        if identity not in property_labels:
+            raise GuestOperationsError("A booking calendar property could not be verified.")
+        identities.add(identity)
+    if not identities:
+        raise GuestOperationsError("A booking calendar property could not be verified.")
+    return frozenset(identities)
+
+
+def _calendar_cell(booked, arrivals, departures):
+    if booked > 1:
+        return "overlap"
+    if arrivals and departures:
+        return "turnover"
+    if arrivals:
+        return "arrival"
+    if departures:
+        return "departure"
+    return "booked" if booked else "clear"
+
+
+def _project_guest_calendar(today, property_labels, reservations):
+    """Summarize returned confirmed bookings by property and property-local day."""
+    days = tuple(today + timedelta(days=offset) for offset in range(GUEST_CALENDAR_DAYS))
+    stays = {}
+    for row in reservations:
+        stay = _accepted_stay(row, host_detail=True)
+        if stay is None:
+            continue
+        identity, arrival, departure = stay
+        if arrival > days[-1] or departure < days[0]:
+            continue
+        properties = _calendar_properties(row, property_labels)
+        detail = arrival, departure, properties
+        if stays.setdefault(identity, detail) != detail:
+            raise GuestOperationsError("Hospitable returned conflicting calendar booking details.")
+
+    facts = {identity: [[0, 0, 0] for _ in days] for identity in property_labels}
+    for arrival, departure, properties in stays.values():
+        for identity in properties:
+            for day, cell in zip(days, facts[identity]):
+                cell[0] += arrival <= day < departure
+                cell[1] += day == arrival
+                cell[2] += day == departure
+
+    order = sorted(property_labels, key=lambda identity: (property_labels[identity].casefold(),
+                                                          property_labels[identity], identity))
+    return [{"listing": property_labels[identity], "days": [_calendar_cell(*cell) for cell in facts[identity]]}
+            for identity in order]
+
+
+def _request_guest_calendar(opener, token, today, property_labels):
+    if len(property_labels) > MAX_CALENDAR_LISTINGS or not all(property_labels.values()):
+        raise GuestOperationsError("Hospitable calendar listing labels could not be verified.")
+    # A checkout search includes existing stays that started before the grid.
+    # Hospitable caps the future end date at three years, so stay within that
+    # horizon across leap years and provider/property timezone boundaries.
+    end = today + timedelta(days=GUEST_CALENDAR_CHECKOUT_LOOKAHEAD_DAYS)
+    reservations = _request_stays(opener, token, sorted(property_labels), today - timedelta(days=1), end,
+                                  "checkout", include="properties")
+    return _project_guest_calendar(today, property_labels, reservations)
 
 
 def _host_row_order(row):
@@ -371,7 +448,8 @@ def _pending_messages(opener, token, today, now, property_labels, message_summar
     return pending
 
 
-def fetch_host_operations(token, today, *, now=None, message_summary=None, message_text_summary=None):
+def fetch_host_operations(token, today, *, now=None, message_summary=None, message_text_summary=None,
+                          include_calendar=False):
     """Read two days of turns and active short stays for the private TV.
 
     Movement and active-stay results are independent. A provider failure or
@@ -425,6 +503,12 @@ def fetch_host_operations(token, today, *, now=None, message_summary=None, messa
                                                        message_text_summary)
     except _PROVIDER_ERRORS:
         pass
+
+    if include_calendar:
+        try:
+            sections["guest_calendar"] = _request_guest_calendar(opener, token, today, property_labels)
+        except _PROVIDER_ERRORS:
+            pass
 
     if not sections:
         raise GuestOperationsError("Hospitable guest operations could not be refreshed.")

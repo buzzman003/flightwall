@@ -50,6 +50,7 @@ DEFAULTS = {
     "lisa_private_enabled": False, "chris_agenda_enabled": False, "visit_activity_enabled": False,
     "home_briefing_enabled": False, "guest_ops_enabled": False, "guest_ops_details_enabled": False,
     "guest_ops_support_mail_enabled": False, "guest_ops_summary_enabled": False,
+    "guest_calendar_enabled": False,
     "guest_message_summaries_enabled": False, "guest_message_text_ai_enabled": False,
     "guest_mode": False,
     "messages_enabled": False, "chris_gmail_enabled": False, "lisa_gmail_enabled": False,

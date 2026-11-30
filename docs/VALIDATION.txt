@@ -1,3 +1,11 @@
+0.4.47 HOSPITABLE BOOKING CALENDAR
+
+Check the exact board-local 5 p.m. cutoff and midnight reset for both host
+movement cards. Validate seven booking dates and listing pagination,
+provider-completeness checks, no LED effect in the calendar panel, brightness
+and insets. Confirm expiry, Away, Guest mode and backend loss remove the grid
+even during pause. The physical TV check needs a fresh Home report.
+
 0.4.46 GUEST REQUEST SUMMARIES AND PHONE STATUS
 
 Use synthetic guest messages to test redaction, action selection, privacy

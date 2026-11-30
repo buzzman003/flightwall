@@ -1,4 +1,4 @@
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 import io
 import json
 import unittest
@@ -163,6 +163,58 @@ class GuestOperationsTests(unittest.TestCase):
             opener.open.side_effect = [page([{"id": LISTING}]), page([]), page([]), page([], last=5),
                                        page([], last=5)]
             self.assertEqual(fetch_host_operations("fixture-token", TODAY, now=now), {"guest_ops": []})
+
+    def test_host_calendar_covers_overlapping_stays_and_all_named_properties(self):
+        now = datetime(2026, 10, 31, 23, tzinfo=timezone.utc)
+        bridge_listing = "00000000-0000-4000-8000-000000000002"
+        empty_listing = "00000000-0000-4000-8000-000000000003"
+        properties = [{"id": empty_listing, "name": "Empty Cottage"},
+                      {"id": bridge_listing, "name": "Bridge Cottage"},
+                      {"id": LISTING, "name": "Aster Cottage"}]
+        checkout = stay("checkout-private", "2026-10-29", "2026-10-31", property_id=LISTING)
+        checkin = stay("checkin-private", "2026-10-31T23:30:00-05:00", "2026-11-02T11:00:00-06:00",
+                       properties={"data": [{"id": LISTING}]}, guest={"full_name": "Private name"},
+                       notes="Private access information")
+        later = stay("overlap-private", "2026-11-01", "2026-11-03", property_id=LISTING)
+        bridge = stay("bridge-private", "2026-08-01", (TODAY + timedelta(days=900)).isoformat(),
+                      property_id=bridge_listing)
+        last = stay("last-private", "2026-11-06", "2026-11-08", property_id=LISTING)
+        cancelled = stay("cancelled-private", "2026-11-01", "2026-11-07",
+                         property_id=empty_listing, status="cancelled")
+        owner = stay("owner-private", "2026-11-01", "2026-11-07", property_id=empty_listing, owner_stay=True)
+        without_property = stay("distant-private", "2026-11-10", "2026-11-11")
+        with patch("flightwall.guest_operations.build_opener") as build:
+            opener = build.return_value
+            opener.open.side_effect = [page(properties), page([]), page([]), page([]), page([]),
+                                       page([checkout, checkin, bridge, cancelled], last=2),
+                                       page([checkin, later, last, owner, without_property], current=2, last=2)]
+            result = fetch_host_operations("fixture-token", TODAY, now=now, include_calendar=True)
+        self.assertEqual(result["guest_calendar"], [
+            {"listing": "Aster Cottage", "days": ["turnover", "overlap", "departure", "departure",
+                                                "clear", "clear", "arrival"]},
+            {"listing": "Bridge Cottage", "days": ["booked"] * 7},
+            {"listing": "Empty Cottage", "days": ["clear"] * 7},
+        ])
+        queries = [parse_qs(urlsplit(call.args[0].full_url).query) for call in opener.open.call_args_list[-2:]]
+        self.assertEqual([query["page"] for query in queries], [["1"], ["2"]])
+        for query in queries:
+            self.assertEqual(query["date_query"], ["checkout"])
+            self.assertEqual(query["start_date"], ["2026-10-30"])
+            self.assertEqual(query["end_date"], [(TODAY + timedelta(days=1094)).isoformat()])
+            self.assertEqual(query["include"], ["properties"])
+            self.assertEqual(query["properties[]"], [LISTING, bridge_listing, empty_listing])
+
+    def test_host_calendar_fails_closed_without_hiding_other_sections(self):
+        now = datetime(2026, 10, 31, 23, tzinfo=timezone.utc)
+        invalid = [stay("unresolved", "2026-10-31", "2026-11-01", property_id=4)]
+        conflict = [stay("conflict", "2026-10-31", "2026-11-01", property_id=LISTING),
+                    stay("conflict", "2026-10-31", "2026-11-02", property_id=LISTING)]
+        for tail in (page(invalid), page(conflict), page([], last=5), OSError("provider refused the range")):
+            with self.subTest(tail=tail), patch("flightwall.guest_operations.build_opener") as build:
+                build.return_value.open.side_effect = [page([{"id": LISTING, "name": "Aster"}]),
+                                                       page([]), page([]), page([]), page([]), tail]
+                result = fetch_host_operations("fixture-token", TODAY, now=now, include_calendar=True)
+                self.assertEqual(result, {"guest_ops": [], "guest_staying": [], "guest_messages": []})
 
     def test_host_messages_project_only_recent_valid_latest_guest_rows(self):
         now = datetime(2026, 10, 31, 23, tzinfo=timezone.utc)

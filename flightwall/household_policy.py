@@ -9,6 +9,7 @@ from datetime import datetime, timedelta, timezone
 import math
 import re
 from urllib.parse import urlsplit
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from .outlook import ACTIVITIES_PER_PAGE, activity_agenda, trip_preview
 from .personal import dinner_daily_window, dinner_meal_date, personal_card_visible
 from .card_preferences import card_enabled
@@ -20,11 +21,13 @@ HOME_BRIEFING_VIEWS = {
     "guest_ops": ("guest_ops", "guest_ops_enabled"),
     "guest_staying": ("guest_staying", "guest_ops_details_enabled"),
     "guest_messages": ("guest_messages", "guest_ops_details_enabled"),
+    "guest_calendar": ("guest_calendar", "guest_calendar_enabled"),
 }
 HEADLINES_PER_PAGE = 2
 MAX_HEADLINES = 6
 GUEST_ROWS_PER_PAGE = 4
 GUEST_MESSAGES_PER_PAGE = 2
+GUEST_CALENDAR_PER_PAGE = 7
 
 
 def _time(value):
@@ -80,8 +83,9 @@ def home_briefing_sections(status, config, now):
             fresh.pop("guest_ops", None)
         fresh.pop("guest_staying", None)
         fresh.pop("guest_messages", None)
+        fresh.pop("guest_calendar", None)
     if config.get("guest_ops_enabled") is not True:
-        for section in ("guest_ops", "guest_staying", "guest_messages"):
+        for section in ("guest_ops", "guest_staying", "guest_messages", "guest_calendar"):
             fresh.pop(section, None)
     if not fresh.get("guest_staying", {}).get("rows"):
         fresh.pop("guest_staying", None)
@@ -94,6 +98,20 @@ def home_briefing_sections(status, config, now):
             if config.get(flag) is True and section in fresh}
 
 
+def guest_operations_tomorrow(config, now):
+    """Return the board-local target date once the evening cutoff passes."""
+    try:
+        local = now.astimezone(ZoneInfo(config.get("timezone") or "UTC"))
+    except (TypeError, ValueError, OverflowError, ZoneInfoNotFoundError):
+        return None
+    return (local.date() + timedelta(days=1)).isoformat() if local.hour >= 17 else None
+
+
+def guest_operations_display_rows(rows, config, now):
+    tomorrow = guest_operations_tomorrow(config, now)
+    return [row for row in rows if row["date"] == tomorrow] if tomorrow else rows
+
+
 def guest_operations_summary(status, config, now, sections=None):
     if config.get("guest_ops_summary_enabled") is not True:
         return {}
@@ -101,7 +119,10 @@ def guest_operations_summary(status, config, now, sections=None):
 
     if sections is None:
         sections = home_briefing_sections(status, config, now)
-    return operations_summary(sections, now, config.get("timezone", "UTC"), status.get("guest_ops_focus"))
+    summary = operations_summary(sections, now, config.get("timezone", "UTC"), status.get("guest_ops_focus"))
+    if summary:
+        summary["rows"] = guest_operations_display_rows(summary["rows"], config, now)
+    return summary
 
 
 def _flights(status, config):
@@ -491,12 +512,19 @@ def build_rotation(status, config, now=None):
         if section is None:
             continue
         if section.get("detail") is True:
-            count = len(section["rows"])
+            rows = section["rows"]
+            if view == "guest_ops":
+                rows = guest_operations_display_rows(rows, config, now)
+            count = len(rows)
             page_size = GUEST_MESSAGES_PER_PAGE if view == "guest_messages" else GUEST_ROWS_PER_PAGE
             for page in range(max(1, math.ceil(count / page_size))):
                 add(view, f"{view}:{page}", briefing_page=page)
         else:
             add(view)
+    if "guest_calendar" in briefing:
+        count = len(briefing["guest_calendar"]["rows"])
+        for page in range(math.ceil(count / GUEST_CALENDAR_PER_PAGE)):
+            add("guest_calendar", f"guest_calendar:{page}", seconds=max(duration, 20), briefing_page=page)
     if "headlines" in briefing:
         count = min(len(briefing["headlines"]["rows"]), MAX_HEADLINES)
         for page in range(math.ceil(count / HEADLINES_PER_PAGE)):

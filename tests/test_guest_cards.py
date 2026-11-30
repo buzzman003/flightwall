@@ -1,11 +1,12 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 
 from PIL import Image, ImageDraw
 import pytest
 
 from flightwall.display import entry_render_state
-from flightwall.household_policy import build_rotation
+from flightwall.home_briefing import voice_summary
+from flightwall.household_policy import build_rotation, guest_operations_summary
 from flightwall.render import BASE_SIZE, _guest_briefing, render_frame
 
 
@@ -86,3 +87,65 @@ def test_guest_second_page_survives_projection_and_hides_on_away_even_when_pause
         render_frame(state, DETAIL_CONFIG)
     hidden = [call.args[2] for call in draw_text.call_args_list]
     assert all(word not in hidden for word in ("GUEST OPERATIONS", "Guest 4", "Guest 5"))
+
+
+def test_host_operations_only_show_tomorrow_after_five_local():
+    # November 27 at 4:59 p.m. Central, then exactly 5 p.m.
+    before = datetime(2026, 11, 27, 22, 59, tzinfo=timezone.utc)
+    cutoff = before + timedelta(minutes=1)
+    day = before.date().isoformat()
+    current = [GUEST | {"date": day, "kind": "departure", "guest": f"Earlier Guest {i}"} for i in range(5)]
+    tomorrow = [GUEST | {"kind": "arrival", "guest": "Tomorrow Guest"}]
+    detail = {"synced": before.isoformat(), "day": day, "detail": True}
+    status = {"snapshot": {"demo": False, "flights": []}, "backend_available": True,
+              "presence": {"chris": {"state": "home", "last_seen": before.isoformat(), "stale": False}},
+              "home_briefing": {
+                  "guest_ops": detail | {"rows": current + tomorrow},
+                  "guest_messages": detail | {"rows": [{"date": day, "kind": "pending"}]},
+              }}
+    config = DETAIL_CONFIG | {"guest_ops_summary_enabled": True}
+    before_deck = build_rotation(status, config, before)
+    assert [entry["key"] for entry in before_deck if entry["view"] == "guest_ops"] == ["guest_ops:0", "guest_ops:1"]
+    assert len(guest_operations_summary(status, config, before)["rows"]) == 2
+    retained = entry_render_state(status, config,
+                                  next(entry for entry in before_deck if entry["view"] == "guest_ops"), before)
+    after_deck = build_rotation(status, config, cutoff)
+    assert [entry["key"] for entry in after_deck if entry["view"] == "guest_ops"] == ["guest_ops:0"]
+    assert any(entry["view"] == "guest_messages" for entry in after_deck)
+    summary = guest_operations_summary(status, config, cutoff)
+    assert [row["date"] for row in summary["rows"]] == [GUEST["date"]]
+    assert summary["rows"][0]["arrivals"] == 1
+    assert voice_summary(status["home_briefing"], before.date())["guest_ops"]["today"]["departures"] == 5
+
+    with patch("flightwall.render._text") as draw_text:
+        render_frame(retained | {"now": cutoff.isoformat(), "rotation_paused": True}, config)
+    words = [call.args[2] for call in draw_text.call_args_list]
+    assert "Tomorrow Guest" in words
+    assert not any(word.startswith("Earlier Guest") for word in words)
+
+    summary_entry = next(entry for entry in after_deck if entry["view"] == "guest_summary")
+    with patch("flightwall.render._text") as draw_text:
+        render_frame(entry_render_state(status, config, summary_entry, cutoff), config)
+    words = [call.args[2] for call in draw_text.call_args_list]
+    assert {"HOST BRIEF", "TOMORROW", "CHECK-INS", "CHECKOUTS"} <= set(words)
+    assert "TODAY" not in words
+
+    status["home_briefing"]["guest_ops"]["rows"] = current
+    with patch("flightwall.render._text") as draw_text:
+        render_frame(entry_render_state(status, config, {"view": "guest_ops"}, cutoff), config)
+    words = [call.args[2] for call in draw_text.call_args_list]
+    assert {"TOMORROW", "NO ARRIVALS OR DEPARTURES"} <= set(words)
+
+
+def test_host_operations_resume_today_and_tomorrow_at_local_midnight():
+    midnight = datetime(2026, 11, 28, 6, tzinfo=timezone.utc)
+    today = "2026-11-28"
+    detail = {"synced": midnight.isoformat(), "day": today, "detail": True}
+    rows = [GUEST | {"date": today, "kind": "arrival"},
+            GUEST | {"date": "2026-11-29", "kind": "departure"}]
+    status = {"snapshot": {"demo": False, "flights": []}, "backend_available": True,
+              "presence": {"chris": {"state": "home", "last_seen": midnight.isoformat(), "stale": False}},
+              "home_briefing": {"guest_ops": detail | {"rows": rows}}}
+    config = DETAIL_CONFIG | {"guest_ops_summary_enabled": True}
+    assert [row["date"] for row in guest_operations_summary(status, config, midnight)["rows"]] == [
+        "2026-11-28", "2026-11-29"]

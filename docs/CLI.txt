@@ -257,6 +257,16 @@ Private TV output stays separate from Alexa and maintenance status. If
 the service is unavailable or the message cannot be safely summarized,
 the card shows its local result or directs the host to the Hospitable inbox.
 
+To include a private, seven-day booking grid on the TV:
+
+    "$FW" config --set guest_calendar_enabled true
+
+The grid also requires detailed Guest Operations and a fresh Chris Home
+report. It shows listing names and confirmed booking days. Grey cells mean
+no confirmed booking was returned for that cell. The grid is not a pricing
+or availability calendar. Host Brief and Guest Operations show tomorrow
+only from 5 p.m. local time until midnight.
+
 DIAGNOSTICS
 
     "$FW" diagnose

@@ -1,3 +1,10 @@
+FLIGHT WALL 0.4.47 — HOSPITABLE BOOKING CALENDAR
+
+At 5 p.m. in the board's time zone, Host Brief and Guest Operations move
+to tomorrow. Both dates return at midnight. The optional Booking Calendar
+shows seven days of confirmed bookings by listing, in a crisp TV-resolution
+panel. It requires the fresh Home report used for the other host cards.
+
 FLIGHT WALL 0.4.46 — GUEST REQUEST SUMMARIES AND PHONE STATUS
 
 An optional private guest-message mode can summarize the newest unanswered

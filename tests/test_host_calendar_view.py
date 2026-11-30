@@ -1,0 +1,71 @@
+from datetime import datetime, timedelta, timezone
+
+from PIL import Image
+import pytest
+
+from flightwall.config import DEFAULTS
+from flightwall.display import _present_frame, attach_guest_calendar, entry_render_state
+from flightwall.home_briefing import visible_sections, voice_summary
+from flightwall.host_calendar_view import calendar_page, draw_booking_grid
+from flightwall.household_policy import build_rotation
+
+
+NOW = datetime(2026, 11, 29, 23, 30, tzinfo=timezone.utc)
+CONFIG = DEFAULTS | {"demo": False, "timezone": "America/Chicago", "presence_enabled": True,
+                     "guest_ops_enabled": True, "guest_ops_details_enabled": True,
+                     "guest_calendar_enabled": True}
+
+
+def status():
+    section = {"detail": True, "day": "2026-11-29", "synced": NOW.isoformat()}
+    days = ["arrival", "booked", "departure", "clear", "turnover", "overlap", "clear"]
+    return {"snapshot": {"demo": False, "flights": []}, "backend_available": True,
+            "presence": {"chris": {"state": "home", "last_seen": NOW.isoformat(), "stale": False}},
+            "home_briefing": {"guest_ops": section | {"rows": []},
+                              "guest_calendar": section | {"rows": [
+                                  {"listing": f"Unit {n}", "days": days, "guest": "Sensitive"}
+                                  for n in range(8)]}}}
+
+
+def test_private_calendar_pages_follow_host_cards_and_render_without_the_led_filter():
+    data = status()
+    entries = build_rotation(data, CONFIG, NOW)
+    assert [entry["key"] for entry in entries if entry["view"].startswith("guest_")] == [
+        "guest_ops:0", "guest_calendar:0", "guest_calendar:1"]
+    state = entry_render_state(data, CONFIG, next(e for e in entries if e["key"] == "guest_calendar:1"), NOW)
+    assert calendar_page(state, CONFIG, NOW)[1][0][0] == "Unit 7"
+    assert "Sensitive" not in repr(state["home_briefing"])
+    frame = Image.new("RGB", (512, 256))
+    attach_guest_calendar(frame, state, CONFIG, (1920, 1080), NOW, 1, 1)
+    (x, y, _, _), image = frame.info["guest_calendar_patch"]
+    assert image.width > 484 and image.height > 170
+    for led in (True, False):
+        output = _present_frame(frame, CONFIG | {"led_effect": led, "brightness": 1}, (1920, 960))
+        assert output.getpixel((round(x * 1920 / 512) + 2, round(y * 960 / 256) + 2)) == image.getpixel((2, 2))
+
+    private = visible_sections(data["home_briefing"], NOW, CONFIG["timezone"])
+    assert "Unit 7" not in repr(voice_summary(private, NOW.date()))
+    assert draw_booking_grid(*calendar_page(state, CONFIG, NOW)[:2], (484, 170)).size == (484, 170)
+
+
+@pytest.mark.parametrize("note", ["guest", "away", "backend", "expired", "disabled", "detail"])
+def test_calendar_layer_rechecks_private_conditions_even_for_already_selected_card(note):
+    data = status()
+    state = entry_render_state(data, CONFIG, {"view": "guest_calendar"}, NOW)
+    config, now = CONFIG.copy(), NOW
+    if note == "guest":
+        config["guest_mode"] = True
+    elif note == "away":
+        state["presence"]["chris"]["state"] = "away"
+    elif note == "backend":
+        state["backend_available"] = False
+    elif note == "expired":
+        now += timedelta(minutes=35)
+    elif note == "disabled":
+        config["guest_calendar_enabled"] = False
+    elif note == "detail":
+        config["guest_ops_details_enabled"] = False
+    frame = Image.new("RGB", (512, 256))
+    frame.info["guest_calendar_patch"] = ((0, 0, 10, 10), Image.new("RGB", (10, 10)))
+    attach_guest_calendar(frame, state | {"rotation_paused": True}, config, (1920, 1080), now)
+    assert "guest_calendar_patch" not in frame.info

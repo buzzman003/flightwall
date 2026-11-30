@@ -7,7 +7,8 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from .briefing_public import fetch_events, fetch_headlines
 from .feeds import parse_time
-from .guest_operations import fetch_host_operations, fetch_operations
+from .guest_operations import (GUEST_CALENDAR_DAYS, GUEST_CALENDAR_STATES, LISTING_LABEL_LIMIT,
+                               MAX_CALENDAR_LISTINGS, fetch_host_operations, fetch_operations)
 
 
 SEED_FILE = "guest-ops-snapshot.json"
@@ -17,9 +18,10 @@ REFRESH = {"headlines": timedelta(minutes=30), "events": timedelta(hours=2),
 HOST_THREAD_RETRY = timedelta(seconds=90)
 FRESHNESS = {"headlines": timedelta(hours=3), "events": timedelta(hours=8),
              "guest_ops": timedelta(hours=2), "guest_staying": timedelta(minutes=35),
-             "guest_messages": timedelta(minutes=20)}
-HOST_SECTIONS = {"guest_ops", "guest_staying", "guest_messages"}
-TV_PERMISSIONS = ("guest_ops_details_enabled", "guest_ops_support_mail_enabled", "guest_ops_summary_enabled")
+             "guest_messages": timedelta(minutes=20), "guest_calendar": timedelta(minutes=35)}
+HOST_SECTIONS = {"guest_ops", "guest_staying", "guest_messages", "guest_calendar"}
+TV_PERMISSIONS = ("guest_ops_details_enabled", "guest_ops_support_mail_enabled", "guest_ops_summary_enabled",
+                  "guest_calendar_enabled")
 MAX_HOST_ROWS = 128
 SUPPORT_MAIL = "guest_support"
 
@@ -78,6 +80,22 @@ def _host_rows(section, rows, today):
     return projected
 
 
+def _guest_calendar_rows(rows):
+    if not 0 < len(rows) <= MAX_CALENDAR_LISTINGS:
+        return None
+    projected = []
+    for row in rows:
+        if not isinstance(row, dict):
+            return None
+        listing, days = row.get("listing"), row.get("days")
+        if not _label(listing, LISTING_LABEL_LIMIT) or not isinstance(days, list) or len(days) != GUEST_CALENDAR_DAYS:
+            return None
+        if not all(isinstance(day, str) and day in GUEST_CALENDAR_STATES for day in days):
+            return None
+        projected.append({"listing": listing, "days": days.copy()})
+    return projected
+
+
 def visible_sections(payload, now, timezone_name):
     """Validate a fresh snapshot and project only the presentation fields."""
     if not isinstance(payload, dict):
@@ -96,6 +114,12 @@ def visible_sections(payload, now, timezone_name):
         except (TypeError, ValueError, OverflowError):
             continue
         if not timedelta(0) <= now - synced < max_age:
+            continue
+        if section == "guest_calendar":
+            if data.get("detail") is True and data.get("day") == today.isoformat():
+                rows = _guest_calendar_rows(data["rows"])
+                if rows:
+                    result[section] = {"synced": synced.isoformat(), "day": today.isoformat(), "detail": True, "rows": rows}
             continue
         detail = section in HOST_SECTIONS and data.get("detail") is True
         if detail:
@@ -236,15 +260,16 @@ class HomeBriefing:
                 detail = config.get("guest_ops_details_enabled") is True
                 summaries = config.get("guest_message_summaries_enabled") is True
                 text_ai = summaries and config.get("guest_message_text_ai_enabled") is True
-                scope = zone_name, today, binding, detail, summaries, text_ai
+                calendar = detail and config.get("guest_calendar_enabled") is True
+                scope = zone_name, today, binding, detail, summaries, text_ai, calendar
                 if self._due("guest_ops", now, scope):
                     retry = self.host_retry_scope == scope
                     self.host_retry_scope = None
                     if detail:
-                        thread_missing = self._refresh_host(token, today, now.astimezone(ZoneInfo(zone_name)),
-                                                            binding, summaries, text_ai)
-                        if thread_missing and not retry:
-                            # Make one early retry when other host sections succeeded.
+                        section_missing = self._refresh_host(token, today, now.astimezone(ZoneInfo(zone_name)),
+                                                             binding, summaries, text_ai, calendar)
+                        if section_missing and not retry:
+                            # Make one early retry when some of the host feed succeeded.
                             self.attempts["guest_ops"] = scope, now - REFRESH["guest_ops"] + HOST_THREAD_RETRY
                             self.host_retry_scope = scope
                     else:
@@ -253,11 +278,13 @@ class HomeBriefing:
                         and self._due(SUPPORT_MAIL, now, (zone_name, today, binding))):
                     self._refresh_support(now, zone_name, today, binding)
 
-    def _refresh_host(self, token, today, now, binding, summaries, text_ai):
+    def _refresh_host(self, token, today, now, binding, summaries, text_ai, calendar):
         try:
             options = {"message_summary": self.message_summary} if summaries and self.message_summary else {}
             if text_ai and self.message_summary is not None:
                 options["message_text_summary"] = self.message_summary.summarize_text
+            if calendar:
+                options["include_calendar"] = True
             sections = fetch_host_operations(token, today, now=now, **options)
         except (OSError, TypeError, ValueError, OverflowError, RecursionError):
             return False
@@ -269,7 +296,8 @@ class HomeBriefing:
                 rest[key] = {"synced": now.isoformat(), "day": today.isoformat(), "detail": True,
                              "rows": sections[key], "binding": binding}
         self.sections = rest
-        return bool(sections) and "guest_messages" not in sections
+        return bool(sections) and ("guest_messages" not in sections
+                                   or calendar and "guest_calendar" not in sections)
 
     def _refresh_support(self, now, zone_name, today, binding):
         from .host_support_mail import fetch_airbnb_support
@@ -306,6 +334,8 @@ class HomeBriefing:
             if (not token or section.get("binding") != binding
                     or (section.get("detail") is True and not detail_enabled)):
                 sections.pop(key, None)
+        if config.get("guest_calendar_enabled") is not True:
+            sections.pop("guest_calendar", None)
         if host_enabled and not token:
             seed = self._seed()
             if isinstance(seed, dict):

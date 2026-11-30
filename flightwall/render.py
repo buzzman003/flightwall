@@ -233,7 +233,7 @@ def _footer(draw, state, view, now, tz, personal_item=None):
     elif view == "today_activities":
         status, color = "FAMILY CALENDAR / LOCAL TIME", MUTED
     elif view in {"chris_agenda", "visit_activity", "couple_photos", "home_headlines", "home_events",
-                  "guest_summary", "guest_ops", "guest_staying", "guest_messages"}:
+                  "guest_summary", "guest_ops", "guest_staying", "guest_messages", "guest_calendar"}:
         status, color = "", MUTED
     elif view == "flight_watch":
         card = _selected_card(state, "flight_watch") or {}
@@ -1376,11 +1376,13 @@ def _guest_message_briefing(draw, state, now, today, rows):
 
 
 def _guest_briefing(draw, view, state, config, now, rows):
-    from .household_policy import GUEST_ROWS_PER_PAGE
+    from .household_policy import GUEST_ROWS_PER_PAGE, guest_operations_display_rows, guest_operations_tomorrow
 
     today = now.astimezone(_tz(config)).date()
     if view == "guest_messages":
         return _guest_message_briefing(draw, state, now, today, rows)
+    if view == "guest_ops":
+        rows = guest_operations_display_rows(rows, config, now)
     if view == "guest_ops" and rows and "arrivals" in rows[0]:
         # Older installations may still have a private counts-only snapshot.
         _header(draw, state, now, _GUEST_TITLES[view], page_scale=2, compact=True)
@@ -1389,7 +1391,8 @@ def _guest_briefing(draw, view, state, config, now, rows):
         for index, row in enumerate(sorted(rows, key=lambda item: item["date"])[:4]):
             y = 67 + 39 * index
             scheduled = date.fromisoformat(row["date"])
-            label = "TODAY" if scheduled == today else scheduled.strftime("%a").upper()
+            label = {today: "TODAY", today + timedelta(days=1): "TOMORROW"}.get(
+                scheduled, scheduled.strftime("%a").upper())
             draw.rectangle((15, y, 497, y + 34), fill=PANEL, outline=CYAN if scheduled == today else LINE)
             _text(draw, (24, y + 13), label + " " + scheduled.strftime("%m/%d"), WHITE)
             _text(draw, (264, y + 10), str(row["arrivals"]), WHITE, 2, align="center")
@@ -1403,7 +1406,8 @@ def _guest_briefing(draw, view, state, config, now, rows):
     _header(draw, state, now, _GUEST_TITLES[view], page_scale=2, compact=True)
     if not rows:
         _text(draw, (256, 111), "NO ARRIVALS OR DEPARTURES", WHITE, 2, align="center")
-        _text(draw, (256, 135), "TODAY OR TOMORROW", MUTED, align="center")
+        window = "TOMORROW" if guest_operations_tomorrow(config, now) else "TODAY OR TOMORROW"
+        _text(draw, (256, 135), window, MUTED, align="center")
         return True
     page_label = f"{page + 1} / {pages}" if pages > 1 else ""
     label = " / ".join(part for part in ("SCHEDULED" if view == "guest_staying" else "", page_label) if part)
@@ -1444,14 +1448,16 @@ def _guest_summary(draw, state, config, now):
     if not summary:
         return False
     _header(draw, state, now, "HOST BRIEF", page_scale=2)
-    for x, label, row in zip((15, 262), ("TODAY", "TOMORROW"), summary["rows"]):
-        draw.rectangle((x, 64, x + 235, 215), fill=PANEL, outline=LINE)
+    panels = ((15, 482, "TOMORROW"),) if len(summary["rows"]) == 1 else (
+        (15, 235, "TODAY"), (262, 235, "TOMORROW"))
+    for (x, width, label), row in zip(panels, summary["rows"]):
+        draw.rectangle((x, 64, x + width, 215), fill=PANEL, outline=LINE)
         _text(draw, (x + 10, 75), label, CYAN, 2)
-        _text(draw, (x + 223, 79), date.fromisoformat(row["date"]).strftime("%a %m/%d"),
+        _text(draw, (x + width - 12, 79), date.fromisoformat(row["date"]).strftime("%a %m/%d"),
               MUTED, align="right")
-        draw.line((x + 10, 96, x + 225, 96), fill=LINE)
+        draw.line((x + 10, 96, x + width - 10, 96), fill=LINE)
         for offset, count, heading, color in ((10, row["arrivals"], "CHECK-INS", GREEN),
-                                                (126, row["departures"], "CHECKOUTS", AMBER)):
+                                                (width // 2 + 9, row["departures"], "CHECKOUTS", AMBER)):
             _text(draw, (x + offset, 104), str(count), color, 2, max_width=100)
             _text(draw, (x + offset, 126), heading, MUTED)
         actions = []
@@ -1461,7 +1467,8 @@ def _guest_summary(draw, state, config, now):
             elif action.startswith("REVIEW "):
                 actions.append(action)
         for index, action in enumerate(actions[:4] or ["NO FOLLOW-UPS LISTED"]):
-            _text(draw, (x + 10, 147 + 16 * index), action, WHITE if index == 0 else MUTED, max_width=216)
+            _text(draw, (x + 10, 147 + 16 * index), action,
+                  WHITE if index == 0 else MUTED, max_width=width - 19)
     source = "HOSPITABLE / AI PRIORITY" if summary["ai_ordered"] else "HOSPITABLE"
     _text(draw, (15, 221), source, MUTED)
     return True
@@ -1761,6 +1768,24 @@ def render_frame(state, config, size=BASE_SIZE):
             view = "home"
             state = dict(state, view="home")
             _home(draw, state, config, now)
+    elif view == "guest_calendar":
+        from .host_calendar_view import BOOKING_GRID_BOX, calendar_page, draw_booking_grid
+
+        selected = calendar_page(state, config, now)
+        if selected is None:
+            view = "home"
+            state = dict(state, view="home")
+            _home(draw, state, config, now)
+        else:
+            day, rows, page, pages = selected
+            _header(draw, state, now, "BOOKING CALENDAR", page_scale=2, compact=True)
+            label = "HOSPITABLE / 7 DAYS"
+            if pages > 1:
+                label += f" / {page} OF {pages}"
+            _text(draw, (497, 38), label, MUTED, align="right")
+            if not state.get("defer_display_overlays"):
+                x, top, width, height = BOOKING_GRID_BOX
+                image.paste(draw_booking_grid(day, rows, (width, height)), (x, top))
     elif view in {"guest_summary", "home_headlines", "home_events", *_GUEST_TITLES}:
         shown = (_guest_summary(draw, state, config, now) if view == "guest_summary"
                  else _home_briefing(draw, view, state, config, now))

@@ -85,8 +85,9 @@ def test_host_summary_uses_tv_flags_and_expires_with_host_presence(tmp_path):
     entry = next(entry for entry in deck if entry["view"] == "guest_summary")
     state = entry_render_state(status, tv_config, entry, NOW)
     summary = guest_operations_summary(state, tv_config, NOW)
-    assert [row["arrivals"] for row in summary["rows"]] == [0, 1]
-    assert [row["departures"] for row in summary["rows"]] == [1, 0]
+    assert [row["date"] for row in summary["rows"]] == ["2026-11-28"]
+    assert [row["arrivals"] for row in summary["rows"]] == [1]
+    assert [row["departures"] for row in summary["rows"]] == [0]
     assert not guest_operations_summary(state, tv_config | {"guest_mode": True}, NOW)
     assert not guest_operations_summary(state | {"backend_available": False}, tv_config, NOW)
     expired = fresh_household_status(status, tv_config, NOW + timedelta(minutes=90))
