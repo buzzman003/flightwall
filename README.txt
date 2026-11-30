@@ -1,3 +1,9 @@
+FLIGHT WALL 0.4.49 — HOME BRIEFING DISPLAY REPAIR
+
+The TV now draws the actual briefing cards when a local Home check-in or the
+evening public fallback enables their rotation slots. Owner Setup can show
+why the receiver rejected an authenticated OwnTracks location report.
+
 FLIGHT WALL 0.4.48 — HOME BRIEFING AND PHONE DIAGNOSTICS
 
 Owner Setup shows the last OwnTracks location or transition receipt and its

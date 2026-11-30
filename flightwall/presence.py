@@ -32,11 +32,19 @@ MAX_REQUESTS = 128
 FUTURE_SKEW_SECONDS = 120
 OWNTRACKS_HOUSEKEEPING = ("status", "waypoint", "waypoints", "lwt")
 OWNTRACKS_REPORTS = ("location", "transition") + OWNTRACKS_HOUSEKEEPING
+REJECTION_REASONS = frozenset({"invalid_report", "invalid_coordinates", "invalid_accuracy",
+                               "invalid_observed_at", "clock_ahead", "invalid_transition",
+                               "conflicting_observation", "request_reused", "geofence_configuration",
+                               "storage_unavailable"})
 _STAMP = re.compile(r"^\d{4}-\d{2}-\d{2}[Tt]\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:[Zz]|[+-]\d{2}:\d{2})$")
 
 
 class PresenceError(ValueError):
     """A safe, actionable validation message, without location details."""
+
+    def __init__(self, message, *, reason="invalid_report"):
+        super().__init__(message)
+        self.reason = reason if reason in REJECTION_REASONS else "invalid_report"
 
 
 class PresenceDisabled(PresenceError):
@@ -58,12 +66,12 @@ def _now(value=None):
 
 def _parse_stamp(value):
     if not isinstance(value, str) or not _STAMP.fullmatch(value):
-        raise PresenceError("observed_at must be an RFC3339 timestamp with a timezone.")
+        raise PresenceError("observed_at must be an RFC3339 timestamp with a timezone.", reason="invalid_observed_at")
     try:
         result = datetime.fromisoformat(value.upper().replace("Z", "+00:00"))
         return result.astimezone(timezone.utc)
     except (ValueError, OverflowError):
-        raise PresenceError("observed_at must be a valid RFC3339 timestamp.") from None
+        raise PresenceError("observed_at must be a valid RFC3339 timestamp.", reason="invalid_observed_at") from None
 
 
 def _iso(value):
@@ -151,7 +159,8 @@ class PresenceStore:
             with self._thread_lock, storage._locked():
                 yield
         except PersonalError:
-            raise PresenceError("Presence storage is unavailable; check local permissions.") from None
+            raise PresenceError("Presence storage is unavailable; check local permissions.",
+                                reason="storage_unavailable") from None
 
     def token_path(self, person):
         """Return the private path; merely looking it up never pairs a phone."""
@@ -198,7 +207,7 @@ class PresenceStore:
             return None
         return info.st_dev, info.st_ino, info.st_mtime_ns
 
-    def _record_attempt(self, person, pairing, now, outcome):
+    def _record_attempt(self, person, pairing, now, outcome, *, reason=None):
         if pairing is None:
             return
         received_at = _iso(now)
@@ -206,7 +215,10 @@ class PresenceStore:
             previous = self._attempts.get(person)
             if (pairing == self._pairing_stamp(person)
                     and (not previous or previous[0] != pairing or previous[1]["received_at"] <= received_at)):
-                self._attempts[person] = pairing, {"outcome": outcome, "received_at": received_at}
+                receipt = {"outcome": outcome, "received_at": received_at}
+                if reason is not None:
+                    receipt["reason"] = reason
+                self._attempts[person] = pairing, receipt
 
     def latest_attempts(self):
         """Owner setup diagnostics. These never establish presence or persist."""
@@ -247,13 +259,14 @@ class PresenceStore:
         except FileNotFoundError:
             return {"version": 1, "people": {}, "requests": {}}
         except (OSError, ValueError, TypeError, KeyError, OverflowError):
-            raise PresenceError("Presence state could not be read. Repair it locally; presence remains unknown.") from None
+            raise PresenceError("Presence state could not be read. Repair it locally; presence remains unknown.",
+                                reason="storage_unavailable") from None
 
     @staticmethod
     def _ttl(config):
         minutes = config.get("presence_ttl_minutes", 90)
         if type(minutes) is not int or not 5 <= minutes <= 1440:
-            raise PresenceError("presence_ttl_minutes must be from 5 to 1440 minutes.")
+            raise PresenceError("presence_ttl_minutes must be from 5 to 1440 minutes.", reason="geofence_configuration")
         return timedelta(minutes=minutes)
 
     @staticmethod
@@ -265,30 +278,37 @@ class PresenceStore:
             if timestamp is None:
                 seconds = payload.get("tst")
                 if not _number(seconds, 0, 253402300799):
-                    raise PresenceError("OwnTracks reports need a valid tst observation timestamp.")
+                    raise PresenceError("OwnTracks reports need a valid tst observation timestamp.",
+                                        reason="invalid_observed_at")
                 try:
                     observed = datetime.fromtimestamp(seconds, timezone.utc)
                 except (ValueError, OverflowError, OSError):
-                    raise PresenceError("OwnTracks timestamp is outside the supported range.") from None
+                    raise PresenceError("OwnTracks timestamp is outside the supported range.",
+                                        reason="invalid_observed_at") from None
             else:
                 observed = _parse_stamp(timestamp)
             if kind == "transition":
                 description = payload.get("desc", payload.get("description", ""))
                 if not isinstance(description, str) or not description.strip() or len(description) > 512:
-                    raise PresenceError("OwnTracks transition region must be nonempty text of at most 512 characters.")
+                    raise PresenceError("OwnTracks transition region must be nonempty text of at most 512 characters.",
+                                        reason="invalid_transition")
                 if payload.get("event") not in ("enter", "leave"):
-                    raise PresenceError("OwnTracks transition event must be enter or leave.")
+                    raise PresenceError("OwnTracks transition event must be enter or leave.", reason="invalid_transition")
                 state = ("home" if payload["event"] == "enter" else "away") if description.strip().casefold() == "home" else None
             else:
                 latitude, longitude = payload.get("lat"), payload.get("lon")
                 home_lat, home_lon = config.get("home_latitude"), config.get("home_longitude")
                 radius, accuracy = config.get("home_radius_m", 200), payload.get("acc", 0)
                 if not _number(latitude, -90, 90) or not _number(longitude, -180, 180):
-                    raise PresenceError("OwnTracks location needs valid latitude and longitude.")
+                    raise PresenceError("OwnTracks location needs valid latitude and longitude.",
+                                        reason="invalid_coordinates")
                 if not _number(home_lat, -90, 90) or not _number(home_lon, -180, 180):
-                    raise PresenceError("Configure the private Home geofence on the display computer first.")
-                if not _number(radius, 30, 5000) or not _number(accuracy, 0):
-                    raise PresenceError("The Home radius or reported location accuracy is invalid.")
+                    raise PresenceError("Configure the private Home geofence on the display computer first.",
+                                        reason="geofence_configuration")
+                valid_radius = _number(radius, 30, 5000)
+                if not valid_radius or not _number(accuracy, 0):
+                    raise PresenceError("The Home radius or reported location accuracy is invalid.",
+                                        reason="invalid_accuracy" if valid_radius else "geofence_configuration")
                 first, second = math.radians(home_lat), math.radians(latitude)
                 dlat, dlon = second - first, math.radians(longitude - home_lon)
                 hav = math.sin(dlat / 2) ** 2 + math.cos(first) * math.cos(second) * math.sin(dlon / 2) ** 2
@@ -314,8 +334,8 @@ class PresenceStore:
         pairing = self._pairing_stamp(person) if kind in ("location", "transition") else None
         try:
             result, outcome = self._update(person, payload, now, source)
-        except PresenceError:
-            self._record_attempt(person, pairing, now, "rejected")
+        except PresenceError as exc:
+            self._record_attempt(person, pairing, now, "rejected", reason=exc.reason)
             raise
         self._record_attempt(person, pairing, now, outcome)
         return result
@@ -335,7 +355,7 @@ class PresenceStore:
         observed = _parse_stamp(record["observed_at"])
         owntracks = payload.get("_type") in ("location", "transition")
         if observed > now + timedelta(seconds=FUTURE_SKEW_SECONDS):
-            raise PresenceError("The observation is in the future. Check the phone's clock.")
+            raise PresenceError("The observation is in the future. Check the phone's clock.", reason="clock_ahead")
         # OwnTracks background pings can contain cached coordinates with a new
         # timestamp. The delivery is valid, but it cannot renew presence.
         if payload.get("_type") == "location" and payload.get("t") == "p":
@@ -356,7 +376,8 @@ class PresenceStore:
                 del ledger[key]
             if request_hash in ledger:
                 if ledger[request_hash]["fingerprint"] != fingerprint:
-                    raise PresenceError("That request_id was already used for a different observation.")
+                    raise PresenceError("That request_id was already used for a different observation.",
+                                        reason="request_reused")
                 return duplicate, "duplicate"
             previous = stored["people"].get(person)
             if previous:
@@ -365,11 +386,13 @@ class PresenceStore:
                     if (owntracks and record["state"] == previous["state"]
                             and previous["source"] in ("owntracks-location", "owntracks-transition")):
                         return duplicate, "duplicate"
-                    raise PresenceError("A newer or conflicting observation is already saved; send a fresh status.")
+                    raise PresenceError("A newer or conflicting observation is already saved; send a fresh status.",
+                                        reason="conflicting_observation")
                 if observed < previous_time:
                     if owntracks:
                         return ignored, "out_of_order"
-                    raise PresenceError("A newer or conflicting observation is already saved; send a fresh status.")
+                    raise PresenceError("A newer or conflicting observation is already saved; send a fresh status.",
+                                        reason="conflicting_observation")
                 if record == previous:
                     return duplicate, "duplicate"
             stored["people"][person] = record

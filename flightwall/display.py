@@ -188,6 +188,10 @@ def entry_render_state(status, config, entry, now=None):
         from .flight_context import build_flight_context
         state["flight_context"] = build_flight_context(status, config, now)
         state["brief_focus"] = status.get("brief_focus")
+    if view in HOME_BRIEFING_VIEWS or view == "guest_summary":
+        for deadline in ("host_checkin_until", "public_briefing_fallback_until"):
+            if deadline in status:
+                state[deadline] = status[deadline]
     if view in HOME_BRIEFING_VIEWS:
         section = HOME_BRIEFING_VIEWS[view][0]
         briefing = status.get("home_briefing", {})

@@ -142,10 +142,16 @@ function presenceStatusLine(person, item, attempt) {
     cached: 'cached position ignored', duplicate: 'repeated observation ignored',
     out_of_order: 'older than the latest observation', expired: 'observation already expired',
     unrelated_region: 'transition for another region ignored', rejected: 'report rejected'};
+  const reasons = {invalid_coordinates: 'invalid GPS fix', invalid_accuracy: 'invalid GPS accuracy',
+    invalid_observed_at: 'invalid observation time', clock_ahead: 'check the phone and Flight Wall clocks',
+    invalid_transition: 'invalid region transition', conflicting_observation: 'conflicting observation at the same time',
+    request_reused: 'observation identifier was reused', geofence_configuration: 'check the Home settings in Flight Wall',
+    storage_unavailable: 'Flight Wall presence storage unavailable'};
   const received = new Date(attempt?.received_at);
   const outcome = outcomes[attempt?.outcome];
+  const reason = attempt?.outcome === 'rejected' ? reasons[attempt.reason] : null;
   const receipt = outcome && Number.isFinite(received.getTime())
-    ? '\n  OwnTracks received ' + received.toLocaleString() + ' · ' + outcome : '';
+    ? '\n  OwnTracks received ' + received.toLocaleString() + ' · ' + outcome + (reason ? ' · ' + reason : '') : '';
   return label + ': ' + state + receipt;
 }
 async function refresh(){const state=await api('status');showAirlineMailStatus(state.status?.airline_mail);csrf=state.csrf;settings=state.settings;profileStatus=state.profiles;const travel=state.status?.delta_travel;if(travel){$('#delta-travel-status').textContent=(travel.error||travel.message||'')+(travel.last_sync?' · Last checked '+new Date(travel.last_sync).toLocaleString():'');}$('#login').hidden=true;$('#wizard').hidden=false;$('#navigation').hidden=false;$('#logout').hidden=false;$('#redirect-uri').textContent=state.google_redirect_uri||'Configure public HTTPS using REMOTE.txt before browser Google sign-in.';$('#mcp-url').textContent=state.mcp_url||'Public HTTPS is not configured yet.';$('#key-status').textContent=state.openai_key_saved?'API key saved privately. Use the test button to verify access.':'No API key saved; the basic board works without it.';$('#health-saved').textContent=state.health_query_saved?'A private query is saved. Leave blank to keep it.':'No private research query saved.';$('#topics-saved').textContent=state.inspiration_topics_saved?'Private topics are saved. Leave blank to keep them.':'No inspiration topics saved.';$$('.google-row').forEach(row=>$('.status-tag',row).textContent=profileStatus[row.dataset.person][row.dataset.service+'_authorized']?'Authorization stored':'Not authorized');$('#presence-status').textContent=['chris','lisa'].map(person=>presenceStatusLine(person,state.status?.presence?.[person], state.status?.presence_attempts?.[person])).join('\n');$('#backchannel-status').textContent=state.mcp_url?'This board exposes its configured MCP address. ChatGPT is connected only after you complete its own OAuth setup.':'Configure Tailscale HTTPS and public_url before internet access.';populate();for(const form of $$('[data-phone]'))$('[name=phone_type]',form).value=settings[form.dataset.phone+'_phone_type']||'unset';return state;}

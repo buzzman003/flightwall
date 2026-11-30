@@ -1,3 +1,10 @@
+0.4.49 HOME BRIEFING DISPLAY REPAIR
+
+Pass a live-format Home briefing through slot selection, render state, and
+both the board and booking overlay. Verify public cards cannot display guest
+data and that expired eligibility removes the card even while paused.
+Check that owner Setup receives only safe reason codes for rejected reports.
+
 0.4.48 HOME BRIEFING AND PHONE DIAGNOSTICS
 
 Check the public-only fallback at the 5 p.m. and 11 a.m. boundaries, during

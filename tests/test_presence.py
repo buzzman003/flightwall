@@ -191,9 +191,21 @@ class PresenceStoreTests(unittest.TestCase):
         for offset, (outcome, payload) in enumerate(attempts, 1):
             self.store.update("chris", payload, self.now + timedelta(seconds=offset))
             self.assertEqual(self.store.latest_attempts()["chris"]["outcome"], outcome)
-        with self.assertRaises(PresenceError):
-            self.store.update("chris", dict(fix, acc=-1), self.now + timedelta(seconds=5))
-        self.assertEqual(self.store.latest_attempts()["chris"]["outcome"], "rejected")
+        rejected = [
+            ("invalid_accuracy", dict(fix, acc=-1)),
+            ("invalid_coordinates", dict(fix, lat="private fix")),
+            ("invalid_observed_at", dict(fix, tst="private timestamp")),
+            ("clock_ahead", dict(fix, tst=self.now.timestamp() + 600)),
+            ("invalid_transition", {"_type": "transition", "tst": self.now.timestamp(),
+                                    "desc": "private waypoint", "event": "invalid"}),
+            ("conflicting_observation", dict(fix, lat=34)),
+        ]
+        for offset, (reason, payload) in enumerate(rejected, 5):
+            received = self.now + timedelta(seconds=offset)
+            with self.assertRaises(PresenceError):
+                self.store.update("chris", payload, received)
+            self.assertEqual(self.store.latest_attempts()["chris"], {"outcome": "rejected", "reason": reason,
+                                                                     "received_at": received.strftime("%Y-%m-%dT%H:%M:%S.000000Z")})
         self.assertEqual(self.store.path.read_bytes(), before)
 
     def test_owntracks_expired_and_older_are_discarded_but_fresh_same_clock_conflict_is_rejected(self):
@@ -374,6 +386,9 @@ class PresenceHTTPTests(unittest.TestCase):
         self.assertEqual(self.store.latest_attempts(), {})
         self.assertEqual(self.request("/api/v1/presence/chris", self.chris, payload), (200, []))
         self.assertEqual(self.store.latest_attempts()["chris"]["outcome"], "accepted")
+        self.assertEqual(self.request("/api/v1/presence/chris", self.chris, dict(payload, acc=-1)),
+                         (400, {"error": "The Home radius or reported location accuracy is invalid."}))
+        self.assertEqual(self.store.latest_attempts()["chris"]["reason"], "invalid_accuracy")
         self.callbacks["update_presence"] = lambda _person, _payload: {"updated": True, "flights": ["private"], "lat": 33.64}
         status, result = self.request("/api/v1/presence/lisa", self.lisa, self.report())
         self.assertEqual(status, 200)

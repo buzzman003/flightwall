@@ -8,6 +8,7 @@ from flightwall.display import _present_frame, attach_guest_calendar, entry_rend
 from flightwall.home_briefing import visible_sections, voice_summary
 from flightwall.host_calendar_view import calendar_page, draw_booking_grid
 from flightwall.household_policy import build_rotation
+from flightwall.render import render_frame
 
 
 NOW = datetime(2026, 11, 29, 23, 30, tzinfo=timezone.utc)
@@ -69,3 +70,58 @@ def test_calendar_layer_rechecks_private_conditions_even_for_already_selected_ca
     frame.info["guest_calendar_patch"] = ((0, 0, 10, 10), Image.new("RGB", (10, 10)))
     attach_guest_calendar(frame, state | {"rotation_paused": True}, config, (1920, 1080), now)
     assert "guest_calendar_patch" not in frame.info
+
+
+def _briefing_without_phone():
+    data = status()
+    data["presence"] = {"chris": {"state": "unknown", "last_seen": NOW.isoformat(), "stale": False}}
+    data["home_briefing"].update(
+        headlines={"synced": NOW.isoformat(), "rows": [
+            {"date": "2026-11-29", "title": "Public headline", "source": "Example News"}]},
+        events={"synced": NOW.isoformat(), "rows": [
+            {"date": "2026-11-30", "title": "Public event", "source": "Example City"}]},
+    )
+    return data
+
+
+def _assert_renders_until(state, config, expiry):
+    visible = render_frame(state, config)
+    assert visible.tobytes() != render_frame(state | {"home_briefing": {}}, config).tobytes()
+    expired = state | {"now": expiry.isoformat(), "rotation_paused": True}
+    assert render_frame(expired, config).tobytes() == render_frame(expired | {"home_briefing": {}}, config).tobytes()
+
+
+def test_explicit_checkin_renders_host_and_public_cards_and_rechecks_at_expiry():
+    data = _briefing_without_phone()
+    expiry = NOW + timedelta(minutes=2)
+    data["host_checkin_until"] = expiry.isoformat()
+    config = CONFIG | {"home_briefing_enabled": True, "guest_ops_summary_enabled": True}
+    views = {"guest_summary", "guest_ops", "guest_calendar", "home_headlines", "home_events"}
+    entries = {entry["view"]: entry for entry in build_rotation(data, config, NOW) if entry["view"] in views}
+    assert set(entries) == views
+    for entry in entries.values():
+        state = entry_render_state(data, config, entry, NOW)
+        _assert_renders_until(state, config, expiry)
+
+    state = entry_render_state(data, config, entries["guest_calendar"], NOW)
+    frame = render_frame(state, config)
+    attach_guest_calendar(frame, state, config, (1920, 1080), NOW)
+    assert "guest_calendar_patch" in frame.info
+    attach_guest_calendar(frame, state | {"rotation_paused": True}, config, (1920, 1080), expiry)
+    assert "guest_calendar_patch" not in frame.info
+
+
+def test_evening_fallback_renders_only_public_cards_and_rechecks_at_expiry():
+    data = _briefing_without_phone()
+    expiry = NOW + timedelta(seconds=15)
+    data["public_briefing_fallback_until"] = expiry.isoformat()
+    config = CONFIG | {"home_briefing_enabled": True, "home_briefing_public_fallback_enabled": True,
+                       "guest_ops_summary_enabled": True}
+    views = {"home_headlines", "home_events"}
+    entries = {entry["view"]: entry for entry in build_rotation(data, config, NOW)}
+    assert views <= entries.keys()
+    assert not any(view.startswith("guest_") for view in entries)
+    for view in views:
+        _assert_renders_until(entry_render_state(data, config, entries[view], NOW), config, expiry)
+    hidden = entry_render_state(data, config, {"view": "guest_calendar"}, NOW)
+    assert calendar_page(hidden, config, NOW) is None
