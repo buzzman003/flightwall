@@ -121,9 +121,10 @@ class PersonalTests(unittest.TestCase):
 
     def test_ambiguous_local_midnight_display_boundary_is_not_guessed(self):
         self.config["timezone"] = "America/Havana"
-        self.now = dt("2026-01-01T00:00:00Z")
+        # Exercise a recorded clock change rather than a future rule projection.
+        self.now = dt("2025-01-01T00:00:00Z")
         with self.assertRaisesRegex(PersonalError, "occurs twice"):
-            self.store.create(self.appointment(date="2026-11-01", time="12:00"))
+            self.store.create(self.appointment(date="2025-11-02", time="12:00"))
 
     def test_same_request_retries_after_midnight_and_config_change_keep_original(self):
         payload = {"kind": "dinner", "title": "Tacos", "request_id": "request-for-dinner", "source": "alexa"}
