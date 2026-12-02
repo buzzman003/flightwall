@@ -1,3 +1,12 @@
+0.4.51 HOME TODAY
+
+Verify fresh and stale weather, paired Home and Guest mode gates, independent
+action expiry, and a six-hour named calendar window. Check reply clearing
+with thread metadata and distinguish Direct host approval from guest
+verification. Verify the approved photo album can rotate when both people
+are Home and disappears in Guest mode. Wake-on-LAN requires a wired link and
+a separate physical sleep or powered-off wake test.
+
 0.4.50 HEADLINES, EVENTS AND OWNTRACKS
 
 Check six-hour changes and publication times without duplicate headlines.

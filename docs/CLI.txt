@@ -286,6 +286,20 @@ To use the same public fallback throughout the day, also set:
 
     "$FW" config --set home_briefing_public_fallback_all_day true
 
+HOME TODAY ACTIONS AND PHOTOS
+
+    "$FW" config --set home_actions_enabled true
+    "$FW" config --set home_action_senders '{"legal":["counsel@example.com"]}'
+    "$FW" config --set home_action_event_terms '["Medical appointment"]'
+    "$FW" config --set couple_photos_always_on true
+
+The senders and calendar terms are private local choices. Events come from
+the connected owner's primary calendar through the enabled Owner Agenda.
+Gmail needs its existing read-only connection. Direct booking and guest
+counts use enabled Hospitable guest operations. Private counts require a
+fresh Home report and Guest mode off. The photo setting uses the existing
+approved album with Guest mode off, including when both adults are Home.
+
 DIAGNOSTICS
 
     "$FW" diagnose

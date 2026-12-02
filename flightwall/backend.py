@@ -29,6 +29,9 @@ from .household_policy import household_context, filter_personal_items, card_vis
 from .chris_agenda import ChrisAgenda, calendar_enabled as chris_calendar_enabled, permitted as chris_agenda_permitted
 from .visit_activity import permitted as visit_activity_permitted
 from .home_briefing import HomeBriefing, TV_PERMISSIONS, enabled as briefing_enabled, permitted as home_briefing_permitted, voice_summary
+from .home_actions import action_rows, enabled as home_actions_enabled
+from .home_booking_actions import DirectBookingActions
+from .home_action_mail import HomeActionMail
 from .host_checkin import host_checkin_active
 from .briefing_fallback import public_briefing_expiry
 from .host_operations_focus import OperationsFocus
@@ -111,6 +114,8 @@ class Runtime:
         self.guest_message_summaries = GuestMessageSummaries(
             data_dir, self.config.get, self.personal._locked, self.dinner_options._key, home_check=self._host_home)
         self.home_briefing = HomeBriefing(data_dir, self.config.get, message_summary=self.guest_message_summaries)
+        self.direct_booking_actions = DirectBookingActions(data_dir)
+        self.home_action_mail = HomeActionMail(data_dir)
         self.operations_focus = OperationsFocus(data_dir, self.config.get, self.personal._locked,
                                                self.dinner_options._key, home_check=self._host_home)
         self.messages = MessageFeeds(data_dir, self.config.get)
@@ -233,6 +238,7 @@ class Runtime:
             if not flight or not live or live.get("flight_id") != flight.get("id"):
                 live = None
             tv_config = self.config.public() | {name: config.get(name) is True for name in TV_PERMISSIONS}
+            tv_config["home_actions_enabled"] = config.get("home_actions_enabled") is True
             status = {"version": __version__, "snapshot": snapshot, "config": tv_config,
                     "selected_flight": flight, "on_duty": is_on_duty(flight, config, now),
                     "live": copy.deepcopy(live), "nearby": self.feeds.nearby_for_config(config, now),
@@ -360,6 +366,12 @@ class Runtime:
                     focus = self.operations_focus.selection(briefing, now)
                     if focus is not None:
                         status["guest_ops_focus"] = focus
+        if snapshot.get("demo") is False and home_actions_enabled(config) and context["chris_home"]:
+            status["home_actions"] = action_rows(
+                self.direct_booking_actions.snapshot(now) if config.get("guest_ops_enabled") is True else None,
+                status.get("home_briefing", {}).get("guest_messages"), self.home_action_mail.snapshot(config, now),
+                self.chris_agenda.home_appointments(now),
+            )
         status["personal_travel"] = []
         status["personal_tracking"] = []
         if (snapshot.get("demo") is False and config.get("guest_mode") is False
@@ -471,6 +483,8 @@ class Runtime:
         status.pop("chris_agenda", None)
         status.pop("visit_activity", None)
         status.pop("home_briefing", None)
+        status.pop("home_actions", None)
+        status["config"].pop("home_actions_enabled", None)
         status.pop("host_checkin_until", None)
         status.pop("public_briefing_fallback_until", None)
         status.pop("guest_ops_focus", None)
@@ -716,6 +730,8 @@ class Runtime:
         allow_host, _, public_expiry = self._briefing_access(config, self.snapshot(), self.presence.snapshot(now), now, operating_status)
         if not allow_host and public_expiry is None:
             return
+        if allow_host and home_actions_enabled(config) and config.get("guest_ops_enabled") is True and self._host_home(now):
+            self.direct_booking_actions.refresh(now)
         self.home_briefing.refresh(now, allow_host=allow_host)
         current = datetime.now(timezone.utc)
         config = self.config.get()
@@ -796,6 +812,13 @@ class Runtime:
             return
         try:
             config = self.config.get()
+            now = datetime.now(timezone.utc)
+            if (not self.stop_event.is_set() and home_actions_enabled(config) and self.snapshot().get("demo") is False
+                    and household_context({"presence": self.presence.snapshot(now)}, config, now)["chris_home"]):
+                try:
+                    self.home_action_mail.refresh(config, now)
+                except Exception:
+                    pass  # Action counts may expire without blocking travel and other mail feeds.
             if not self.stop_event.is_set() and config.get("delta_travel_enabled"):
                 try:
                     self.delta_travel.sync()

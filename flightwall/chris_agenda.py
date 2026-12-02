@@ -229,6 +229,15 @@ class ChrisAgenda:
         agenda["events"], _ = visible_rows(agenda, now, zone.key)
         return agenda
 
+    def home_appointments(self, now):
+        from .home_actions import appointment_count
+
+        config = self.config()
+        calendar = self._bound_calendar() if enabled(config) else None
+        if calendar:
+            return appointment_count(calendar[3], config.get("home_action_event_terms", "[]"), calendar[2], now)
+        return None
+
     def _display_dates(self):
         try:
             with self.display_dates_path.open("rb") as stream:

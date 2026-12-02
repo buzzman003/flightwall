@@ -12,19 +12,25 @@ from PIL import Image, ImageOps
 
 VIEW = "couple_photos"
 FOLDER = "couple-photos"
+ALWAYS_ON = "couple_photos_always_on"
 MAX_PHOTOS = 24
 MAX_BYTES = 4 * 1024 * 1024
 MAX_DIMENSION = 3840
 MAX_PIXELS = 3840 * 2160
 
 
-def eligible(status, config):
-    """Use only the GUI's freshly revalidated presence reports."""
-    presence = status.get("presence")
+def display_ready(status, config):
+    """The private album stays on the live native display outside Guest mode."""
     snapshot = status.get("snapshot")
-    if (config.get("guest_mode", False) is not False or config.get("demo") is not False
-            or config.get("presence_enabled") is not True or status.get("backend_available") is not True
-            or not isinstance(snapshot, dict) or snapshot.get("demo") is not False
+    return (config.get("guest_mode", False) is False and config.get("demo") is False
+            and status.get("backend_available") is True
+            and isinstance(snapshot, dict) and snapshot.get("demo") is False)
+
+
+def eligible(status, config):
+    """Use only the GUI's freshly revalidated presence in the default mode."""
+    presence = status.get("presence")
+    if (not display_ready(status, config) or config.get("presence_enabled") is not True
             or not isinstance(presence, dict)):
         return False
     states = set()
@@ -84,6 +90,7 @@ class LocalPhotoDeck:
     def __init__(self, data_dir):
         self.data_dir = Path(data_dir) if isinstance(data_dir, (str, os.PathLike)) else None
         self._refresh_at = float("-inf")
+        self._presence_eligible = None
         self._entries = ()
         self._order = ()
         self._invalid = set()
@@ -91,7 +98,7 @@ class LocalPhotoDeck:
         self._recent = []
         self._file = self._picture = self._projection = None
 
-    def _inventory(self):
+    def _inventory(self, presence_eligible):
         if self.data_dir is None:
             return ()
         settings = self.data_dir / "config.json"
@@ -101,6 +108,8 @@ class LocalPhotoDeck:
         try:
             saved = json.loads(_read_file(settings, config_id, 256 * 1024))
             if not isinstance(saved, dict) or saved.get("couple_photos_enabled") is not True:
+                return ()
+            if not presence_eligible and saved.get(ALWAYS_ON) is not True:
                 return ()
             directory = self.data_dir / FOLDER
             if not stat.S_ISDIR(directory.lstat().st_mode):
@@ -115,7 +124,7 @@ class LocalPhotoDeck:
                 found.append((number, path, identity))
         return tuple(found)
 
-    def refresh(self, tick, permitted, local_day):
+    def refresh(self, tick, permitted, local_day, *, presence_eligible=True):
         if not permitted:
             self._entries = self._order = ()
             self._invalid.clear()
@@ -126,8 +135,9 @@ class LocalPhotoDeck:
         # daylight saving transition or a restart never shifts the selection.
         week = (local_day.toordinal() - 1) // 7
         previous = self._entries
-        if tick >= self._refresh_at:
-            self._entries = self._inventory()
+        if tick >= self._refresh_at or presence_eligible != self._presence_eligible:
+            self._presence_eligible = presence_eligible
+            self._entries = self._inventory(presence_eligible)
             self._invalid.intersection_update(self._entries)
             self._refresh_at = tick + 1
         if week != self._week or self._entries != previous:
@@ -138,7 +148,10 @@ class LocalPhotoDeck:
             if len(entries) > 2:
                 random.Random(week).shuffle(entries)
             self._order = tuple(entries)
-        return any(entry not in self._invalid for entry in self._order)
+        available = any(entry not in self._invalid for entry in self._order)
+        if not available:
+            self.select(False)
+        return available
 
     def select(self, visible):
         featured = self._order

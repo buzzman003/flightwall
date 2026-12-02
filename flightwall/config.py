@@ -38,7 +38,8 @@ DEFAULTS = {
     "dinner_start": "14:30", "dinner_end": "19:00", "alexa_enabled": False,
     "dinner_options_enabled": False, "dinner_options_monthly_limit_usd": 0,
     "dinner_options_preferences": "", "dinner_options_servings": 8, "dinner_options_max_minutes": 60,
-    "couple_photos_enabled": False,
+    "couple_photos_enabled": False, "couple_photos_always_on": False,
+    "home_actions_enabled": False, "home_action_senders": "{}", "home_action_event_terms": "[]",
     "secondary_calendar_id": "", "secondary_calendar_name": "Buzz Flight Brief",
     "mycrew_calendar_id": "", "mycrew_clock": "",
     "family_calendar_profile": "chris", "family_calendar_id": "", "family_calendar_name": "",
@@ -107,7 +108,7 @@ PUBLIC_FIELDS = (REMOTE_SETTINGS - {"home_latitude", "home_longitude"}) | {
     "vps_leave_security_minutes", "vps_leave_gate_minutes",
     "vps_leave_target_early_minutes", "vps_leave_target_late_minutes",
 }
-JSON_LIST_FIELDS = frozenset({"chris_lawyer_senders", "chris_lawyer_domains", "lisa_mail_senders", "lisa_mail_domains",
+JSON_LIST_FIELDS = frozenset({"chris_lawyer_senders", "chris_lawyer_domains", "lisa_mail_senders", "lisa_mail_domains", "home_action_event_terms",
                               "chris_notification_apps", "lisa_notification_apps", "inspiration_sources"})
 
 
@@ -131,6 +132,11 @@ def private_json(path: Path, value) -> None:
 
 
 def validate(key, value):
+    if key == "home_action_senders":
+        from .home_actions import validate_senders
+        return validate_senders(value)
+    if key == "home_action_event_terms" and isinstance(value, list):
+        value = json.dumps(value)
     if key not in DEFAULTS:
         raise ValueError(f"Unknown setting: {key}")
     original = DEFAULTS[key]

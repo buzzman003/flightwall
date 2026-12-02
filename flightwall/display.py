@@ -28,7 +28,8 @@ from .feeds import parse_time
 from .household_policy import (HOME_BRIEFING_VIEWS, build_rotation, card_visible, filter_personal_items,
                                home_briefing_sections, household_context)
 from .card_preferences import card_enabled
-from .couple_photos import LocalPhotoDeck, VIEW as COUPLE_PHOTOS, eligible as couple_photos_eligible
+from .couple_photos import (LocalPhotoDeck, VIEW as COUPLE_PHOTOS,
+                            display_ready as couple_photos_display_ready, eligible as couple_photos_eligible)
 from .tv_options import GROUPS, draw_options, next_value
 
 
@@ -188,6 +189,10 @@ def entry_render_state(status, config, entry, now=None):
         from .flight_context import build_flight_context
         state["flight_context"] = build_flight_context(status, config, now)
         state["brief_focus"] = status.get("brief_focus")
+    if view == "home":
+        from .home_actions import visible_actions
+
+        state["home_actions"] = visible_actions(status, config, now)
     if view in HOME_BRIEFING_VIEWS or view == "guest_summary":
         for deadline in ("host_checkin_until", "public_briefing_fallback_until"):
             if deadline in status:
@@ -315,10 +320,12 @@ def transition_signature(status, config, entries, backend_available, now=None):
         if isinstance(value, list):
             return [bounded(item) for item in value]
         return value
-    safe = {key: value for key, value in status.items() if key not in {"timers", "shopping_list", "now"}}
+    safe = {key: value for key, value in status.items() if key not in {"timers", "shopping_list", "now", "home_actions"}}
     try:
         now = now or datetime.now(timezone.utc)
+        from .home_actions import visible_actions
         from .render import _tz
+        safe["home_actions"] = visible_actions(status, config, now) if backend_available else []
         local = now.astimezone(_tz(config))
         live = status.get("live")
         live_fresh = False
@@ -1255,9 +1262,10 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
             entries = build_rotation(current_status, config, wall_now)
             sleeping = is_sleeping(config, wall_now)
             photos_permitted = (not (settings_open or help_open or sleeping)
-                                and couple_photos_eligible(current_status, config))
+                                and couple_photos_display_ready(current_status, config))
             photo_day = wall_now.astimezone(ZoneInfo(config.get("timezone", "UTC"))).date() if photos_permitted else None
-            if couple_photos.refresh(now, photos_permitted, photo_day):
+            if couple_photos.refresh(now, photos_permitted, photo_day,
+                                     presence_eligible=couple_photos_eligible(current_status, config)):
                 entries = [*entries, {"key": COUPLE_PHOTOS, "view": COUPLE_PHOTOS,
                                       "duration_seconds": config.get("rotation_seconds", 15)}]
             entry = cursor.tick(entries, now, automatic)

@@ -1,5 +1,13 @@
 ## 0.4.44 host messages and family corrections
 
+Home Today may display coarse counts for Direct booking status, guest
+messages, authorized primary-calendar matches within six hours, and Inbox
+threads from locally approved exact senders. Recheck confirmed Chris Home,
+Guest mode, backend availability and source expiry before drawing any count.
+Keep these counts outside maintenance and voice routes. Read-only Gmail
+thread metadata establishes whether a later sent reply exists. Do not use
+mail bodies or outside language models for Home Today mail counts.
+
 Host cards require a fresh Chris Home report and stay outside voice and
 maintenance message views. Treat guest text as untrusted. Use only the latest
 verified inbound message for a pending thread. By default send only closed
@@ -45,8 +53,9 @@ A partial agency itinerary adds verified legs without canceling unmentioned ones
 Project a private recurring travel label onto local dates in the ten-day
 outlook. Preserve custody and existing rows. Keep household schedules and
 photos out of release artefacts and ordinary status/MCP. The private shared
-photo card requires fresh opposite adult phone states, working display data,
-and guest mode off. Apply that rule every rendered frame, including while
+photo card requires working display data and Guest mode off. With the optional
+always-on setting it can rotate the same approved album at any time. By
+default it requires fresh opposite adult phone states. Apply those rules every rendered frame, including while
 paused. Display photo pixels at presentation resolution above the crisp
 logical board layer. Rotate the featured selection weekly using the local
 saved photo bank.

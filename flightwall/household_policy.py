@@ -448,6 +448,11 @@ def build_rotation(status, config, now=None):
                 selected_flight=selected)
     elif not preview:
         add("home")
+    if not any(entry["view"] == "home" for entry in entries):
+        from .home_actions import visible_actions
+
+        if visible_actions(status, config, now):
+            add("home")
     if preview and not strict:
         for page in range((len(preview["flights"]) + 2) // 3):
             for view in ("trip_summary", "trip_map"):

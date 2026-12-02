@@ -10,7 +10,7 @@ import pytest
 
 from flightwall import display
 from flightwall.config import ConfigStore, DEFAULTS
-from flightwall.couple_photos import LocalPhotoDeck, VIEW, eligible
+from flightwall.couple_photos import ALWAYS_ON, LocalPhotoDeck, VIEW, eligible
 from flightwall.render import compose_display_overlays
 
 
@@ -72,6 +72,25 @@ def test_local_opt_in_and_rotation_ignore_non_jpegs_and_release_picture_when_hid
     assert deck.select(True) is None
 
 
+def test_always_on_requires_a_separate_local_opt_in_and_the_enabled_album(album):
+    deck = LocalPhotoDeck(album.parent)
+    assert deck.refresh(0, True, NOW.date(), presence_eligible=True)
+    assert deck.select(True) is not None
+    assert not deck.refresh(.1, True, NOW.date(), presence_eligible=False)
+    assert deck.fit((100, 100)) is None
+    store = ConfigStore(album.parent)
+    assert store.get()[ALWAYS_ON] is False
+    assert ALWAYS_ON not in store.public()
+    with pytest.raises(ValueError, match="local CLI"):
+        store.update({ALWAYS_ON: True}, remote=True)
+    store.update({ALWAYS_ON: True})
+    assert deck.refresh(1.2, True, NOW.date(), presence_eligible=False)
+    assert deck.select(True) is not None
+    store.update({"couple_photos_enabled": False})
+    assert not deck.refresh(2.3, True, NOW.date(), presence_eligible=False)
+    assert deck.fit((100, 100)) is None
+
+
 def test_whole_album_rotates_without_a_repeat_and_weekly_order_survives_relaunch(album):
     for number in range(1, 9):
         Image.new("RGB", (32, 18), (number * 25, 10, 20)).save(album / f"{number:02d}.jpg")
@@ -116,10 +135,13 @@ def test_photo_uses_clear_presentation_pixels_and_stays_between_overlays(album):
 
 
 @pytest.mark.parametrize("loss", ["guest", "stale", "outage"])
-def test_paused_photo_is_removed_on_every_privacy_transition(monkeypatch, album, loss):
+@pytest.mark.parametrize("always_on", [False, True])
+def test_paused_photo_respects_every_privacy_transition(monkeypatch, album, loss, always_on):
     pygame = pytest.importorskip("pygame")
     monkeypatch.setenv("SDL_VIDEODRIVER", "dummy")
-    status, config = household()
+    status, config = household(lisa="home" if always_on else "away")
+    if always_on:
+        ConfigStore(album.parent).update({ALWAYS_ON: True})
     ticks, now, frames, index = [0.0], [NOW], [], [-1]
 
     class Connection:
@@ -161,4 +183,4 @@ def test_paused_photo_is_removed_on_every_privacy_transition(monkeypatch, album,
             patch.object(pygame.time, "Clock", return_value=SimpleNamespace(tick=lambda *_: None)):
         date.now.side_effect = lambda *_: now[0]
         display.run_gui(Connection(), windowed=True, max_frames=3, initial_status=status)
-    assert frames == [False, True, False]
+    assert frames == [False, True, always_on and loss == "stale"]

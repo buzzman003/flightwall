@@ -1207,33 +1207,121 @@ def _trip_map(draw, image, state, config, now):
     _text(draw, (497, 213), f"LEGEND {first if legs else 0}-{last} OF {len(legs)}", MUTED, align="right")
 
 
+def _home_weather(draw, state, config, now, local):
+    """Show the airport observation separately from the local forecast."""
+    from .extra_views import _section_fresh, _temperature, _weather_icon_kind
+    from .flight_context_views import _airport_icon, _report_ready
+    from .trip_weather import HOME_AIRPORT
+
+    if (config.get("weather_enabled") is not True or config.get("demo") is True
+            or state.get("demo") is True or state.get("backend_available") is False):
+        return False
+
+    weather = state.get("weather")
+    forecast, high_low, night = "", [], False
+    if isinstance(weather, dict) and weather.get("source") == "National Weather Service":
+        today = weather.get("today")
+        if (isinstance(today, dict) and today.get("date") == local.date().isoformat()
+                and today.get("stale") is False and weather.get("stale") is not True
+                and state.get("weather_stale") is not True and _section_fresh(weather, "daily", now)):
+            summary = today.get("summary")
+            forecast = summary if isinstance(summary, str) and summary != "Forecast unavailable" else ""
+            if today.get("temperature_unit") == "F":
+                for name, label in (("high", "HI"), ("low", "LO")):
+                    value = _temperature(today.get(name))
+                    if value != "--":
+                        high_low.append(f"{label} {value}F")
+            low_start, low_end = _dt(today.get("low_start")), _dt(today.get("low_end"))
+            night = low_start is not None and low_end is not None and low_start <= now < low_end
+    if _weather_icon_kind(forecast, night=night) in {"rain", "thunder"}:
+        high_low.append("RAIN POSSIBLE")
+
+    aviation = state.get("trip_weather")
+    airport = aviation.get("today_airport") if isinstance(aviation, dict) else None
+    observed = airport.get("metar") if isinstance(airport, dict) and airport.get("icao") == HOME_AIRPORT else None
+    stamp, temperature, conditions = None, "--", ""
+    if _report_ready("metar", observed, HOME_AIRPORT, now):
+        stamp = _dt(observed.get("observed_at"))
+        temperature = _temperature(observed.get("temperature_f"))
+        summary = observed.get("summary")
+        if isinstance(summary, str) and summary != "Conditions not specified":
+            conditions = summary.split(";", 1)[0].strip()
+
+    if temperature == "--" and not conditions and not forecast and not high_low:
+        return False
+    draw.rectangle((14, 58, 497, 96), fill=PANEL, outline=LINE)
+    if stamp is not None and (temperature != "--" or conditions):
+        heading = "VPS OBS " + format_time(stamp.astimezone(local.tzinfo))
+        value = " / ".join(filter(None, (temperature + "F" if temperature != "--" else "", conditions)))
+        icon = conditions
+    else:
+        heading, value, icon = "NWS TODAY", forecast, forecast
+    if value:
+        _airport_icon(draw, (23, 70), {"summary": icon, "is_daytime": not night}, None)
+        _text(draw, (55, 64), heading, MUTED)
+        _text(draw, (55, 79), value, WHITE, max_width=223)
+    if high_low:
+        _text(draw, (488, 64), "NWS FORECAST", CYAN, align="right")
+        _text(draw, (488, 79), " / ".join(high_low), WHITE, align="right", max_width=210)
+    return True
+
+
 def _home(draw, state, config, now):
     from .card_preferences import card_enabled
     _header(draw, state, now, "HOME / TODAY")
     local = now.astimezone(_tz(config))
-    _text(draw, (26, 73), format_time(local), WHITE, 4, max_width=204)
-    _text(draw, (26, 127), local.strftime("%Z"), CYAN, 2)
-    _text(draw, (26, 161), local.strftime("%A"), WHITE, 2, max_width=204)
-    _text(draw, (26, 188), local.strftime("%d %b %Y"), MUTED, max_width=204)
+    weather = _home_weather(draw, state, config, now, local)
+    _text(draw, (26, 111 if weather else 73), format_time(local), WHITE, 4, max_width=204)
+    _text(draw, (26, 154 if weather else 127), local.strftime("%Z"), CYAN, 2)
+    _text(draw, (26, 181 if weather else 161), local.strftime("%A"), WHITE, 2, max_width=204)
+    _text(draw, (26, 205 if weather else 188), local.strftime("%d %b %Y"), MUTED, max_width=204)
     items = _visible_personal(state.get("personal_items"), now, config) if config.get("personal_enabled", True) else []
     items = [item for item in items if card_enabled("personal", config, item)]
     if not _dinner_kids_allowed(state, config, now):
         items = [item for item in items if item.get("kind") != "dinner"]
     items.sort(key=lambda item: _dt(item.get("start")) or now)
-    if not items:
-        _text(draw, (369, 108), "YOUR HOME BOARD", MUTED, 2, align="center", max_width=238)
-        _text(draw, (369, 136), "IS CLEAR", CYAN, 2, align="center", max_width=238)
-    for index, item in enumerate(items[:2]):
-        y = 62 + index * 75
-        draw.rectangle((245, y, 496, y + 65), fill=PANEL)
+
+    actions = []
+    projected = state.get("home_actions")
+    if (isinstance(projected, (list, tuple)) and config.get("guest_mode") is not True
+            and config.get("demo") is not True and state.get("demo") is not True
+            and state.get("backend_available") is not False):
+        for row in projected[:32]:
+            if not isinstance(row, dict) or not isinstance(row.get("label"), str) or not row["label"].strip():
+                continue
+            detail = row.get("detail")
+            actions.append((row["label"][:120], detail.strip()[:120] if isinstance(detail, str) else ""))
+
+    def item_clock(item):
         start = _dt(item.get("start"))
         label = str(item.get("kind", "APPOINTMENT")).upper()
-        if start:
-            label += " / " + format_time(start.astimezone(_tz(config)), include_zone=True)
-        _text(draw, (254, y + 8), label, CYAN, max_width=234)
-        _draw_title(draw, item["title"], (254, y + 24), 234, 33, scales=(2,))
+        return label + " / " + format_time(start.astimezone(local.tzinfo), include_zone=True) if start else label
+
+    if actions:
+        top = 105 if weather else 65
+        _text(draw, (253, top + 2), "NEEDS ATTENTION", CYAN)
+        rows = actions + [(item["title"], item_clock(item)) for item in items[:2]]
+        for index, (label, detail) in enumerate(rows[:4]):
+            y = top + 12 + index * 25
+            draw.rectangle((245, y, 497, y + 23), fill=PANEL, outline=LINE)
+            draw.rectangle((255, y + 6, 258, y + 9), fill=AMBER if index < len(actions) else CYAN)
+            _draw_title(draw, label, (267, y + 3), 223, 11 if detail else 17, scales=(2, 1))
+            if detail:
+                _text(draw, (267, y + 14), detail, MUTED, max_width=223)
+        remaining = len(actions) + len(items) - 4
+        if remaining > 0:
+            _text(draw, (497, top + 115), f"+{remaining} MORE", MUTED, align="right")
+        return
+    if not items:
+        _text(draw, (369, 139 if weather else 108), "YOUR HOME BOARD", MUTED, 2, align="center", max_width=238)
+        _text(draw, (369, 167 if weather else 136), "IS CLEAR", CYAN, 2, align="center", max_width=238)
+    for index, item in enumerate(items[:2]):
+        y = (104 if weather else 62) + index * (58 if weather else 75)
+        draw.rectangle((245, y, 496, y + (55 if weather else 65)), fill=PANEL)
+        _text(draw, (254, y + 8), item_clock(item), CYAN, max_width=234)
+        _draw_title(draw, item["title"], (254, y + (20 if weather else 24)), 234, 33, scales=(2,))
     if len(items) > 2:
-        _text(draw, (497, 215), f"+{len(items) - 2} MORE ON YOUR BOARD", MUTED, align="right", max_width=242)
+        _text(draw, (497, 222 if weather else 215), f"+{len(items) - 2} MORE ON YOUR BOARD", MUTED, align="right", max_width=242)
 
 
 def _custody_outlook(draw, state, config, now):

@@ -1,3 +1,10 @@
+FLIGHT WALL 0.4.51 — HOME TODAY
+
+Home Today keeps its large clock and adds local weather and a short action
+list. An optional owner setup shows pending Direct booking and message counts,
+unanswered email from selected senders, and selected appointments in the next
+six hours. Use the local photo setting to keep the approved album in rotation.
+
 FLIGHT WALL 0.4.50 — FRESHER HEADLINES AND LOCAL EVENTS
 
 Headline editions rotate every six hours. Local Events lists published times
