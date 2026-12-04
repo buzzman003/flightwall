@@ -37,7 +37,7 @@ def test_private_calendar_pages_follow_host_cards_and_render_without_the_led_fil
     assert calendar_page(state, CONFIG, NOW)[1][0][0] == "Unit 7"
     assert "Sensitive" not in repr(state["home_briefing"])
     frame = Image.new("RGB", (512, 256))
-    attach_guest_calendar(frame, state, CONFIG, (1920, 1080), NOW, 1, 1)
+    attach_guest_calendar(frame, state, CONFIG, (1920, 1080), NOW, 1)
     (x, y, _, _), image = frame.info["guest_calendar_patch"]
     assert image.width > 484 and image.height > 170
     for led in (True, False):

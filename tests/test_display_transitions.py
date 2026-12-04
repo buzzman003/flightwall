@@ -303,13 +303,16 @@ def test_timer_and_ticker_are_live_layers_outside_the_card_reveal(monkeypatch):
     status["shopping_list"] = {"items": [{"name": "Fictional milk and bread"}]}
     result = gui(monkeypatch, [[], [key(pygame, pygame.K_RIGHT)], []], times=[0, .1, .2], status=status)
     assert result.caches[1][0] and result.caches[2][0]
+    config = {"led_effect": False, "brightness": 1}
+    tile = (209, 112, 303, 144)
+    composites = [display._present_frame(frame, config, frame.size) for frame in result.frames]
     for index, elapsed in enumerate((0, .1, .2)):
         expected = compose_display_overlays(Image.new("RGB", (512, 256)),
                     {"timers": status["timers"], "shopping_list": status["shopping_list"], "shopping_ticker_offset": elapsed * 12},
                     NOW + timedelta(seconds=elapsed))
-        assert result.frames[index].crop((0, 0, 512, 36)).tobytes() == expected.crop((0, 0, 512, 36)).tobytes()
-        assert result.frames[index].crop((0, 238, 512, 256)).tobytes() == expected.crop((0, 238, 512, 256)).tobytes()
-    assert result.frames[0].crop((0, 0, 512, 36)).tobytes() != result.frames[2].crop((0, 0, 512, 36)).tobytes()
+        assert composites[index].crop(tile).tobytes() == expected.crop(tile).tobytes()
+        assert composites[index].crop((0, 238, 512, 256)).tobytes() == expected.crop((0, 238, 512, 256)).tobytes()
+    assert composites[0].crop(tile).tobytes() != composites[2].crop(tile).tobytes()
 
 
 def test_detailed_map_is_attached_only_after_a_card_effect_ends(monkeypatch):

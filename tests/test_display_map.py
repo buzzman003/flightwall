@@ -11,7 +11,7 @@ from PIL import Image
 import pytest
 
 from flightwall.display import BackendConnection, attach_nearby_map, geographic_patch
-from flightwall.render import display_content_bounds
+from flightwall.render import LINE, compose_display_overlays, display_content_bounds
 
 NOW = datetime(2026, 10, 21, 18, tzinfo=timezone.utc)
 
@@ -29,7 +29,7 @@ def test_map_point_is_local_only_and_invalid_data_returns_no_point():
         assert connection.local_map_config() == {}
 
 
-def test_map_follows_the_entire_content_inset_and_never_exports_the_pin():
+def test_map_follows_the_shopping_ticker_inset_and_never_exports_the_pin():
     class Connection:
         def local_map_config(self):
             return {"home_latitude": 30.4, "home_longitude": -86.5}
@@ -37,12 +37,12 @@ def test_map_follows_the_entire_content_inset_and_never_exports_the_pin():
              "timers": [{"id": "tea", "label": "Tea", "ends_at": (NOW + timedelta(minutes=5)).isoformat()}],
              "shopping_list": {"items": [{"id": "milk", "name": "milk"}]}}
     config = {"nearby_enabled": True, "nearby_detailed_map": True}
-    for top, bottom in ((0, 0), (.5, .2), (1, 1)):
+    for ticker_progress in (0, .2, 1):
         frame = Image.new("RGB", (512, 256))
         with patch("flightwall.nearby_map.render_map", side_effect=lambda c, size, **kw: Image.new("RGB", size)):
-            attach_nearby_map(frame, state, config, Connection(), (3840, 2160), NOW, top, bottom)
+            attach_nearby_map(frame, state, config, Connection(), (3840, 2160), NOW, ticker_progress)
         box, image = frame.info["geographic_patch"]
-        left, y, width, height = display_content_bounds(state, NOW, top, bottom)
+        left, y, width, height = display_content_bounds(state, ticker_progress)
         assert box == (left + 14 * width / 512, y + 56 * height / 256,
                        297 * width / 512, 149 * height / 256)
         assert image.width > 512 and image.height > 256
@@ -79,23 +79,45 @@ def test_schematic_stays_clear_when_geographic_detail_is_disabled_or_unavailable
     assert image.getpixel((20, 20)) == (64, 160, 208)
 
 
-def test_detail_stays_attached_at_small_sizes_and_during_strip_animation():
+def test_detail_stays_attached_at_small_sizes_and_during_ticker_animation():
     class Connection:
         def local_map_config(self):
             return {}
 
     frame = Image.new("RGB", (512, 256))
     state = {"view": "nearby",
-             "timers": [{"id": "tea", "label": "Tea", "ends_at": (NOW + timedelta(minutes=5)).isoformat()}]}
+             "shopping_list": {"items": [{"name": "milk"}]}}
     config = {"nearby_enabled": True}
     with patch("flightwall.nearby_map.render_map", side_effect=lambda c, size, **kw: Image.new("RGB", size)) as render:
-        attach_nearby_map(frame, state, config, Connection(), (432, 216), NOW, 0, 0)
+        attach_nearby_map(frame, state, config, Connection(), (432, 216), NOW, 0)
         old_box, _ = frame.info["geographic_patch"]
-        attach_nearby_map(frame, state, config, Connection(), (432, 216), NOW, 1, 0)
+        attach_nearby_map(frame, state, config, Connection(), (432, 216), NOW, 1)
         new_box, image = frame.info["geographic_patch"]
     assert old_box != new_box
     assert image.size == (256, 128)
     assert [call.args[1] for call in render.call_args_list] == [(256, 128), (256, 128)]
+
+
+def test_centered_timer_draws_over_the_map_without_repositioning_it():
+    from flightwall.display import _present_frame
+
+    class Connection:
+        def local_map_config(self):
+            return {}
+
+    state = {"view": "nearby", "timers": [{"label": "Tea", "ends_at": (NOW + timedelta(minutes=5)).isoformat()}]}
+    source = Image.new("RGB", (512, 256))
+    config = {"nearby_enabled": True, "led_effect": False, "brightness": .5}
+    for progress in (0, .5, 1):
+        frame = compose_display_overlays(source, state, NOW, progress, presentation=True)
+        with patch("flightwall.nearby_map.render_map", return_value=Image.new("RGB", (300, 150), (100, 200, 40))):
+            attach_nearby_map(frame, state, config, Connection(), (1024, 512), NOW)
+        box, _ = frame.info["geographic_patch"]
+        assert box == (14, 56, 297, 149)
+        output = _present_frame(frame, config, (1024, 512))
+        assert output.getpixel((50, 180)) == (50, 100, 20)
+        expected = tuple(channel // 2 for channel in LINE) if progress else (50, 100, 20)
+        assert output.getpixel((418, 240)) == expected
 
 
 def test_invalid_patch_cannot_draw_over_other_views_or_outside_board():

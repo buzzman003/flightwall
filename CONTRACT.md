@@ -1,3 +1,11 @@
+## 0.4.52 timer overlay
+
+Draw the centered timer group over the board at logical pixel resolution.
+Timer visibility must not change the board or map viewport. Keep the existing
+shopping ticker inset, presentation brightness and crisp LED treatment in both
+the OpenGL and software paths. Completed timers clear at `ends_at` plus two
+minutes, including paused display rotation and cached timer snapshots.
+
 ## 0.4.44 host messages and family corrections
 
 Home Today may display coarse counts for Direct booking status, guest

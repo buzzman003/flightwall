@@ -76,18 +76,18 @@ def test_radar_reader_rejects_bad_or_oversized_content_even_with_matching_hash(t
 
 
 @pytest.mark.parametrize("view", ["operating_map", "national_radar"])
-def test_context_layer_tracks_timer_and_ticker_insets_with_bounded_presentation_resolution(view):
+def test_context_layer_tracks_the_ticker_inset_with_bounded_presentation_resolution(view):
     state = operating_state() if view == "operating_map" else radar_state()
     state["timers"] = [{"id": "tea", "ends_at": (NOW + timedelta(minutes=5)).isoformat()}]
     state["shopping_list"] = {"items": [{"name": "olives"}]}
     connection = SimpleNamespace(local_radar_image=lambda digest: Image.new("RGB", (64, 32), PATCH))
     widths, heights = [], []
-    for top, bottom in ((0, 0), (.5, .2), (1, 1)):
+    for ticker_progress in (0, .2, 1):
         frame = Image.new("RGB", (512, 256), RED)
         with patch.object(operating_map, "render_map", side_effect=lambda *args, **kwargs: Image.new("RGB", args[3], PATCH)):
-            display.attach_flight_context(frame, state, config(), connection, (3840, 2160), NOW, top, bottom)
+            display.attach_flight_context(frame, state, config(), connection, (3840, 2160), NOW, ticker_progress)
         box, image = frame.info["geographic_patch"]
-        left, y, width, height = display_content_bounds(state, NOW, top, bottom)
+        left, y, width, height = display_content_bounds(state, ticker_progress)
         assert left <= box[0] < box[0] + box[2] <= left + width
         assert y <= box[1] < box[1] + box[3] <= y + height
         assert 512 < image.width <= 2048 and 256 < image.height <= 1024

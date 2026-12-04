@@ -1,3 +1,9 @@
+FLIGHT WALL 0.4.52 — TIMER OVERLAY
+
+Timers stay centered over the board. The board keeps its full size, and the
+timer tiles center as a group as timers appear and clear. Completed timers
+remain visible for two minutes after their countdown ends.
+
 FLIGHT WALL 0.4.51 — HOME TODAY
 
 Home Today keeps its large clock and adds local weather and a short action

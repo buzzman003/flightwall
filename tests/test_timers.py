@@ -64,18 +64,18 @@ class TimerTests(unittest.TestCase):
         self.assertFalse(cancel(0)["cancelled"])
         self.assertEqual([r["label"] for r in self.store.list_timers()], ["Pasta"])
 
-    def test_done_disappears_exactly_five_minutes_after_deadline_without_writing(self):
+    def test_done_disappears_exactly_two_minutes_after_deadline_without_writing(self):
         timer = self.start(duration=1)["timer"]
         deadline = self.now + timedelta(seconds=1)
         before = self.store.path.read_bytes()
         for moment, expected in ((deadline - timedelta(microseconds=1), "running"),
                                  (deadline, "expired"),
-                                 (deadline + timedelta(minutes=5, microseconds=-1), "expired")):
+                                 (deadline + timedelta(minutes=2, microseconds=-1), "expired")):
             with self.subTest(moment=moment):
                 rows = TimerStore(self.root).list_timers(moment)
                 self.assertEqual([row["id"] for row in rows], [timer["id"]])
                 self.assertEqual(rows[0]["status"], expected)
-        for moment in (deadline + timedelta(minutes=5), deadline + timedelta(days=1)):
+        for moment in (deadline + timedelta(minutes=2), deadline + timedelta(days=1)):
             with self.subTest(moment=moment):
                 self.assertEqual(TimerStore(self.root).list_timers(moment), [])
         self.assertEqual(self.store.path.read_bytes(), before)
@@ -83,16 +83,16 @@ class TimerTests(unittest.TestCase):
     def test_completed_expiry_leaves_running_timer_deadline_and_countdown_unchanged(self):
         self.start("Short", 60, "short")
         running = self.start("Long", 3600, "long")["timer"]
-        self.now += timedelta(minutes=6)
+        self.now += timedelta(minutes=3)
         rows = TimerStore(self.root).list_timers()
         self.assertEqual([row["id"] for row in rows], [running["id"]])
         self.assertEqual(rows[0]["ends_at"], running["ends_at"])
-        self.assertEqual(rows[0]["remaining_seconds"], 3240)
+        self.assertEqual(rows[0]["remaining_seconds"], 3420)
         self.assertEqual(rows[0]["status"], "running")
 
     def test_automatic_expiry_frees_capacity_and_compaction_keeps_retry_history(self):
         original = [self.start(str(i), i + 1, str(i))["timer"] for i in range(5)]
-        self.now += timedelta(seconds=305)
+        self.now += timedelta(seconds=125)
         self.assertEqual(self.store.list_timers(), [])
         added = self.start("New", 60, "new")
         self.assertEqual(added["replaced"], [])
@@ -111,7 +111,7 @@ class TimerTests(unittest.TestCase):
 
     def test_retry_of_hidden_uncompacted_timer_does_not_make_it_visible(self):
         timer = self.start()["timer"]
-        self.now += timedelta(minutes=6)
+        self.now += timedelta(minutes=3)
         before = self.store.path.read_bytes()
         replay = self.start()
         self.assertFalse(replay["created"])

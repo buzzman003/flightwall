@@ -21,7 +21,6 @@ from .timers import COMPLETED_RETENTION
 from .time_format import format_leave_clock, format_time
 
 BASE_SIZE = (512, 256)
-TIMER_STRIP_HEIGHT = 36
 SHOPPING_TICKER_HEIGHT = 18
 ASSETS = Path(__file__).resolve().parent.parent / "assets" / "maps"
 BG = (3, 9, 13)
@@ -1750,46 +1749,66 @@ def _shopping_ticker(names, offset):
     return ticker
 
 
-def display_content_bounds(state, now, timer_progress=None, ticker_progress=None):
-    """Logical rectangle occupied by the board during strip transitions."""
-    top = round(TIMER_STRIP_HEIGHT * _overlay_progress(timer_progress, visible_timers(state, now)))
+def display_content_bounds(state, ticker_progress=None):
+    """Logical board rectangle accounting for the shopping ticker."""
     bottom = round(SHOPPING_TICKER_HEIGHT * _overlay_progress(ticker_progress, shopping_ticker_names(state)))
-    height = BASE_SIZE[1] - top - bottom
+    height = BASE_SIZE[1] - bottom
     width = height * 2
-    return ((BASE_SIZE[0] - width) // 2, top, width, height)
+    return ((BASE_SIZE[0] - width) // 2, 0, width, height)
+
+
+def _timer_tiles(timers, progress):
+    """Reveal centered countdowns without disturbing the board underneath."""
+    cell_width, cell_height, gap = 94, 32, 5
+    visible_height = round(cell_height * progress)
+    if not visible_height:
+        return []
+    first = (BASE_SIZE[0] - (len(timers) * cell_width + (len(timers) - 1) * gap)) // 2
+    clip_top = (cell_height - visible_height) // 2
+    top = (BASE_SIZE[1] - cell_height) // 2 + clip_top
+    patches = []
+    for index, timer in enumerate(timers):
+        tile = Image.new("RGB", (cell_width, cell_height), PANEL)
+        draw = ImageDraw.Draw(tile)
+        draw.rectangle((0, 0, cell_width - 1, cell_height - 1), outline=LINE)
+        color = AMBER if timer["remaining_seconds"] == 0 else CYAN
+        _text(draw, (cell_width // 2, 3), timer["label"], WHITE, align="center", max_width=cell_width - 8)
+        _text(draw, (cell_width // 2, 14), _timer_countdown(timer["remaining_seconds"]), color,
+              scale=2, align="center", max_width=cell_width - 6)
+        if visible_height < cell_height:
+            tile = tile.crop((0, clip_top, cell_width, clip_top + visible_height))
+        patches.append(((first + index * (cell_width + gap), top, tile.width, tile.height), tile))
+    return patches
 
 
 def compose_display_overlays(image, state, now, timer_progress=None, ticker_progress=None, *, presentation=False):
-    """Fit the entire 2:1 content between the timer strip and shopping ticker.
+    """Overlay timer tiles and leave room below the card for the shopping ticker.
 
     Progress is supplied by the GUI's monotonic transitions; snapshots use
     the fully open/closed state. Countdown deadlines always use wall time.
     """
     timers = visible_timers(state, now)
     names = shopping_ticker_names(state)
-    left, top, width, height = display_content_bounds(state, now, timer_progress, ticker_progress)
-    bottom = BASE_SIZE[1] - top - height
-    if not top and not bottom:
+    left, top, width, height = display_content_bounds(state, ticker_progress)
+    bottom = BASE_SIZE[1] - height
+    tiles = _timer_tiles(timers, _overlay_progress(timer_progress, timers)) if timers else []
+    if not tiles and not bottom:
         return image
-    output = Image.new("RGB", BASE_SIZE, BG)
-    if presentation:
-        # The TV draws the original card directly into its presentation box.
-        # Reducing it here would blur or drop thin strokes before enlargement.
-        output.info["board_layer"] = ((left, top, width, height), image)
+    if bottom:
+        output = Image.new("RGB", BASE_SIZE, BG)
+        if presentation:
+            # The TV draws the original card directly into its presentation box
+            # to preserve thin strokes at the smaller ticker-adjusted size.
+            output.info["board_layer"] = ((left, top, width, height), image)
+        else:
+            output.paste(image.resize((width, height), Image.Resampling.NEAREST), (left, top))
     else:
-        output.paste(image.resize((width, height), Image.Resampling.NEAREST), (left, top))
-    if timers and top:
-        strip = Image.new("RGB", (BASE_SIZE[0], TIMER_STRIP_HEIGHT), BG)
-        draw = ImageDraw.Draw(strip)
-        cell_width, gap = 94, 5
-        start = (BASE_SIZE[0] - (len(timers) * cell_width + (len(timers) - 1) * gap)) // 2
-        for index, timer in enumerate(timers):
-            x = start + index * (cell_width + gap)
-            color = AMBER if timer["remaining_seconds"] == 0 else CYAN
-            draw.rectangle((x, 1, x + cell_width - 1, 32), fill=PANEL, outline=LINE)
-            _text(draw, (x + cell_width // 2, 4), timer["label"], WHITE, align="center", max_width=cell_width - 8)
-            _text(draw, (x + cell_width // 2, 15), _timer_countdown(timer["remaining_seconds"]), color, scale=2, align="center", max_width=cell_width - 6)
-        output.paste(strip.crop((0, TIMER_STRIP_HEIGHT - top, BASE_SIZE[0], TIMER_STRIP_HEIGHT)), (0, 0))
+        output = image.copy()
+    if presentation and tiles:
+        output.info["timer_tiles"] = tiles
+    else:
+        for (x, y, _, _), tile in tiles:
+            output.paste(tile, (x, y))
     if names and bottom:
         ticker = _shopping_ticker(names, state.get("shopping_ticker_offset", 0))
         output.paste(ticker.crop((0, 0, BASE_SIZE[0], bottom)), (0, BASE_SIZE[1] - bottom))

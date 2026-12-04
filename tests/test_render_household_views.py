@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 import unittest
 from unittest.mock import patch
 
-from PIL import Image
+from PIL import Image, ImageChops
 
 from flightwall import render
 from flightwall.display import entry_render_state, fresh_household_status
@@ -41,7 +41,8 @@ class TimerRenderTests(unittest.TestCase):
         labels, image = labels_for(state)
         self.assertIn("DONE", labels)
         later = state | {"now": (NOW + timedelta(seconds=120)).isoformat()}
-        self.assertEqual(image.crop((0, 0, 512, 36)).tobytes(), labels_for(later)[1].crop((0, 0, 512, 36)).tobytes())
+        tile = (209, 112, 303, 144)
+        self.assertEqual(image.crop(tile).tobytes(), labels_for(later)[1].crop(tile).tobytes())
         self.assertEqual(state["timers"], before["timers"])
 
     def test_five_labels_are_centered_and_countdowns_fit(self):
@@ -52,14 +53,14 @@ class TimerRenderTests(unittest.TestCase):
         self.assertNotIn("TIMER 5", labels)
         for seconds in (1, 59, 60, 3599, 3600, 35999, 36000, 86400, 604800):
             self.assertLessEqual(render._width(render._timer_countdown(seconds), 2), 88)
-        self.assertEqual(image.getpixel((11, 1)), render.LINE)
-        self.assertEqual(image.getpixel((500, 1)), render.LINE)
+        self.assertEqual(image.getpixel((11, 112)), render.LINE)
+        self.assertEqual(image.getpixel((500, 112)), render.LINE)
 
-    def test_cached_finished_timer_disappears_after_five_minutes(self):
+    def test_cached_finished_timer_disappears_after_two_minutes(self):
         timer = self.timer(0)
         before = deepcopy(timer)
-        self.assertEqual(len(render.visible_timers({"timers": [timer]}, NOW + timedelta(seconds=299))), 1)
-        self.assertEqual(render.visible_timers({"timers": [timer]}, NOW + timedelta(seconds=300)), [])
+        self.assertEqual(len(render.visible_timers({"timers": [timer]}, NOW + timedelta(seconds=119, microseconds=999999))), 1)
+        self.assertEqual(render.visible_timers({"timers": [timer]}, NOW + timedelta(seconds=120)), [])
         self.assertEqual(render.visible_timers({"timers": [timer]}, NOW + timedelta(hours=1)), [])
         self.assertEqual(timer, before)
 
@@ -73,21 +74,17 @@ class TimerRenderTests(unittest.TestCase):
         source = Image.new("RGB", (512, 256), (40, 80, 160))
         self.assertIs(render.compose_timer_strip(source, state, NOW), source)
 
-    def test_inset_keeps_all_four_corners_and_the_two_to_one_aspect(self):
+    def test_centered_overlay_only_changes_timer_pixels(self):
         source = Image.new("RGB", (512, 256), (40, 80, 160))
-        colors = [(255, 0, 0), (0, 255, 0), (0, 0, 255), (255, 255, 0)]
-        for box, color in zip(((0, 0, 8, 8), (504, 0, 512, 8), (0, 248, 8, 256), (504, 248, 512, 256)), colors):
-            source.paste(color, box)
         state = {"timers": [self.timer(60)]}
-        for progress in (.25, .5, 1):
-            inset = round(render.TIMER_STRIP_HEIGHT * progress)
-            height, width = 256 - inset, (256 - inset) * 2
-            x = (512 - width) // 2
+        for progress, top, bottom in ((.25, 124, 132), (.5, 120, 136), (1, 112, 144)):
             image = render.compose_timer_strip(source, state, NOW, progress)
-            self.assertEqual(set(image.crop((x, inset, x + width, 256)).getdata()), {(40, 80, 160), *colors})
-            for point, color in zip(((x, inset), (x + width - 1, inset), (x, 255), (x + width - 1, 255)), colors):
-                self.assertEqual(image.getpixel(point), color)
-        self.assertEqual(render.compose_timer_strip(source, state, NOW, 0).tobytes(), source.tobytes())
+            self.assertEqual(ImageChops.difference(source, image).getbbox(), (209, top, 303, bottom))
+        self.assertIs(render.compose_timer_strip(source, state, NOW, 0), source)
+        state["timers"].append(self.timer(120, "TEA"))
+        image = render.compose_timer_strip(source, state, NOW)
+        self.assertEqual(ImageChops.difference(source, image).getbbox(), (159, 112, 352, 144))
+        self.assertEqual(image.crop((253, 112, 258, 144)).tobytes(), source.crop((253, 112, 258, 144)).tobytes())
 
     def test_timers_do_not_bypass_private_card_gate(self):
         state = {"now": NOW.isoformat(), "view": "message", "timers": [self.timer(60)],
@@ -285,14 +282,15 @@ class ShoppingTickerTests(unittest.TestCase):
         self.assertEqual(first.tobytes(), render._shopping_ticker(names, cycle_width).tobytes())
         self.assertEqual(first.tobytes(), render._shopping_ticker(names, float("nan")).tobytes())
 
-    def test_timer_and_ticker_share_one_aspect_preserving_content_inset(self):
+    def test_timer_overlay_does_not_change_ticker_or_board_geometry(self):
         source = Image.new("RGB", (512, 256), (40, 80, 160))
         state = self.state | {"timers": [{"label": "TEA", "ends_at": (NOW + timedelta(minutes=2)).isoformat()}]}
         image = render.compose_display_overlays(source, state, NOW)
-        self.assertEqual(image.crop((54, 36, 458, 238)).tobytes(), source.resize((404, 202), Image.Resampling.LANCZOS).tobytes())
         self.assertEqual(image.crop((0, 238, 512, 256)).tobytes(), render._shopping_ticker(["MILK", "EGGS"], 0).tobytes())
         no_timer = render.compose_display_overlays(source, self.state, NOW)
-        self.assertEqual(no_timer.crop((18, 0, 494, 238)).tobytes(), source.resize((476, 238), Image.Resampling.LANCZOS).tobytes())
+        self.assertEqual(no_timer.crop((18, 0, 494, 238)).tobytes(),
+                         source.resize((476, 238), Image.Resampling.NEAREST).tobytes())
+        self.assertEqual(ImageChops.difference(no_timer, image).getbbox(), (209, 112, 303, 144))
 
     def test_ticker_is_persistent_across_views_and_does_not_bypass_privacy(self):
         base = render.demo_snapshot(NOW) | self.state

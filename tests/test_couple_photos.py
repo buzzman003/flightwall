@@ -115,7 +115,7 @@ def test_whole_album_rotates_without_a_repeat_and_weekly_order_survives_relaunch
     assert cards(LocalPhotoDeck(album.parent), 5, monday + timedelta(days=2)) == new_week
 
 
-def test_photo_uses_clear_presentation_pixels_and_stays_between_overlays(album):
+def test_photo_uses_clear_presentation_pixels_beneath_the_centered_timer(album):
     deck = LocalPhotoDeck(album.parent)
     assert deck.refresh(0, True, NOW.date()) and deck.select(True) is not None
     state = {"view": VIEW, "timers": [{"id": "test", "label": "Fixture",
@@ -123,15 +123,17 @@ def test_photo_uses_clear_presentation_pixels_and_stays_between_overlays(album):
              "shopping_list": {"items": [{"name": "Fixture milk"}]}}
     config = {"led_effect": True, "brightness": .5, "dot_gap": .6}
     frame = compose_display_overlays(Image.new("RGB", (512, 256)), state, NOW, 1, 1, presentation=True)
-    display.attach_couple_photo(frame, state, config, deck, (1920, 1080), NOW, 1, 1)
+    display.attach_couple_photo(frame, state, config, deck, (1920, 1080), 1)
     picture, box = display._project_layer(frame, (0, 0, 1920, 960), frame.info["couple_photo"])
     assert picture.width > 512 and abs(picture.width / picture.height - 16 / 9) < .01
     x, y, w, h = box
     assert y > 50 and y + h < 910
     output = display._present_frame(frame, config, (1920, 960))
-    point = (x + w // 2, y + h // 2)
-    color = tuple(channel // 2 for channel in picture.getpixel((picture.width // 2, picture.height // 2)))
+    point = (x + w // 8, y + h // 2)
+    color = tuple(channel // 2 for channel in picture.getpixel((picture.width // 8, picture.height // 2)))
     assert output.getpixel(point) == output.getpixel((point[0] + 1, point[1])) == color
+    timer_colors = set(output.crop((round(209 * 3.75), 420, round(303 * 3.75), 540)).getdata())
+    assert (0, 0, 0) in timer_colors  # The timer keeps its LED gaps, above the clear photograph.
 
 
 @pytest.mark.parametrize("loss", ["guest", "stale", "outage"])

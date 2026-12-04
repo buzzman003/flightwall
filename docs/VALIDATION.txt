@@ -1,3 +1,11 @@
+0.4.52 TIMER OVERLAY
+
+Check that starting a timer leaves the board and map at full size. Check that
+multiple timers form a centered row and that the shopping ticker keeps its
+inset. Test the OpenGL and software display paths and verify that completed
+timers clear at exactly two minutes, including during a paused card. A signed
+release takes effect on Batocera at the next safe Ports launch.
+
 0.4.51 HOME TODAY
 
 Verify fresh and stale weather, paired Home and Guest mode gates, independent

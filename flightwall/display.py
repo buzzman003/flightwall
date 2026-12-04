@@ -688,18 +688,17 @@ class TimerStripTransition:
         return current
 
 
-def attach_nearby_map(frame, state, config, connection, screen_size, now,
-                      timer_progress=None, ticker_progress=None):
+def attach_nearby_map(frame, state, config, connection, screen_size, now, ticker_progress=None):
     """Attach a bounded presentation layer while keeping the board at 512x256.
 
-    The map is drawn after the LED pass, in the same animated content inset.
+    The map is drawn after the board LED pass, in the ticker-adjusted inset.
     Private coordinates are read locally and never attached to frame metadata.
     """
     if (state.get("view") != "nearby" or not card_enabled("nearby", config)
             or config.get("demo") is True or state.get("demo", False) is not False
             or config.get("nearby_enabled") is not True):
         return frame
-    left, top, width, height = display_content_bounds(state, now, timer_progress, ticker_progress)
+    left, top, width, height = display_content_bounds(state, ticker_progress)
     box = (left + 14 * width / 512, top + 56 * height / 256,
            297 * width / 512, 149 * height / 256)
     image = None
@@ -708,7 +707,7 @@ def attach_nearby_map(frame, state, config, connection, screen_size, now,
             point = connection.local_map_config()
             from .nearby_map import render_map
             _, _, dest_w, dest_h = display_viewport(screen_size, frame.size, config.get("display_scale_mode", "fit"))
-            # Reuse the same geographic background during strip animation.
+            # Reuse the same geographic background during ticker animation.
             # The presentation layer scales it into the current content inset.
             size = (max(256, min(2048, round(297 * dest_w / 512))),
                     max(128, min(1024, round(149 * dest_h / 256))))
@@ -726,9 +725,8 @@ def attach_nearby_map(frame, state, config, connection, screen_size, now,
     return frame
 
 
-def attach_flight_context(frame, state, config, connection, screen_size, now,
-                          timer_progress=None, ticker_progress=None):
-    """Present public geography/radar after LEDs, using the same live insets."""
+def attach_flight_context(frame, state, config, connection, screen_size, now, ticker_progress=None):
+    """Present public geography and radar in the ticker-adjusted inset."""
     if (state.get("view") not in {"operating_map", "national_radar"}
             or not card_enabled(state.get("view"), config)):
         return frame
@@ -736,7 +734,7 @@ def attach_flight_context(frame, state, config, connection, screen_size, now,
             or state.get("demo", False) is not False):
         return frame
     try:
-        left, top, width, height = display_content_bounds(state, now, timer_progress, ticker_progress)
+        left, top, width, height = display_content_bounds(state, ticker_progress)
         radar = state["view"] == "national_radar"
         box = (left + 14 * width / 512, top + 56 * height / 256,
                (484 if radar else 297) * width / 512, (169 if radar else 149) * height / 256)
@@ -799,7 +797,7 @@ def geographic_patch(frame, viewport):
     return _presentation_layer(frame, viewport, "geographic_patch")
 
 
-def attach_nearby_photos(frame, state, config, screen_size, now, timer_progress=None, ticker_progress=None):
+def attach_nearby_photos(frame, state, config, screen_size, now, ticker_progress=None):
     """Keep aircraft photos aligned to the rows after LED composition."""
     frame.info.pop("aircraft_patches", None)
     if (state.get("view") != "nearby" or not card_enabled("nearby", config)
@@ -813,7 +811,7 @@ def attach_nearby_photos(frame, state, config, screen_size, now, timer_progress=
     outer = _nearby_outer_rows(state, config, now, radius) if not rows else []
     if not (rows or outer):
         return
-    left, top, width, height = display_content_bounds(state, now, timer_progress, ticker_progress)
+    left, top, width, height = display_content_bounds(state, ticker_progress)
     _, _, target_w, target_h = display_viewport(screen_size, frame.size, config.get("display_scale_mode", "fit"))
     viewport = (0, 0, target_w, target_h)
     patches = []
@@ -833,7 +831,7 @@ def attach_nearby_photos(frame, state, config, screen_size, now, timer_progress=
         frame.info["aircraft_patches"] = patches
 
 
-def attach_dinner_photos(frame, state, config, screen_size, now, timer_progress=None, ticker_progress=None):
+def attach_dinner_photos(frame, state, config, screen_size, now, ticker_progress=None):
     """Place bounded meal photography after the LED composition."""
     from PIL import ImageOps
     from .household_policy import dinner_options_visible
@@ -851,7 +849,7 @@ def attach_dinner_photos(frame, state, config, screen_size, now, timer_progress=
             photos.append(((400, 81, 88, 88), state.get("dinner_image")))
     if not photos:
         return frame
-    left, top, width, height = display_content_bounds(state, now, timer_progress, ticker_progress)
+    left, top, width, height = display_content_bounds(state, ticker_progress)
     _, _, target_w, target_h = display_viewport(screen_size, frame.size, config.get("display_scale_mode", "fit"))
     patches = []
     for (x, y, w, h), photo in photos:
@@ -865,9 +863,9 @@ def attach_dinner_photos(frame, state, config, screen_size, now, timer_progress=
     return frame
 
 
-def attach_couple_photo(frame, state, config, deck, screen_size, now, timer_progress=None, ticker_progress=None):
+def attach_couple_photo(frame, state, config, deck, screen_size, ticker_progress=None):
     """Fit the whole private picture into the current inset, after LEDs."""
-    left, top, width, height = display_content_bounds(state, now, timer_progress, ticker_progress)
+    left, top, width, height = display_content_bounds(state, ticker_progress)
     _, _, target_w, target_h = display_viewport(screen_size, frame.size, config.get("display_scale_mode", "fit"))
     inset = (left + 14 * width / 512, top + 54 * height / 256, 484 * width / 512, 170 * height / 256)
     pixel_w, pixel_h = (inset[2] * target_w / 512, inset[3] * target_h / 256)
@@ -882,7 +880,7 @@ def _presentation_layer(frame, viewport, name):
     return _project_layer(frame, viewport, frame.info.get(name))
 
 
-def attach_guest_calendar(frame, state, config, screen_size, now, timer_progress=None, ticker_progress=None):
+def attach_guest_calendar(frame, state, config, screen_size, now, ticker_progress=None):
     frame.info.pop("guest_calendar_patch", None)
     if state.get("view") != "guest_calendar":
         return
@@ -893,7 +891,7 @@ def attach_guest_calendar(frame, state, config, screen_size, now, timer_progress
         return
     day, rows, _, _ = selected
     x, y, w, h = BOOKING_GRID_BOX
-    left, top, width, height = display_content_bounds(state, now, timer_progress, ticker_progress)
+    left, top, width, height = display_content_bounds(state, ticker_progress)
     box = (left + x * width / 512, top + y * height / 256, w * width / 512, h * height / 256)
     _, _, dest_w, dest_h = display_viewport(screen_size, frame.size, config.get("display_scale_mode", "fit"))
     if not dest_w or not dest_h:
@@ -927,14 +925,8 @@ def _present_frame(frame, config, size):
     board = _presentation_layer(frame, viewport, "board_layer")
     if board:
         image, (x, y, width, height) = board
-        _, top, _, board_height = frame.info["board_layer"][0]
-        bottom = top + board_height
-        output = Image.new("RGB", size, frame.getpixel((0, top)))
-        # Only present the strip pixels. The card covers most of the output
-        # and needs no second render of the empty area behind it.
-        if top and y:
-            timer = frame.crop((0, 0, frame.width, top))
-            output.paste(_render_led(timer, config, (size[0], y)), (0, 0))
+        _, _, _, bottom = frame.info["board_layer"][0]
+        output = Image.new("RGB", size, frame.getpixel((0, 0)))
         if bottom < frame.height and y + height < size[1]:
             ticker = frame.crop((0, bottom, frame.width, frame.height))
             output.paste(_render_led(ticker, config, (size[0], size[1] - y - height)), (0, y + height))
@@ -969,6 +961,11 @@ def _present_frame(frame, config, size):
         if image.size != (width, height):
             image = image.resize((width, height), Image.Resampling.LANCZOS)
         output.paste(image, (x, y))
+    for value in frame.info.get("timer_tiles", [])[:5]:
+        tile = _project_layer(frame, viewport, value)
+        if tile:
+            image, (x, y, width, height) = tile
+            output.paste(_render_led(image, config, (width, height)), (x, y))
     brightness = config.get("brightness", .7)
     return output if brightness == 1 else output.point([int(value * brightness) for value in range(256)] * 3)
 
@@ -1347,18 +1344,18 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
                 display_surface = getattr(screen, "screen", None)
                 if display_surface is not None:
                     attach_nearby_map(frame, state, config, connection, display_surface.get_size(),
-                                      wall_now, timer_progress, ticker_progress)
+                                      wall_now, ticker_progress)
                     attach_nearby_photos(frame, state, config, display_surface.get_size(),
-                                         wall_now, timer_progress, ticker_progress)
+                                         wall_now, ticker_progress)
                     attach_flight_context(frame, state, config, connection, display_surface.get_size(),
-                                          wall_now, timer_progress, ticker_progress)
+                                          wall_now, ticker_progress)
                     attach_dinner_photos(frame, state, config, display_surface.get_size(),
-                                         wall_now, timer_progress, ticker_progress)
+                                         wall_now, ticker_progress)
                     attach_guest_calendar(frame, state, config, display_surface.get_size(),
-                                          wall_now, timer_progress, ticker_progress)
+                                          wall_now, ticker_progress)
                     if show_couple_photo:
                         attach_couple_photo(frame, state, config, couple_photos, display_surface.get_size(),
-                                            wall_now, timer_progress, ticker_progress)
+                                            ticker_progress)
             if sleeping and not (settings_open or help_open):
                 frame = Image.new("RGB", frame.size)
             screen.draw(frame, config)

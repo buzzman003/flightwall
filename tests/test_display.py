@@ -68,7 +68,7 @@ class PresentationTests(unittest.TestCase):
         state = {"shopping_list": {"items": [{"name": "Milk"}]}}
         composed = compose_display_overlays(board, state, now, presentation=True)
         result = _present_frame(composed, {"brightness": 1, "dot_gap": .2, "glow": 1}, (1920, 960))
-        left, _, width, _ = display_content_bounds(state, now)
+        left, _, width, _ = display_content_bounds(state)
         row = [result.getpixel((x, 61)) for x in range(round(left * 3.75), round((left + width) * 3.75))]
         self.assertEqual(set(row), {black, red})
         self.assertEqual(sum(a == black and b == red for a, b in zip(row, row[1:])), 256)
@@ -85,7 +85,7 @@ class PresentationTests(unittest.TestCase):
 class GuiInputTests(unittest.TestCase):
     def test_timer_survives_settings_overlay_and_expires_while_rotation_is_paused(self):
         import pygame
-        from flightwall.display import run_gui
+        from flightwall.display import _present_frame, run_gui
         from flightwall.render import compose_display_overlays
         os.environ.setdefault("SDL_VIDEODRIVER", "offscreen")
         now = datetime(2026, 10, 31, 18, tzinfo=timezone.utc)
@@ -116,11 +116,14 @@ class GuiInputTests(unittest.TestCase):
                 return [pygame.event.Event(pygame.KEYDOWN, key=pygame.K_s), pygame.event.Event(pygame.KEYDOWN, key=pygame.K_SPACE)] if index == 0 else []
             with patch.object(pygame.event, "get", side_effect=events):
                 run_gui(Connection(), windowed=True, max_frames=2)
-        for index, image in enumerate(Screen.frames):
+        config = {"brightness": 1, "led_effect": False}
+        tile = (209, 112, 303, 144)
+        composites = [_present_frame(frame, config, frame.size) for frame in Screen.frames]
+        for index, image in enumerate(composites):
             expected = compose_display_overlays(Image.new("RGB", (512, 256)), {"timers": timers, "shopping_list": shopping}, now + timedelta(seconds=index))
-            self.assertEqual(image.crop((0, 0, 512, 36)).tobytes(), expected.crop((0, 0, 512, 36)).tobytes())
+            self.assertEqual(image.crop(tile).tobytes(), expected.crop(tile).tobytes())
             self.assertEqual(image.crop((0, 238, 512, 256)).tobytes(), expected.crop((0, 238, 512, 256)).tobytes())
-        self.assertNotEqual(Screen.frames[0].crop((0, 0, 512, 36)).tobytes(), Screen.frames[1].crop((0, 0, 512, 36)).tobytes())
+        self.assertNotEqual(composites[0].crop(tile).tobytes(), composites[1].crop(tile).tobytes())
 
     def test_software_fallback_uses_fit_without_cropping_or_stretching(self):
         import pygame

@@ -88,7 +88,7 @@ help for meal instructions. The generic fallback does not repeat a long menu.
 
 Timers are persisted Flight Wall countdowns, with labels of 1-80 characters
 and whole-second durations from 1 second to 24 hours. Up to five are displayed.
-Finished timers remain DONE for five minutes after their deadline, then hide
+Finished timers remain DONE for two minutes after their deadline, then hide
 automatically. A new timer can replace the oldest finished one when all five
 display positions are occupied. Five running timers
 must be reduced before adding another. List timers announces their numbers;

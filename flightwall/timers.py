@@ -19,7 +19,7 @@ MAX_DURATION_SECONDS = 24 * 60 * 60
 MAX_LABEL = 80
 MAX_REQUESTS = 2000
 REQUEST_TTL = timedelta(days=30)
-COMPLETED_RETENTION = timedelta(minutes=5)
+COMPLETED_RETENTION = timedelta(minutes=2)
 _FIELDS = {"id", "label", "started_at", "ends_at", "duration_seconds", "source", "cancelled"}
 
 
