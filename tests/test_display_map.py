@@ -98,7 +98,7 @@ def test_detail_stays_attached_at_small_sizes_and_during_ticker_animation():
     assert [call.args[1] for call in render.call_args_list] == [(256, 128), (256, 128)]
 
 
-def test_centered_timer_draws_over_the_map_without_repositioning_it():
+def test_top_center_timer_leaves_the_map_in_place():
     from flightwall.display import _present_frame
 
     class Connection:
@@ -116,8 +116,9 @@ def test_centered_timer_draws_over_the_map_without_repositioning_it():
         assert box == (14, 56, 297, 149)
         output = _present_frame(frame, config, (1024, 512))
         assert output.getpixel((50, 180)) == (50, 100, 20)
-        expected = tuple(channel // 2 for channel in LINE) if progress else (50, 100, 20)
-        assert output.getpixel((418, 240)) == expected
+        assert output.getpixel((418, 240)) == (50, 100, 20)
+        expected = tuple(channel // 2 for channel in LINE) if progress else (0, 0, 0)
+        assert output.getpixel((418, 16)) == expected
 
 
 def test_invalid_patch_cannot_draw_over_other_views_or_outside_board():

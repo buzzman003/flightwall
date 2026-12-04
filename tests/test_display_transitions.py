@@ -304,7 +304,7 @@ def test_timer_and_ticker_are_live_layers_outside_the_card_reveal(monkeypatch):
     result = gui(monkeypatch, [[], [key(pygame, pygame.K_RIGHT)], []], times=[0, .1, .2], status=status)
     assert result.caches[1][0] and result.caches[2][0]
     config = {"led_effect": False, "brightness": 1}
-    tile = (209, 112, 303, 144)
+    tile = (209, 0, 303, 32)
     composites = [display._present_frame(frame, config, frame.size) for frame in result.frames]
     for index, elapsed in enumerate((0, .1, .2)):
         expected = compose_display_overlays(Image.new("RGB", (512, 256)),

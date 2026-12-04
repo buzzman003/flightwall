@@ -1,3 +1,8 @@
+FLIGHT WALL 0.4.53 — TOP-CENTER TIMERS
+
+The timer overlay sits across the top of the board, centered as a group.
+The board and map retain their existing size while the timers are visible.
+
 FLIGHT WALL 0.4.52 — TIMER OVERLAY
 
 Timers stay centered over the board. The board keeps its full size, and the

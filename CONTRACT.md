@@ -1,3 +1,8 @@
+## 0.4.53 timer position
+
+Anchor the timer overlay to the top edge of the logical board and center the
+tiles as a row. The 0.4.52 viewport and timer expiry rules continue to apply.
+
 ## 0.4.52 timer overlay
 
 Draw the centered timer group over the board at logical pixel resolution.

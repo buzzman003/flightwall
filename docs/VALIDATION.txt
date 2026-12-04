@@ -1,3 +1,8 @@
+0.4.53 TOP-CENTER TIMERS
+
+Verify that one or several timers sit at the top edge during reveal and steady
+display. The card, maps and shopping ticker keep their own positions and size.
+
 0.4.52 TIMER OVERLAY
 
 Check that starting a timer leaves the board and map at full size. Check that

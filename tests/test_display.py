@@ -117,7 +117,7 @@ class GuiInputTests(unittest.TestCase):
             with patch.object(pygame.event, "get", side_effect=events):
                 run_gui(Connection(), windowed=True, max_frames=2)
         config = {"brightness": 1, "led_effect": False}
-        tile = (209, 112, 303, 144)
+        tile = (209, 0, 303, 32)
         composites = [_present_frame(frame, config, frame.size) for frame in Screen.frames]
         for index, image in enumerate(composites):
             expected = compose_display_overlays(Image.new("RGB", (512, 256)), {"timers": timers, "shopping_list": shopping}, now + timedelta(seconds=index))

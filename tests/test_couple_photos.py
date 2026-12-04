@@ -115,7 +115,7 @@ def test_whole_album_rotates_without_a_repeat_and_weekly_order_survives_relaunch
     assert cards(LocalPhotoDeck(album.parent), 5, monday + timedelta(days=2)) == new_week
 
 
-def test_photo_uses_clear_presentation_pixels_beneath_the_centered_timer(album):
+def test_photo_uses_clear_presentation_pixels_with_the_top_timer(album):
     deck = LocalPhotoDeck(album.parent)
     assert deck.refresh(0, True, NOW.date()) and deck.select(True) is not None
     state = {"view": VIEW, "timers": [{"id": "test", "label": "Fixture",
@@ -132,8 +132,8 @@ def test_photo_uses_clear_presentation_pixels_beneath_the_centered_timer(album):
     point = (x + w // 8, y + h // 2)
     color = tuple(channel // 2 for channel in picture.getpixel((picture.width // 8, picture.height // 2)))
     assert output.getpixel(point) == output.getpixel((point[0] + 1, point[1])) == color
-    timer_colors = set(output.crop((round(209 * 3.75), 420, round(303 * 3.75), 540)).getdata())
-    assert (0, 0, 0) in timer_colors  # The timer keeps its LED gaps, above the clear photograph.
+    timer_colors = set(output.crop((round(209 * 3.75), 0, round(303 * 3.75), 120)).getdata())
+    assert len(timer_colors) > 1 and (0, 0, 0) in timer_colors  # The timer keeps its LED gaps.
 
 
 @pytest.mark.parametrize("loss", ["guest", "stale", "outage"])

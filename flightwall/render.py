@@ -1758,14 +1758,12 @@ def display_content_bounds(state, ticker_progress=None):
 
 
 def _timer_tiles(timers, progress):
-    """Reveal centered countdowns without disturbing the board underneath."""
+    """Reveal countdowns along the top edge of the board."""
     cell_width, cell_height, gap = 94, 32, 5
     visible_height = round(cell_height * progress)
     if not visible_height:
         return []
     first = (BASE_SIZE[0] - (len(timers) * cell_width + (len(timers) - 1) * gap)) // 2
-    clip_top = (cell_height - visible_height) // 2
-    top = (BASE_SIZE[1] - cell_height) // 2 + clip_top
     patches = []
     for index, timer in enumerate(timers):
         tile = Image.new("RGB", (cell_width, cell_height), PANEL)
@@ -1776,8 +1774,8 @@ def _timer_tiles(timers, progress):
         _text(draw, (cell_width // 2, 14), _timer_countdown(timer["remaining_seconds"]), color,
               scale=2, align="center", max_width=cell_width - 6)
         if visible_height < cell_height:
-            tile = tile.crop((0, clip_top, cell_width, clip_top + visible_height))
-        patches.append(((first + index * (cell_width + gap), top, tile.width, tile.height), tile))
+            tile = tile.crop((0, 0, cell_width, visible_height))
+        patches.append(((first + index * (cell_width + gap), 0, tile.width, tile.height), tile))
     return patches
 
 

@@ -41,7 +41,7 @@ class TimerRenderTests(unittest.TestCase):
         labels, image = labels_for(state)
         self.assertIn("DONE", labels)
         later = state | {"now": (NOW + timedelta(seconds=120)).isoformat()}
-        tile = (209, 112, 303, 144)
+        tile = (209, 0, 303, 32)
         self.assertEqual(image.crop(tile).tobytes(), labels_for(later)[1].crop(tile).tobytes())
         self.assertEqual(state["timers"], before["timers"])
 
@@ -53,8 +53,8 @@ class TimerRenderTests(unittest.TestCase):
         self.assertNotIn("TIMER 5", labels)
         for seconds in (1, 59, 60, 3599, 3600, 35999, 36000, 86400, 604800):
             self.assertLessEqual(render._width(render._timer_countdown(seconds), 2), 88)
-        self.assertEqual(image.getpixel((11, 112)), render.LINE)
-        self.assertEqual(image.getpixel((500, 112)), render.LINE)
+        self.assertEqual(image.getpixel((11, 0)), render.LINE)
+        self.assertEqual(image.getpixel((500, 0)), render.LINE)
 
     def test_cached_finished_timer_disappears_after_two_minutes(self):
         timer = self.timer(0)
@@ -74,17 +74,17 @@ class TimerRenderTests(unittest.TestCase):
         source = Image.new("RGB", (512, 256), (40, 80, 160))
         self.assertIs(render.compose_timer_strip(source, state, NOW), source)
 
-    def test_centered_overlay_only_changes_timer_pixels(self):
+    def test_top_center_overlay_only_changes_timer_pixels(self):
         source = Image.new("RGB", (512, 256), (40, 80, 160))
         state = {"timers": [self.timer(60)]}
-        for progress, top, bottom in ((.25, 124, 132), (.5, 120, 136), (1, 112, 144)):
+        for progress, bottom in ((.25, 8), (.5, 16), (1, 32)):
             image = render.compose_timer_strip(source, state, NOW, progress)
-            self.assertEqual(ImageChops.difference(source, image).getbbox(), (209, top, 303, bottom))
+            self.assertEqual(ImageChops.difference(source, image).getbbox(), (209, 0, 303, bottom))
         self.assertIs(render.compose_timer_strip(source, state, NOW, 0), source)
         state["timers"].append(self.timer(120, "TEA"))
         image = render.compose_timer_strip(source, state, NOW)
-        self.assertEqual(ImageChops.difference(source, image).getbbox(), (159, 112, 352, 144))
-        self.assertEqual(image.crop((253, 112, 258, 144)).tobytes(), source.crop((253, 112, 258, 144)).tobytes())
+        self.assertEqual(ImageChops.difference(source, image).getbbox(), (159, 0, 352, 32))
+        self.assertEqual(image.crop((253, 0, 258, 32)).tobytes(), source.crop((253, 0, 258, 32)).tobytes())
 
     def test_timers_do_not_bypass_private_card_gate(self):
         state = {"now": NOW.isoformat(), "view": "message", "timers": [self.timer(60)],
@@ -290,7 +290,7 @@ class ShoppingTickerTests(unittest.TestCase):
         no_timer = render.compose_display_overlays(source, self.state, NOW)
         self.assertEqual(no_timer.crop((18, 0, 494, 238)).tobytes(),
                          source.resize((476, 238), Image.Resampling.NEAREST).tobytes())
-        self.assertEqual(ImageChops.difference(no_timer, image).getbbox(), (209, 112, 303, 144))
+        self.assertEqual(ImageChops.difference(no_timer, image).getbbox(), (209, 0, 303, 32))
 
     def test_ticker_is_persistent_across_views_and_does_not_bypass_privacy(self):
         base = render.demo_snapshot(NOW) | self.state
