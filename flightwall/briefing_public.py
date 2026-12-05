@@ -2,7 +2,9 @@
 from datetime import datetime, time, timedelta, timezone
 from html import unescape
 from http.client import HTTPException
+import json
 import re
+from urllib.parse import urlencode
 import xml.etree.ElementTree as ET
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -19,9 +21,19 @@ EVENT_SOURCES = (
     ("Fort Walton Beach",
      "https://www.fwb.org/common/modules/iCalendar/iCalendar.aspx?catID=24&feed=calendar"),
 )
+BASE_EVENT_SOURCES = (
+    ("Hurlburt Field FSS", "https://myhurlburt.com/wp-json/tribe/events/v1/events",
+     ("1sofss-special-events", "community-center", "hurlburt-field-library", "youth-programs")),
+    ("Eglin AFB FSS", "https://eglin96fss.com/wp-json/tribe/events/v1/events",
+     ("family", "holiday-fun", "library", "youth")),
+)
 REGIONAL_ZONE = ZoneInfo("America/Chicago")
 MAX_BYTES = 256_000
 MAX_ROWS = 6
+MAX_BASE_BYTES = 512_000
+MAX_BASE_CANDIDATES = 20
+MAX_BASE_EVENTS = 2
+MAX_EVENT_ROWS = MAX_ROWS + len(BASE_EVENT_SOURCES) * MAX_BASE_EVENTS
 MAX_HEADLINE_CANDIDATES = 100
 HEADLINE_MAX_AGE = timedelta(hours=24)
 EVENT_HORIZON = timedelta(days=7)
@@ -162,6 +174,92 @@ def _fetch(sources, parse, now, timezone_name, *, newest_first=False, max_rows=M
     return rows
 
 
+def _base_time(value):
+    return datetime.strptime(value, "%Y-%m-%d %H:%M:%S").replace(tzinfo=REGIONAL_ZONE)
+
+
+def _base_events(raw, source, allowed, now, zone):
+    calendar = json.loads(raw)
+    entries = calendar.get("events") if isinstance(calendar, dict) else None
+    if not isinstance(entries, list):
+        return
+    today = now.astimezone(zone).date()
+    for event in entries[:MAX_BASE_CANDIDATES]:
+        if (not isinstance(event, dict) or event.get("status") != "publish"
+                or event.get("hide_from_listings") is not False or event.get("is_virtual") is True
+                or str(event.get("event_status", "")).casefold() in {"cancelled", "canceled", "postponed"}):
+            continue
+        categories = event.get("categories")
+        if not isinstance(categories, list):
+            continue
+        tags = {category["slug"] for category in categories if isinstance(category, dict)
+                and isinstance(category.get("slug"), str)}
+        special = bool(tags & {"1sofss-special-events", "holiday-fun"})
+        if not tags.intersection(allowed) or ("ongoing" in tags and not special):
+            continue
+        event_zone = event.get("timezone")
+        # Eglin sometimes tags local wall clocks as UTC+0. Its public event
+        # pages display the original local clocks, not the converted values.
+        if event_zone != REGIONAL_ZONE.key and (source, event_zone) != ("Eglin AFB FSS", "UTC+0"):
+            continue
+        try:
+            start = _base_time(event.get("start_date"))
+            local_start = start.astimezone(zone)
+            title = _external_text(event.get("title"))
+        except (TypeError, ValueError, OverflowError):
+            continue
+        all_day = event.get("all_day") is True
+        day = start.date() if all_day else local_start.date()
+        if not today <= day <= today + EVENT_HORIZON:
+            continue
+        row = {"title": title, "source": source, "date": day.isoformat()}
+        if all_day:
+            row["all_day"] = True
+        else:
+            row["start"] = local_start.isoformat()
+            try:
+                end = _base_time(event.get("end_date")).astimezone(timezone.utc)
+                local_end = end.astimezone(zone)
+            except (TypeError, ValueError, OverflowError):
+                end = None
+            if end is not None and end > start.astimezone(timezone.utc):
+                if end <= now:
+                    continue
+                row["end"] = local_end.isoformat()
+        venue = event.get("venue")
+        if isinstance(venue, dict):
+            try:
+                row["location"] = _external_text(venue.get("venue"), EVENT_LOCATION_LIMIT)
+            except ValueError:
+                pass
+        yield not special, row
+
+
+def _event_order(row):
+    return row["date"], row.get("start", "")
+
+
+def _fetch_base_events(now, zone):
+    today = now.astimezone(REGIONAL_ZONE).date()
+    for source, endpoint, categories in BASE_EVENT_SOURCES:
+        params = urlencode({"start_date": today.isoformat(), "end_date": (today + EVENT_HORIZON).isoformat(),
+                            "per_page": MAX_BASE_CANDIDATES, "categories": ",".join(categories)})
+        try:
+            raw = _request(endpoint + "?" + params, max_bytes=MAX_BASE_BYTES)
+            candidates = sorted(_base_events(raw, source, categories, now, zone),
+                                key=lambda item: (item[0], _event_order(item[1])))
+        except (OSError, HTTPException, ValueError, RecursionError):
+            continue
+        seen = set()
+        for _, row in candidates:
+            key = _event_order(row), row["title"].casefold()
+            if key not in seen:
+                yield row
+                seen.add(key)
+            if len(seen) == MAX_BASE_EVENTS:
+                break
+
+
 def fetch_headline_candidates(now, timezone_name):
     """Return a bounded pool of recent, dated stories ordered by publication time."""
     return _fetch(NEWS_SOURCES, _headlines, now, timezone_name, newest_first=True,
@@ -197,5 +295,6 @@ def fetch_headlines(now, timezone_name):
 
 
 def fetch_events(now, timezone_name):
-    """Return the next local public events over the coming week."""
-    return _fetch(EVENT_SOURCES, _events, now, timezone_name)
+    """Merge public city and base events from the coming week."""
+    municipal = _fetch(EVENT_SOURCES, _events, now, timezone_name)
+    return sorted([*municipal, *_fetch_base_events(now, ZoneInfo(timezone_name))], key=_event_order)

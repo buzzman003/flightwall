@@ -1,3 +1,11 @@
+## 0.4.54 base events
+
+Read family and community announcements from the public Hurlburt Field and
+Eglin Air Force Base Force Support Squadron calendars. Keep the existing
+Local Events visibility rules, show source and published time and venue,
+and keep city listings available. Calendar publication does not grant
+installation access or establish event eligibility.
+
 ## 0.4.53 timer position
 
 Anchor the timer overlay to the top edge of the logical board and center the

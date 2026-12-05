@@ -1,3 +1,10 @@
+0.4.54 HURLBURT AND EGLIN EVENTS
+
+Verify the two official public calendars independently. Check Central-time
+event clocks, source labels and venues. Check that a missing base feed cannot
+hide city events or the other base, and that the existing Local Events
+visibility and pagination rules still apply.
+
 0.4.53 TOP-CENTER TIMERS
 
 Verify that one or several timers sit at the top edge during reveal and steady

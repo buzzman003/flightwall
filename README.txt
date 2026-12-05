@@ -1,3 +1,9 @@
+FLIGHT WALL 0.4.54 — HURLBURT AND EGLIN EVENTS
+
+Local Events includes public family and community listings from Hurlburt
+Field and Eglin Air Force Base Force Support Squadrons. Calendar pages show
+the host, published time and venue, alongside the existing city events.
+
 FLIGHT WALL 0.4.53 — TOP-CENTER TIMERS
 
 The timer overlay sits across the top of the board, centered as a group.

@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from .briefing_public import HEADLINE_MAX_AGE, fetch_events, fetch_headline_candidates, select_headlines
+from .briefing_public import HEADLINE_MAX_AGE, MAX_EVENT_ROWS, fetch_events, fetch_headline_candidates, select_headlines
 from .feeds import parse_time
 from .guest_operations import (GUEST_CALENDAR_DAYS, GUEST_CALENDAR_STATES, LISTING_LABEL_LIMIT,
                                MAX_CALENDAR_LISTINGS, fetch_host_operations, fetch_operations)
@@ -131,7 +131,8 @@ def visible_sections(payload, now, timezone_name):
             if rows is not None and (rows or section in {"guest_ops", "guest_staying"}):
                 result[section] = {"synced": synced.isoformat(), "day": today.isoformat(), "detail": True, "rows": rows}
             continue
-        if section in {"guest_staying", "guest_messages"} or len(data["rows"]) > 6:
+        row_limit = MAX_EVENT_ROWS if section == "events" else 6
+        if section in {"guest_staying", "guest_messages"} or len(data["rows"]) > row_limit:
             continue
         rows = []
         for row in data["rows"]:
