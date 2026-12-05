@@ -58,7 +58,7 @@ class PresentationTests(unittest.TestCase):
 
     def test_visible_shopping_ticker_keeps_every_thin_stroke_in_the_card_crisp(self):
         from flightwall.display import _present_frame
-        from flightwall.render import compose_display_overlays, display_content_bounds
+        from flightwall.render import compose_display_overlays
 
         board = Image.new("RGB", (512, 256))
         red, black = (255, 0, 0), (0, 0, 0)
@@ -68,8 +68,7 @@ class PresentationTests(unittest.TestCase):
         state = {"shopping_list": {"items": [{"name": "Milk"}]}}
         composed = compose_display_overlays(board, state, now, presentation=True)
         result = _present_frame(composed, {"brightness": 1, "dot_gap": .2, "glow": 1}, (1920, 960))
-        left, _, width, _ = display_content_bounds(state)
-        row = [result.getpixel((x, 61)) for x in range(round(left * 3.75), round((left + width) * 3.75))]
+        row = [result.getpixel((x, 61)) for x in range(result.width)]
         self.assertEqual(set(row), {black, red})
         self.assertEqual(sum(a == black and b == red for a, b in zip(row, row[1:])), 256)
 
@@ -122,7 +121,8 @@ class GuiInputTests(unittest.TestCase):
         for index, image in enumerate(composites):
             expected = compose_display_overlays(Image.new("RGB", (512, 256)), {"timers": timers, "shopping_list": shopping}, now + timedelta(seconds=index))
             self.assertEqual(image.crop(tile).tobytes(), expected.crop(tile).tobytes())
-            self.assertEqual(image.crop((0, 238, 512, 256)).tobytes(), expected.crop((0, 238, 512, 256)).tobytes())
+            ticker = (15, 244, 370, 255)
+            self.assertEqual(image.crop(ticker).tobytes(), expected.crop(ticker).tobytes())
         self.assertNotEqual(composites[0].crop(tile).tobytes(), composites[1].crop(tile).tobytes())
 
     def test_software_fallback_uses_fit_without_cropping_or_stretching(self):
@@ -154,6 +154,20 @@ class GuiInputTests(unittest.TestCase):
         self.assertEqual(set(row), {0, 255})
         self.assertEqual(row.count(0), 512)
         self.assertEqual(sum(a == 0 and b == 255 for a, b in zip(row, row[1:])), 512)
+
+    def test_software_fill_reaches_every_edge_without_cropping(self):
+        import pygame
+        from flightwall.display import DisplayScreen
+        screen = DisplayScreen.__new__(DisplayScreen)
+        screen.pygame, screen.gl = pygame, None
+        screen.screen = pygame.Surface((1920, 1080))
+        frame = Image.new("RGB", (512, 256), (12, 34, 56))
+        frame.putpixel((0, 0), (255, 0, 0))
+        frame.putpixel((511, 255), (0, 0, 255))
+        with patch.object(pygame.display, "flip"):
+            screen.draw(frame, {"display_fill_enabled": True, "led_effect": False, "brightness": 1})
+        self.assertEqual(tuple(screen.screen.get_at((0, 0)))[:3], (255, 0, 0))
+        self.assertEqual(tuple(screen.screen.get_at((1919, 1079)))[:3], (0, 0, 255))
 
     def test_refresh_and_led_shortcuts_survive_backend_outage(self):
         import pygame
@@ -239,6 +253,9 @@ class OpenGLPresentationTests(unittest.TestCase):
             self.assertEqual(set(row), {0, 255})
             self.assertEqual(row.count(0), 64)
             self.assertEqual(sum(a == 0 and b == 255 for a, b in zip(row, row[1:])), 64)
+            fill = capture({"display_fill_enabled": True, "led_effect": False, "brightness": 1})
+            self.assertEqual(fill.getpixel((0, 0)), (255, 0, 0))
+            self.assertEqual(fill.getpixel((319, 239)), (0, 0, 255))
         finally:
             pygame.quit()
 

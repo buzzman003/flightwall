@@ -115,20 +115,29 @@ def test_whole_album_rotates_without_a_repeat_and_weekly_order_survives_relaunch
     assert cards(LocalPhotoDeck(album.parent), 5, monday + timedelta(days=2)) == new_week
 
 
-def test_photo_uses_clear_presentation_pixels_with_the_top_timer(album):
+@pytest.mark.parametrize("fill", [False, True])
+def test_photo_uses_clear_undistorted_pixels_with_the_timer_and_ticker(album, fill):
     deck = LocalPhotoDeck(album.parent)
     assert deck.refresh(0, True, NOW.date()) and deck.select(True) is not None
     state = {"view": VIEW, "timers": [{"id": "test", "label": "Fixture",
               "starts_at": NOW.isoformat(), "ends_at": (NOW + timedelta(hours=1)).isoformat()}],
              "shopping_list": {"items": [{"name": "Fixture milk"}]}}
-    config = {"led_effect": True, "brightness": .5, "dot_gap": .6}
-    frame = compose_display_overlays(Image.new("RGB", (512, 256)), state, NOW, 1, 1, presentation=True)
-    display.attach_couple_photo(frame, state, config, deck, (1920, 1080), 1)
-    picture, box = display._project_layer(frame, (0, 0, 1920, 960), frame.info["couple_photo"])
+    config = {"led_effect": True, "brightness": .5, "dot_gap": .6, "display_fill_enabled": fill}
+    source = Image.new("RGB", (512, 256))
+    screen_size = (1920, 1080)
+    viewport = display.display_viewport(screen_size, mode="fill" if fill else "fit")
+    frame = compose_display_overlays(source, state, NOW, 1, presentation=True)
+    display.attach_couple_photo(frame, state, config, deck, screen_size)
+    state["shopping_list"]["visible"] = False
+    without_ticker = compose_display_overlays(source, state, NOW, 1, presentation=True)
+    display.attach_couple_photo(without_ticker, state, config, deck, screen_size)
+    assert without_ticker.info["couple_photo"] == frame.info["couple_photo"]
+    picture, box = display._project_layer(frame, (0, 0, *viewport[2:]), frame.info["couple_photo"])
     assert picture.width > 512 and abs(picture.width / picture.height - 16 / 9) < .01
     x, y, w, h = box
-    assert y > 50 and y + h < 910
-    output = display._present_frame(frame, config, (1920, 960))
+    assert y > 50 and y + h < viewport[3] - 50
+    assert abs(w / h - 16 / 9) < .01
+    output = display._present_frame(frame, config, viewport[2:])
     point = (x + w // 8, y + h // 2)
     color = tuple(channel // 2 for channel in picture.getpixel((picture.width // 8, picture.height // 2)))
     assert output.getpixel(point) == output.getpixel((point[0] + 1, point[1])) == color

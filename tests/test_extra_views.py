@@ -307,7 +307,7 @@ class NearbyViewTests(unittest.TestCase):
         self.assertLess(labels.index("TEST02"), labels.index("TEST03"))
         self.assertNotIn("TEST04", labels)
         self.assertNotIn("TST101", labels)  # unverified received callsign cannot displace the tail
-        self.assertIn("4 FRESH / ADSB.LOL", labels)
+        self.assertFalse(any("ADSB.LOL" in label for label in labels))
         self.assertNotIn("NEAREST 3 / ROUTES ONLY WHEN VERIFIED", labels)
         self.assertNotIn("ADSB.LOL / RECEIVED POSITIONS / NOT ALL TRAFFIC", labels)
         unknown = aircraft(registration=None, callsign=None, aircraft_type=None, altitude=None, groundspeed=None)
@@ -334,13 +334,13 @@ class NearbyViewTests(unittest.TestCase):
         self.assertIn("ATL>VPS 1.4 MI", labels)
         self.assertIn("TST101", labels)
         self.assertNotIn("TEST01", labels)
-        self.assertIn("1 FRESH / ADSB.LOL / FLIGHTAWARE", labels)
+        self.assertIn("ROUTES / FLIGHTAWARE", labels)
         row["route"]["aircraft_hex"] = "222222"
         labels, _ = capture(render_nearby, {"nearby": [row]}, config)
         self.assertNotIn("ATL>VPS 1.4 MI", labels)
         self.assertIn("TEST01", labels)
         self.assertNotIn("TST101", labels)
-        self.assertIn("1 FRESH / ADSB.LOL", labels)
+        self.assertNotIn("ROUTES / FLIGHTAWARE", labels)
 
     def test_future_missing_old_and_outside_positions_are_hidden_every_frame(self):
         rows = [aircraft("111111", age=121), aircraft("222222", age=-1),
@@ -348,16 +348,16 @@ class NearbyViewTests(unittest.TestCase):
                 aircraft("555555", east_miles=None), aircraft("666666", latitude=100)]
         labels, _ = capture(render_nearby, {"nearby": rows}, self.config)
         self.assertIn("NO FRESH", labels)
-        self.assertIn("0 FRESH / ADSB.LOL", labels)
+        self.assertNotIn("TEST01", labels)
         fresh = {"nearby": [aircraft(age=119)]}
-        self.assertIn("1 FRESH / ADSB.LOL", capture(render_nearby, fresh, self.config)[0])
-        self.assertIn("0 FRESH / ADSB.LOL", capture(render_nearby, fresh, self.config, NOW + timedelta(seconds=2))[0])
+        self.assertIn("TEST01", capture(render_nearby, fresh, self.config)[0])
+        self.assertNotIn("TEST01", capture(render_nearby, fresh, self.config, NOW + timedelta(seconds=2))[0])
 
     def test_actual_vector_radius_overrides_claimed_distance_and_nmi_fallback(self):
         row = aircraft(east=5.01, north=0, distance_miles=0)
-        self.assertIn("0 FRESH / ADSB.LOL", capture(render_nearby, {"nearby": [row]}, self.config)[0])
+        self.assertNotIn("TEST01", capture(render_nearby, {"nearby": [row]}, self.config)[0])
         config = self.config | {"nearby_radius_miles": None, "nearby_radius_nm": 5}
-        self.assertIn("1 FRESH / ADSB.LOL", capture(render_nearby, {"nearby": [row]}, config)[0])
+        self.assertIn("TEST01", capture(render_nearby, {"nearby": [row]}, config)[0])
 
     def test_map_uses_received_vector_without_extrapolation_or_private_home(self):
         row = aircraft(east=2, north=1, track=90, groundspeed=400)
@@ -374,10 +374,12 @@ class NearbyViewTests(unittest.TestCase):
         self.assertNotIn("-97.08", " ".join(labels))
 
     def test_duplicate_aircraft_and_more_than_forty_are_bounded(self):
+        from flightwall.extra_views import _nearby_rows
         rows = [aircraft(f"{index:06x}", east=0.1 + index / 100, north=0) for index in range(60)]
         rows += [deepcopy(rows[0])]
-        labels, _ = capture(render_nearby, {"nearby": rows}, self.config)
-        self.assertIn("40 FRESH / ADSB.LOL", labels)
+        nearby, _ = _nearby_rows({"nearby": rows}, self.config, NOW)
+        self.assertEqual(len(nearby), 40)
+        self.assertEqual(len({aircraft["hex"] for _, aircraft in nearby}), 40)
 
     def test_rendering_never_mutates_source_and_demo_hides_live_rows(self):
         state = {"nearby": [aircraft()]}
@@ -386,8 +388,8 @@ class NearbyViewTests(unittest.TestCase):
         self.assertEqual(state, original)
         self.assertEqual(image.size, (512, 256))
         labels, _ = capture(render_nearby, state | {"demo": True}, self.config)
-        self.assertIn("0 FRESH / ADSB.LOL", labels)
-        self.assertNotIn("1 TEST01", labels)
+        self.assertIn("FEED OFF", labels)
+        self.assertNotIn("TEST01", labels)
 
     def test_callsign_and_hex_fallbacks_are_labeled_without_inventing_type(self):
         row = aircraft(registration=None, aircraft_type="CITATION XL")
@@ -402,7 +404,6 @@ class NearbyViewTests(unittest.TestCase):
         labels, _ = capture(render_nearby, {"nearby": [row]}, self.config)
         self.assertIn("CALL DAL123", labels)
         self.assertNotIn("DAL123", labels)
-        self.assertIn("1 FRESH / ADSB.LOL", labels)
         for value in ("111111", "INVALID/FLIGHT", "DAL123\nsecret", "A" * 13):
             with self.subTest(value=value):
                 row["flight"] = value
@@ -419,7 +420,6 @@ class NearbyViewTests(unittest.TestCase):
         labels, image = capture(render_nearby, state, self.config)
         self.assertIn("5-30 MI / NEAREST 10", labels)
         self.assertIn("NO AIRCRAFT INSIDE 5 MI", labels)
-        self.assertIn("10 OUTSIDE / ADSB.LOL", labels)
         self.assertLess(labels.index("N001AB"), labels.index("N002AB"))
         self.assertIn("N010AB", labels)
         self.assertNotIn("N011AB", labels)
@@ -428,14 +428,14 @@ class NearbyViewTests(unittest.TestCase):
 
     def test_outer_context_requires_fresh_empty_inner_not_outage_or_stale_sky(self):
         base = {"nearby": [], "nearby_outer": [aircraft(east=8, north=0)], "nearby_status": "ready"}
-        self.assertIn("1 OUTSIDE / ADSB.LOL", capture(render_nearby, base, self.config)[0])
+        self.assertIn("5-30 MI / NEAREST 1", capture(render_nearby, base, self.config)[0])
         for changes in ({"nearby_status": "stale"}, {"nearby_status": "unavailable"},
                         {"nearby_status": None}, {"backend_available": False}, {"demo": True},
                         {"nearby": [aircraft()]}, {"nearby": [aircraft(age=121)]}):
             with self.subTest(changes=changes):
                 labels, _ = capture(render_nearby, base | changes, self.config)
-                self.assertNotIn("1 OUTSIDE / ADSB.LOL", labels)
-        self.assertNotIn("1 OUTSIDE / ADSB.LOL", capture(render_nearby, base, self.config,
+                self.assertNotIn("5-30 MI / NEAREST 1", labels)
+        self.assertNotIn("5-30 MI / NEAREST 1", capture(render_nearby, base, self.config,
                                                        NOW + timedelta(seconds=121))[0])
 
     def test_paused_nonempty_snapshot_expires_to_stale_instead_of_an_empty_sky(self):
@@ -443,7 +443,7 @@ class NearbyViewTests(unittest.TestCase):
         labels, _ = capture(render_nearby, state, self.config, NOW + timedelta(seconds=2))
         self.assertIn("FEED STALE", labels)
         self.assertNotIn("NO AIRCRAFT", labels)
-        self.assertIn("0 FRESH / ADSB.LOL", labels)
+        self.assertNotIn("TEST01", labels)
 
     def test_outer_band_rechecks_actual_distance_and_newest_identity_each_frame(self):
         from flightwall.extra_views import _nearby_outer_rows

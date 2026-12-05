@@ -12,7 +12,7 @@ import pytest
 from flightwall import display, operating_map
 from flightwall.config import DEFAULTS
 from flightwall.flight_alerts import normalize_operating_status
-from flightwall.render import display_content_bounds
+from flightwall.render import compose_display_overlays
 
 NOW = datetime(2026, 10, 31, 18, tzinfo=timezone.utc)
 RED, GREEN, PATCH = (177, 13, 23), (27, 101, 211), (100, 200, 40)
@@ -76,24 +76,23 @@ def test_radar_reader_rejects_bad_or_oversized_content_even_with_matching_hash(t
 
 
 @pytest.mark.parametrize("view", ["operating_map", "national_radar"])
-def test_context_layer_tracks_the_ticker_inset_with_bounded_presentation_resolution(view):
+def test_context_layer_keeps_its_box_and_resolution_when_ticker_visibility_changes(view):
     state = operating_state() if view == "operating_map" else radar_state()
     state["timers"] = [{"id": "tea", "ends_at": (NOW + timedelta(minutes=5)).isoformat()}]
     state["shopping_list"] = {"items": [{"name": "olives"}]}
     connection = SimpleNamespace(local_radar_image=lambda digest: Image.new("RGB", (64, 32), PATCH))
-    widths, heights = [], []
-    for ticker_progress in (0, .2, 1):
-        frame = Image.new("RGB", (512, 256), RED)
+    sizes = []
+    for visible in (False, True):
+        state["shopping_list"]["visible"] = visible
+        frame = compose_display_overlays(Image.new("RGB", (512, 256), RED), state, NOW, 0, presentation=True)
         with patch.object(operating_map, "render_map", side_effect=lambda *args, **kwargs: Image.new("RGB", args[3], PATCH)):
-            display.attach_flight_context(frame, state, config(), connection, (3840, 2160), NOW, ticker_progress)
+            display.attach_flight_context(frame, state, config(), connection, (3840, 2160), NOW)
         box, image = frame.info["geographic_patch"]
-        left, y, width, height = display_content_bounds(state, ticker_progress)
-        assert left <= box[0] < box[0] + box[2] <= left + width
-        assert y <= box[1] < box[1] + box[3] <= y + height
+        assert box == ((14, 56, 297, 149) if view == "operating_map" else (14, 56, 484, 169))
         assert 512 < image.width <= 2048 and 256 < image.height <= 1024
         assert set(frame.info) == {"geographic_patch"}
-        widths.append(box[2]); heights.append(box[3])
-    assert widths[0] > widths[1] > widths[2] and heights[0] > heights[1] > heights[2]
+        sizes.append(image.size)
+    assert sizes[0] == sizes[1]
 
 
 @pytest.mark.parametrize("view", ["operating_map", "national_radar"])

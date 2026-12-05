@@ -6,9 +6,9 @@ import pytest
 from flightwall.config import DEFAULTS
 from flightwall.display import _present_frame, attach_guest_calendar, entry_render_state
 from flightwall.home_briefing import visible_sections, voice_summary
-from flightwall.host_calendar_view import calendar_page, draw_booking_grid
+from flightwall.host_calendar_view import BOOKING_GRID_BOX, calendar_page, draw_booking_grid
 from flightwall.household_policy import build_rotation
-from flightwall.render import render_frame
+from flightwall.render import compose_display_overlays, render_frame
 
 
 NOW = datetime(2026, 11, 29, 23, 30, tzinfo=timezone.utc)
@@ -36,9 +36,12 @@ def test_private_calendar_pages_follow_host_cards_and_render_without_the_led_fil
     state = entry_render_state(data, CONFIG, next(e for e in entries if e["key"] == "guest_calendar:1"), NOW)
     assert calendar_page(state, CONFIG, NOW)[1][0][0] == "Unit 7"
     assert "Sensitive" not in repr(state["home_briefing"])
-    frame = Image.new("RGB", (512, 256))
-    attach_guest_calendar(frame, state, CONFIG, (1920, 1080), NOW, 1)
-    (x, y, _, _), image = frame.info["guest_calendar_patch"]
+    state["shopping_list"] = {"items": [{"name": "Milk"}]}
+    frame = compose_display_overlays(Image.new("RGB", (512, 256)), state, NOW, presentation=True)
+    attach_guest_calendar(frame, state, CONFIG, (1920, 1080), NOW)
+    box, image = frame.info["guest_calendar_patch"]
+    assert box == BOOKING_GRID_BOX
+    x, y, _, _ = box
     assert image.width > 484 and image.height > 170
     for led in (True, False):
         output = _present_frame(frame, CONFIG | {"led_effect": led, "brightness": 1}, (1920, 960))

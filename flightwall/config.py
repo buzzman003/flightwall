@@ -73,7 +73,7 @@ DEFAULTS = {
     "vps_leave_plan_enabled": False, "vps_leave_drive_minutes": 25, "vps_leave_parking_minutes": 6,
     "vps_leave_security_minutes": 5, "vps_leave_gate_minutes": 2,
     "vps_leave_target_early_minutes": 60, "vps_leave_target_late_minutes": 50,
-    "display_scale_mode": "fit", "timers_enabled": True,
+    "display_scale_mode": "fit", "display_fill_enabled": False, "timers_enabled": True,
     "custody_outlook_enabled": True, "custody_outlook_days": 10, "flight_preview_days": 5,
     "planned_trip_days": "[]", "family_travel_plan": "{}",
     "local_visits_enabled": True, "shopping_ticker_enabled": True,
@@ -91,7 +91,7 @@ REMOTE_SETTINGS = frozenset({
     "personal_enabled", "appointment_duration_minutes", "dinner_start", "dinner_end",
     "guest_mode", "flight_focus_seconds", "flight_window_before_minutes", "flight_window_after_minutes",
     "flight_focus_only",
-    "display_scale_mode", "timers_enabled", "custody_outlook_enabled", "custody_outlook_days", "flight_preview_days",
+    "display_scale_mode", "display_fill_enabled", "timers_enabled", "custody_outlook_enabled", "custody_outlook_days", "flight_preview_days",
     "local_visits_enabled", "shopping_ticker_enabled", "shopping_ticker_visible",
 })
 PUBLIC_FIELDS = (REMOTE_SETTINGS - {"home_latitude", "home_longitude"}) | {

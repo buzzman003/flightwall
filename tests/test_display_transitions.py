@@ -314,7 +314,8 @@ def test_timer_and_ticker_are_live_layers_outside_the_card_reveal(monkeypatch):
                     {"timers": status["timers"], "shopping_list": status["shopping_list"], "shopping_ticker_offset": elapsed * 12},
                     NOW + timedelta(seconds=elapsed))
         assert composites[index].crop(tile).tobytes() == expected.crop(tile).tobytes()
-        assert composites[index].crop((0, 238, 512, 256)).tobytes() == expected.crop((0, 238, 512, 256)).tobytes()
+        ticker = (15, 244, 370, 255)
+        assert composites[index].crop(ticker).tobytes() == expected.crop(ticker).tobytes()
     assert composites[0].crop(tile).tobytes() != composites[2].crop(tile).tobytes()
 
 

@@ -128,7 +128,7 @@ class RenderTests(unittest.TestCase):
             render.render_frame(self.state, self.config)
         self.assertTrue(any("DAL123" in label for label in labels))
         self.assertIn("NEARBY AIRCRAFT", labels)
-        self.assertIn("1 FRESH / ADSB.LOL", labels)
+        self.assertNotIn("1 FRESH / ADSB.LOL", labels)
         self.assertIn("0.5 MI", labels)
 
 

@@ -267,10 +267,9 @@ def render_weather(draw, image, state, config, now):
     if not usable:
         reason = "WEATHER OFF" if not enabled else "FORECAST UNAVAILABLE"
         _text(draw, (490, 42), reason, AMBER, align="right")
-    draw.line((14, 228, 498, 228), fill=LINE)
     timing = weather if usable else {}
-    _text(draw, (15, 232), _weather_timing_label(timing, "updated_at", zone, now), MUTED, max_width=deck_footer_width(state))
-    _text(draw, (15, 245), _weather_timing_label(timing, "fetched_at", zone, now), MUTED, max_width=deck_footer_width(state))
+    _text(draw, (15, 226), _weather_timing_label(timing, "updated_at", zone, now), MUTED, max_width=482)
+    _text(draw, (15, 235), _weather_timing_label(timing, "fetched_at", zone, now), MUTED, max_width=deck_footer_width(state))
 
 
 def _nearby_radius(config):
@@ -381,7 +380,7 @@ def _aircraft_thumbnail_box(index, outer_count=0):
 
 def render_nearby(draw, image, state, config, now):
     from .aircraft_icons import representative_photo, thumbnail
-    from .render import AMBER, CYAN, LINE, MUTED, PANEL, WHITE, _header, _text, _width, deck_footer_width
+    from .render import AMBER, CYAN, LINE, MUTED, PANEL, WHITE, _header, _text, _width
     from .flight_alerts import fresh_nearby_route
     _header(draw, state, now, "NEARBY AIRCRAFT")
     rows, radius = _nearby_rows(state, config, now)
@@ -472,7 +471,5 @@ def render_nearby(draw, image, state, config, now):
             reason = "SET LOCATION/RADIUS"
         _text(draw, (326, 135), reason, MUTED, max_width=166)
     draw.line((14, 232, 498, 232), fill=LINE)
-    sources = "ADSB.LOL / FLIGHTAWARE" if route_shown else "ADSB.LOL"
-    count = f"{len(outer)} OUTSIDE / " if outer else f"{len(rows)} FRESH / "
-    _text(draw, (15, 241), count + sources, MUTED,
-          max_width=deck_footer_width(state))
+    if route_shown:
+        _text(draw, (497, 40), "ROUTES / FLIGHTAWARE", MUTED, align="right")

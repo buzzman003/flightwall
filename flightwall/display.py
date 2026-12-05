@@ -24,7 +24,7 @@ from zoneinfo import ZoneInfo
 
 from PIL import Image, ImageDraw
 
-from .render import compose_display_overlays, display_content_bounds, render_frame, shopping_ticker_names, visible_timers
+from .render import compose_display_overlays, render_frame, shopping_ticker_names, visible_timers
 from .feeds import parse_time
 from .household_policy import (HOME_BRIEFING_VIEWS, build_rotation, card_visible, filter_personal_items,
                                home_briefing_sections, household_context)
@@ -656,12 +656,10 @@ class BackendConnection:
 
 
 def display_viewport(screen_size, frame_size=(512, 256), mode="fit"):
-    """Center a complete canvas with the same aspect ratio in both renderers.
-
-    Fit uses all available width/height; integer retains the legacy LED pitch.
-    Neither changes the desktop resolution or stretches a 2:1 board to 16:9.
-    """
+    """Map the complete logical canvas to the display without cropping."""
     width, height = screen_size
+    if mode == "fill":
+        return 0, 0, width, height
     frame_width, frame_height = frame_size
     common = math.gcd(frame_width, frame_height)
     unit_width, unit_height = frame_width // common, frame_height // common
@@ -672,6 +670,11 @@ def display_viewport(screen_size, frame_size=(512, 256), mode="fit"):
         units = max(0, min(width // unit_width, height // unit_height))
         dest_width, dest_height = unit_width * units, unit_height * units
     return (width - dest_width) // 2, (height - dest_height) // 2, dest_width, dest_height
+
+
+def _screen_viewport(screen_size, frame, config):
+    mode = "fill" if config.get("display_fill_enabled") is True else config.get("display_scale_mode", "fit")
+    return display_viewport(screen_size, frame.size, mode)
 
 
 class TimerStripTransition:
@@ -692,27 +695,23 @@ class TimerStripTransition:
         return current
 
 
-def attach_nearby_map(frame, state, config, connection, screen_size, now, ticker_progress=None):
+def attach_nearby_map(frame, state, config, connection, screen_size, now):
     """Attach a bounded presentation layer while keeping the board at 512x256.
 
-    The map is drawn after the board LED pass, in the ticker-adjusted inset.
+    The map is drawn after the board LED pass.
     Private coordinates are read locally and never attached to frame metadata.
     """
     if (state.get("view") != "nearby" or not card_enabled("nearby", config)
             or config.get("demo") is True or state.get("demo", False) is not False
             or config.get("nearby_enabled") is not True):
         return frame
-    left, top, width, height = display_content_bounds(state, ticker_progress)
-    box = (left + 14 * width / 512, top + 56 * height / 256,
-           297 * width / 512, 149 * height / 256)
+    box = (14, 56, 297, 149)
     image = None
     if config.get("nearby_detailed_map", True) is True:
         try:
             point = connection.local_map_config()
             from .nearby_map import render_map
-            _, _, dest_w, dest_h = display_viewport(screen_size, frame.size, config.get("display_scale_mode", "fit"))
-            # Reuse the same geographic background during ticker animation.
-            # The presentation layer scales it into the current content inset.
+            _, _, dest_w, dest_h = _screen_viewport(screen_size, frame, config)
             size = (max(256, min(2048, round(297 * dest_w / 512))),
                     max(128, min(1024, round(149 * dest_h / 256))))
             image = render_map({**config, **point}, size, rows=state.get("nearby", []), now=now)
@@ -720,17 +719,13 @@ def attach_nearby_map(frame, state, config, connection, screen_size, now, ticker
             pass
     if not isinstance(image, Image.Image):
         # Preserve the clear schematic while geography or its local point is unavailable.
-        if "board_layer" in frame.info:
-            image = frame.info["board_layer"][1].crop((14, 56, 311, 205))
-        else:
-            x, y, w, h = box
-            image = frame.crop((round(x), round(y), round(x + w), round(y + h)))
+        image = frame.crop((14, 56, 311, 205))
     frame.info["geographic_patch"] = (box, image)
     return frame
 
 
-def attach_flight_context(frame, state, config, connection, screen_size, now, ticker_progress=None):
-    """Present public geography and radar in the ticker-adjusted inset."""
+def attach_flight_context(frame, state, config, connection, screen_size, now):
+    """Present public geography and radar in their logical card boxes."""
     if (state.get("view") not in {"operating_map", "national_radar"}
             or not card_enabled(state.get("view"), config)):
         return frame
@@ -738,11 +733,9 @@ def attach_flight_context(frame, state, config, connection, screen_size, now, ti
             or state.get("demo", False) is not False):
         return frame
     try:
-        left, top, width, height = display_content_bounds(state, ticker_progress)
         radar = state["view"] == "national_radar"
-        box = (left + 14 * width / 512, top + 56 * height / 256,
-               (484 if radar else 297) * width / 512, (169 if radar else 149) * height / 256)
-        _, _, dest_w, dest_h = display_viewport(screen_size, frame.size, config.get("display_scale_mode", "fit"))
+        box = (14, 56, 484, 169) if radar else (14, 56, 297, 149)
+        _, _, dest_w, dest_h = _screen_viewport(screen_size, frame, config)
         size = (max(256, min(2048, round(box[2] * dest_w / 512))),
                 max(128, min(1024, round(box[3] * dest_h / 256))))
         if radar:
@@ -801,7 +794,7 @@ def geographic_patch(frame, viewport):
     return _presentation_layer(frame, viewport, "geographic_patch")
 
 
-def attach_nearby_photos(frame, state, config, screen_size, now, ticker_progress=None):
+def attach_nearby_photos(frame, state, config, screen_size, now):
     """Keep aircraft photos aligned to the rows after LED composition."""
     frame.info.pop("aircraft_patches", None)
     if (state.get("view") != "nearby" or not card_enabled("nearby", config)
@@ -815,8 +808,7 @@ def attach_nearby_photos(frame, state, config, screen_size, now, ticker_progress
     outer = _nearby_outer_rows(state, config, now, radius) if not rows else []
     if not (rows or outer):
         return
-    left, top, width, height = display_content_bounds(state, ticker_progress)
-    _, _, target_w, target_h = display_viewport(screen_size, frame.size, config.get("display_scale_mode", "fit"))
+    _, _, target_w, target_h = _screen_viewport(screen_size, frame, config)
     viewport = (0, 0, target_w, target_h)
     patches = []
     for index, (_, row) in enumerate(outer or rows[:3]):
@@ -824,8 +816,7 @@ def attach_nearby_photos(frame, state, config, screen_size, now, ticker_progress
         photo = representative_photo(code)
         if photo is None:
             continue
-        x, y, w, h = _aircraft_thumbnail_box(index, len(outer))
-        box = (left + x * width / 512, top + y * height / 256, w * width / 512, h * height / 256)
+        box = _aircraft_thumbnail_box(index, len(outer))
         projected = _project_layer(frame, viewport, (box, photo))
         if projected:
             _, (_, _, w, h) = projected
@@ -835,7 +826,7 @@ def attach_nearby_photos(frame, state, config, screen_size, now, ticker_progress
         frame.info["aircraft_patches"] = patches
 
 
-def attach_dinner_photos(frame, state, config, screen_size, now, ticker_progress=None):
+def attach_dinner_photos(frame, state, config, screen_size, now):
     """Place bounded meal photography after the LED composition."""
     from PIL import ImageOps
     from .household_policy import dinner_options_visible
@@ -853,13 +844,11 @@ def attach_dinner_photos(frame, state, config, screen_size, now, ticker_progress
             photos.append(((400, 81, 88, 88), state.get("dinner_image")))
     if not photos:
         return frame
-    left, top, width, height = display_content_bounds(state, ticker_progress)
-    _, _, target_w, target_h = display_viewport(screen_size, frame.size, config.get("display_scale_mode", "fit"))
+    _, _, target_w, target_h = _screen_viewport(screen_size, frame, config)
     patches = []
-    for (x, y, w, h), photo in photos:
+    for box, photo in photos:
         if not isinstance(photo, Image.Image):
             continue
-        box = (left + x * width / 512, top + y * height / 256, w * width / 512, h * height / 256)
         size = (max(1, min(2048, round(box[2] * target_w / 512))),
                 max(1, min(1024, round(box[3] * target_h / 256))))
         patches.append((box, ImageOps.fit(photo.convert("RGB"), size, method=Image.Resampling.LANCZOS)))
@@ -867,11 +856,10 @@ def attach_dinner_photos(frame, state, config, screen_size, now, ticker_progress
     return frame
 
 
-def attach_couple_photo(frame, state, config, deck, screen_size, ticker_progress=None):
-    """Fit the whole private picture into the current inset, after LEDs."""
-    left, top, width, height = display_content_bounds(state, ticker_progress)
-    _, _, target_w, target_h = display_viewport(screen_size, frame.size, config.get("display_scale_mode", "fit"))
-    inset = (left + 14 * width / 512, top + 54 * height / 256, 484 * width / 512, 170 * height / 256)
+def attach_couple_photo(frame, state, config, deck, screen_size):
+    """Fit the whole private picture into its card, after LEDs."""
+    _, _, target_w, target_h = _screen_viewport(screen_size, frame, config)
+    inset = (14, 54, 484, 170)
     pixel_w, pixel_h = (inset[2] * target_w / 512, inset[3] * target_h / 256)
     picture = deck.fit((max(1, min(3840, round(pixel_w))), max(1, min(2160, round(pixel_h)))))
     if picture is not None and pixel_w > 0 and pixel_h > 0:
@@ -884,7 +872,7 @@ def _presentation_layer(frame, viewport, name):
     return _project_layer(frame, viewport, frame.info.get(name))
 
 
-def attach_guest_calendar(frame, state, config, screen_size, now, ticker_progress=None):
+def attach_guest_calendar(frame, state, config, screen_size, now):
     frame.info.pop("guest_calendar_patch", None)
     if state.get("view") != "guest_calendar":
         return
@@ -894,10 +882,9 @@ def attach_guest_calendar(frame, state, config, screen_size, now, ticker_progres
     if selected is None:
         return
     day, rows, _, _ = selected
-    x, y, w, h = BOOKING_GRID_BOX
-    left, top, width, height = display_content_bounds(state, ticker_progress)
-    box = (left + x * width / 512, top + y * height / 256, w * width / 512, h * height / 256)
-    _, _, dest_w, dest_h = display_viewport(screen_size, frame.size, config.get("display_scale_mode", "fit"))
+    box = BOOKING_GRID_BOX
+    _, _, w, h = box
+    _, _, dest_w, dest_h = _screen_viewport(screen_size, frame, config)
     if not dest_w or not dest_h:
         return
     size = (max(w, min(2048, round(box[2] * dest_w / 512))),
@@ -926,17 +913,7 @@ def _project_layer(frame, viewport, value, max_size=(2048, 1024)):
 def _present_frame(frame, config, size):
     """Use the same direct pixel path for the card, ticker and timer."""
     viewport = (0, 0, *size)
-    board = _presentation_layer(frame, viewport, "board_layer")
-    if board:
-        image, (x, y, width, height) = board
-        _, _, _, bottom = frame.info["board_layer"][0]
-        output = Image.new("RGB", size, frame.getpixel((0, 0)))
-        if bottom < frame.height and y + height < size[1]:
-            ticker = frame.crop((0, bottom, frame.width, frame.height))
-            output.paste(_render_led(ticker, config, (size[0], size[1] - y - height)), (0, y + height))
-        output.paste(_render_led(image, config, (width, height)), (x, y))
-    else:
-        output = _render_led(frame, config, size)
+    output = _render_led(frame, config, size)
     patch = geographic_patch(frame, viewport)
     if patch:
         image, (x, y, width, height) = patch
@@ -1002,7 +979,7 @@ class DisplayScreen:
     def draw(self, frame, config):
         pygame = self.pygame
         width, height = self.screen.get_size()
-        x, y, dest_w, dest_h = display_viewport((width, height), frame.size, config.get("display_scale_mode", "fit"))
+        x, y, dest_w, dest_h = _screen_viewport((width, height), frame, config)
         output = _present_frame(frame, config, (dest_w, dest_h)) if dest_w and dest_h else None
         if self.gl:
             GL = self.gl
@@ -1162,7 +1139,6 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
     running, error, backend_available = True, None, True
     guest_hide_latch = False
     timer_transition = TimerStripTransition(bool(visible_timers(initial_status, datetime.now(timezone.utc))))
-    ticker_transition = TimerStripTransition(bool(shopping_ticker_names(initial_status)))
     ticker_started_at = last_fetch
     ticker_names = tuple(shopping_ticker_names(initial_status))
 
@@ -1378,13 +1354,13 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
             echo_shopping.add_to_ticker(
                 state, now, wall_now, permitted=private_display_ready and not sleeping
                 and config.get("shopping_ticker_visible") is True and config.get("shopping_ticker_enabled") is True)
+            if error or sleeping or config.get("guest_mode") is True:
+                state.pop("shopping_list", None)
             current_names = tuple(shopping_ticker_names(state))
             if current_names != ticker_names:
                 ticker_names, ticker_started_at = current_names, now
-            ticker_active = bool(current_names)
-            ticker_progress = ticker_transition.value(now, ticker_active)
             state["shopping_ticker_offset"] = max(0, now - ticker_started_at) * 12
-            frame = compose_display_overlays(frame, state, wall_now, timer_progress, ticker_progress, presentation=True)
+            frame = compose_display_overlays(frame, state, wall_now, timer_progress, presentation=True)
             pending_alert = echo_alerts.visible(
                 now, wall_now, permitted=private_display_ready and not sleeping)
             displayed_alert = pending_alert if not (settings_open or help_open or error) else None
@@ -1395,18 +1371,17 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
                 display_surface = getattr(screen, "screen", None)
                 if display_surface is not None:
                     attach_nearby_map(frame, state, config, connection, display_surface.get_size(),
-                                      wall_now, ticker_progress)
+                                      wall_now)
                     attach_nearby_photos(frame, state, config, display_surface.get_size(),
-                                         wall_now, ticker_progress)
+                                         wall_now)
                     attach_flight_context(frame, state, config, connection, display_surface.get_size(),
-                                          wall_now, ticker_progress)
+                                          wall_now)
                     attach_dinner_photos(frame, state, config, display_surface.get_size(),
-                                         wall_now, ticker_progress)
+                                         wall_now)
                     attach_guest_calendar(frame, state, config, display_surface.get_size(),
-                                          wall_now, ticker_progress)
+                                          wall_now)
                     if show_couple_photo:
-                        attach_couple_photo(frame, state, config, couple_photos, display_surface.get_size(),
-                                            ticker_progress)
+                        attach_couple_photo(frame, state, config, couple_photos, display_surface.get_size())
             if sleeping and not (settings_open or help_open):
                 frame = Image.new("RGB", frame.size)
             screen.draw(frame, config)
@@ -1423,12 +1398,11 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
             if max_frames and frames >= max_frames:
                 break
             transitioning = (0 < timer_progress < 1 or timer_progress != timer_transition.target
-                             or 0 < ticker_progress < 1 or ticker_progress != ticker_transition.target
                              or card_transition.active)
             animated_radar = (state.get("view") == "national_radar"
                               and card_enabled("national_radar", config)
                               and isinstance(state.get("national_radar", {}).get("animation"), dict))
-            clock.tick((30 if screen.gl else 12) if transitioning or ticker_active else
+            clock.tick((30 if screen.gl else 12) if transitioning or current_names else
                        (12 if screen.gl or animated_radar or logo_sweep else 8 if weather_motion else 4))
     finally:
         if max_frames is None and activity_view != "other":

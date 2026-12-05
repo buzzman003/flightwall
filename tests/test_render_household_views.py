@@ -274,32 +274,42 @@ class ShoppingTickerTests(unittest.TestCase):
 
     def test_scroll_moves_only_item_window_left_and_wraps_seamlessly(self):
         names = render.shopping_ticker_names(self.state)
-        first = render._shopping_ticker(names, 0)
-        second = render._shopping_ticker(names, 6)
-        self.assertEqual(first.crop((0, 0, 75, 18)).tobytes(), second.crop((0, 0, 75, 18)).tobytes())
-        self.assertEqual(first.crop((81, 4, 502, 17)).tobytes(), second.crop((75, 4, 496, 17)).tobytes())
+        first = render._shopping_ticker(names, 0, 360)
+        second = render._shopping_ticker(names, 6, 360)
+        self.assertEqual(first.crop((0, 0, 60, 11)).tobytes(), second.crop((0, 0, 60, 11)).tobytes())
+        self.assertEqual(first.crop((66, 0, 358, 11)).tobytes(), second.crop((60, 0, 352, 11)).tobytes())
         cycle_width = len("   /   ".join(names) + "   /   ") * 6
-        self.assertEqual(first.tobytes(), render._shopping_ticker(names, cycle_width).tobytes())
-        self.assertEqual(first.tobytes(), render._shopping_ticker(names, float("nan")).tobytes())
+        self.assertEqual(first.tobytes(), render._shopping_ticker(names, cycle_width, 360).tobytes())
+        self.assertEqual(first.tobytes(), render._shopping_ticker(names, float("nan"), 360).tobytes())
 
     def test_timer_overlay_does_not_change_ticker_or_board_geometry(self):
         source = Image.new("RGB", (512, 256), (40, 80, 160))
         state = self.state | {"timers": [{"label": "TEA", "ends_at": (NOW + timedelta(minutes=2)).isoformat()}]}
         image = render.compose_display_overlays(source, state, NOW)
-        self.assertEqual(image.crop((0, 238, 512, 256)).tobytes(), render._shopping_ticker(["MILK", "EGGS"], 0).tobytes())
+        self.assertEqual(image.crop((15, 244, 498, 255)).tobytes(), render._shopping_ticker(["MILK", "EGGS"], 0, 483).tobytes())
         no_timer = render.compose_display_overlays(source, self.state, NOW)
-        self.assertEqual(no_timer.crop((18, 0, 494, 238)).tobytes(),
-                         source.resize((476, 238), Image.Resampling.NEAREST).tobytes())
+        self.assertEqual(ImageChops.difference(no_timer, source).getbbox(), (15, 244, 498, 255))
         self.assertEqual(ImageChops.difference(no_timer, image).getbbox(), (209, 0, 303, 32))
+
+    def test_ticker_stops_short_of_the_countdown_on_a_paged_deck(self):
+        for count, index in ((1, 0), (10, 9), (25, 0), (25, 24), (256, 255)):
+            with self.subTest(count=count, index=index):
+                state = self.state | {"view": "home", "now": NOW.isoformat(),
+                                     "deck_count": count, "deck_index": index, "card_remaining": .5}
+                without = render.render_frame(state | {"shopping_list": {}}, {})
+                with_ticker = render.render_frame(state, {})
+                columns = min(12, 24, count - index // 24 * 24)
+                right = 497 - columns * 8 - 27
+                self.assertEqual(ImageChops.difference(with_ticker, without).getbbox(), (15, 244, right, 255))
 
     def test_ticker_is_persistent_across_views_and_does_not_bypass_privacy(self):
         base = render.demo_snapshot(NOW) | self.state
-        expected = render._shopping_ticker(["MILK", "EGGS"], 0).tobytes()
+        expected = render._shopping_ticker(["MILK", "EGGS"], 0, 483).tobytes()
         for view in ("details", "map", "schedule", "personal", "setup", "custody_outlook", "local_visit", "message"):
             card = {"profile": "lisa", "title": "PRIVATE FIXTURE"} if view == "message" else None
             state = base | {"view": view, "selected_card": card, "household_context": {}}
             labels, image = labels_for(state)
-            self.assertEqual(image.crop((0, 238, 512, 256)).tobytes(), expected)
+            self.assertEqual(image.crop((15, 244, 498, 255)).tobytes(), expected)
             self.assertNotIn("PRIVATE FIXTURE", labels)
         display_state = entry_render_state({"snapshot": {}, "shopping_list": self.shopping}, {}, {"view": "details"}, NOW)
         self.assertEqual(display_state["shopping_list"], self.shopping)

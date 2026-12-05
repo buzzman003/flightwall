@@ -21,7 +21,7 @@ from .timers import COMPLETED_RETENTION
 from .time_format import format_leave_clock, format_time
 
 BASE_SIZE = (512, 256)
-SHOPPING_TICKER_HEIGHT = 18
+SHOPPING_TICKER_TOP = 244
 ASSETS = Path(__file__).resolve().parent.parent / "assets" / "maps"
 BG = (3, 9, 13)
 PANEL = (7, 17, 23)
@@ -228,10 +228,8 @@ def _footer(draw, state, view, now, tz, personal_item=None):
     if view == "custody_outlook":
         outlook = state.get("custody_outlook")
         outlook = outlook if isinstance(outlook, dict) else {}
-        status, color = ("SCHEDULE UNAVAILABLE / UNKNOWN IS NOT AWAY", AMBER) if outlook.get("stale", True) else ("FAMILY PLAN / CALENDAR SCHEDULE", MUTED)
-    elif view == "today_activities":
-        status, color = "FAMILY CALENDAR / LOCAL TIME", MUTED
-    elif view in {"chris_agenda", "visit_activity", "couple_photos", "home_headlines", "home_events",
+        status, color = ("SCHEDULE UNAVAILABLE / UNKNOWN IS NOT AWAY", AMBER) if outlook.get("stale", True) else ("", MUTED)
+    elif view in {"today_activities", "home", "chris_agenda", "visit_activity", "couple_photos", "home_headlines", "home_events",
                   "guest_summary", "guest_ops", "guest_staying", "guest_messages", "guest_calendar"}:
         status, color = "", MUTED
     elif view == "flight_watch":
@@ -243,8 +241,6 @@ def _footer(draw, state, view, now, tz, personal_item=None):
         status, color = "PERSONAL RESERVATIONS / SCHEDULED TIMES", MUTED
     elif view in {"trip_summary", "trip_map"}:
         status, color = "PLANNED TRIP / NOT LIVE TRACKING", MUTED
-    elif view == "home":
-        status, color = "HOME BOARD / TODAY", MUTED
     elif view in {"message", "inspiration", "health", "layover", "local_visit", "setup"}:
         status = {"message": "PERSONAL MESSAGES", "inspiration": "A MOMENT FOR YOU", "health": "CURATED READING / CHECK ORIGINAL SOURCE",
                   "layover": "MY TRIP / USER-PROVIDED DETAILS", "local_visit": "CALENDAR SCHEDULE / NOT LIVE TRACKING",
@@ -255,9 +251,10 @@ def _footer(draw, state, view, now, tz, personal_item=None):
     elif view == "personal":
         if state.get("demo"):
             status, color = "SAMPLE CARD / FICTIONAL EXAMPLE", AMBER
+        elif personal_item and personal_item.get("snack_only") is True:
+            status, color = "", MUTED
         elif personal_item and personal_item.get("dinner_pending") is True:
-            status = "PERSONAL BOARD / SNACKS" if personal_item.get("snack_only") else "PERSONAL BOARD / DINNER"
-            color = MUTED
+            status, color = "PERSONAL BOARD / DINNER", MUTED
         elif personal_item:
             status, color = "PERSONAL BOARD / " + str(personal_item.get("source") or "MANUAL"), MUTED
         else:
@@ -273,7 +270,18 @@ def _footer(draw, state, view, now, tz, personal_item=None):
             status, color = f"{source} / SYNC {minutes}M AGO", MUTED
         else:
             status, color = "CONNECT YOUR FLIGHT CALENDAR", MUTED
-    _text(draw, (15, 241), status, color, max_width=deck_footer_width(state))
+    if status:
+        _text(draw, (15, 234), status, color, max_width=deck_footer_width(state))
+
+
+def _deck_position(state):
+    count, index = state.get("deck_count"), state.get("deck_index")
+    if (type(count) is not int or type(index) is not int or not 1 <= count <= 256
+            or not 0 <= index < count):
+        return None
+    page_start = index // 24 * 24
+    visible = min(24, count - page_start)
+    return page_start, visible, 497 - min(12, visible) * 8
 
 
 def _deck_progress(draw, state):
@@ -283,14 +291,11 @@ def _deck_progress(draw, state):
     an explicit index/total, retaining readable dots without covering content.
     No keys, names or hidden-card counts are sent to the renderer.
     """
-    count, index = state.get("deck_count"), state.get("deck_index")
-    if (type(count) is not int or type(index) is not int or not 1 <= count <= 256
-            or not 0 <= index < count):
+    position = _deck_position(state)
+    if position is None:
         return
-    page_start = index // 24 * 24
-    visible = min(24, count - page_start)
-    columns = min(12, visible)
-    left = 497 - columns * 8
+    page_start, visible, left = position
+    count, index = state["deck_count"], state["deck_index"]
     draw.rectangle((300 if count > 12 else left - 4, 234, 498, 254), fill=BG)
     remaining = state.get("card_remaining")
     if type(remaining) in (float, int) and math.isfinite(remaining) and 0 <= remaining <= 1:
@@ -724,7 +729,6 @@ def _dinner_options(draw, image, state, config, now):
             _text(draw, (x + 57, 151), "UNAVAILABLE", MUTED, align="center", max_width=90)
         _draw_title(draw, option["title"], (x + 7, 181), 100, 33, scales=(1,), color=WHITE)
     draw.line((14, 232, 498, 232), fill=LINE)
-    _text(draw, (15, 241), "NUMBERED OPTIONS / NO DINNER SELECTED", MUTED, max_width=deck_footer_width(state))
 
 
 def _paragraph(draw, value, xy, width, *, scale=1, lines=4, color=WHITE, gap=6):
@@ -1726,12 +1730,11 @@ def _overlay_progress(value, active):
         return float(bool(active))
 
 
-def _shopping_ticker(names, offset):
-    ticker = Image.new("RGB", (BASE_SIZE[0], SHOPPING_TICKER_HEIGHT), PANEL)
+def _shopping_ticker(names, offset, width):
+    ticker = Image.new("RGB", (width, 11), PANEL)
     draw = ImageDraw.Draw(ticker)
-    draw.line((0, 0, 511, 0), fill=LINE)
-    _text(draw, (10, 6), "SHOPPING", GREEN)
-    draw.line((65, 4, 65, 14), fill=LINE)
+    _text(draw, (3, 2), "SHOPPING", GREEN)
+    draw.line((54, 1, 54, 9), fill=LINE)
     # Draw just the characters currently crossing the viewport, not the entire
     # list every frame. The repeated separator makes the wrap continuous.
     cycle = "   /   ".join(names) + "   /   "
@@ -1742,19 +1745,13 @@ def _shopping_ticker(names, offset):
         offset = 0.0
     pixels = int(offset) % (len(cycle) * 6)
     index, partial = divmod(pixels, 6)
-    viewport = Image.new("RGB", (427, 13), PANEL)
-    letters = "".join(cycle[(index + i) % len(cycle)] for i in range(74))
+    scroll_left = 60
+    scroll_width = width - scroll_left - 2
+    viewport = Image.new("RGB", (scroll_width, ticker.height), PANEL)
+    letters = "".join(cycle[(index + i) % len(cycle)] for i in range((scroll_width + 11) // 6))
     _text(ImageDraw.Draw(viewport), (-partial, 2), letters, WHITE)
-    ticker.paste(viewport, (75, 4))
+    ticker.paste(viewport, (scroll_left, 0))
     return ticker
-
-
-def display_content_bounds(state, ticker_progress=None):
-    """Logical board rectangle accounting for the shopping ticker."""
-    bottom = round(SHOPPING_TICKER_HEIGHT * _overlay_progress(ticker_progress, shopping_ticker_names(state)))
-    height = BASE_SIZE[1] - bottom
-    width = height * 2
-    return ((BASE_SIZE[0] - width) // 2, 0, width, height)
 
 
 def _timer_tiles(timers, progress):
@@ -1779,37 +1776,24 @@ def _timer_tiles(timers, progress):
     return patches
 
 
-def compose_display_overlays(image, state, now, timer_progress=None, ticker_progress=None, *, presentation=False):
-    """Overlay timer tiles and leave room below the card for the shopping ticker.
-
-    Progress is supplied by the GUI's monotonic transitions; snapshots use
-    the fully open/closed state. Countdown deadlines always use wall time.
-    """
+def compose_display_overlays(image, state, now, timer_progress=None, *, presentation=False):
+    """Draw timers and the footer ticker without changing any card geometry."""
     timers = visible_timers(state, now)
     names = shopping_ticker_names(state)
-    left, top, width, height = display_content_bounds(state, ticker_progress)
-    bottom = BASE_SIZE[1] - height
     tiles = _timer_tiles(timers, _overlay_progress(timer_progress, timers)) if timers else []
-    if not tiles and not bottom:
+    if not tiles and not names:
         return image
-    if bottom:
-        output = Image.new("RGB", BASE_SIZE, BG)
-        if presentation:
-            # The TV draws the original card directly into its presentation box
-            # to preserve thin strokes at the smaller ticker-adjusted size.
-            output.info["board_layer"] = ((left, top, width, height), image)
-        else:
-            output.paste(image.resize((width, height), Image.Resampling.NEAREST), (left, top))
-    else:
-        output = image.copy()
+    output = image.copy()
     if presentation and tiles:
         output.info["timer_tiles"] = tiles
     else:
         for (x, y, _, _), tile in tiles:
             output.paste(tile, (x, y))
-    if names and bottom:
-        ticker = _shopping_ticker(names, state.get("shopping_ticker_offset", 0))
-        output.paste(ticker.crop((0, 0, BASE_SIZE[0], bottom)), (0, BASE_SIZE[1] - bottom))
+    if names:
+        position = _deck_position(state)
+        right = position[2] - 27 if position else 498
+        ticker = _shopping_ticker(names, state.get("shopping_ticker_offset", 0), right - 15)
+        output.paste(ticker, (15, SHOPPING_TICKER_TOP))
     return output
 
 
@@ -1971,7 +1955,7 @@ def render_frame(state, config, size=BASE_SIZE):
         _footer(draw, state, view, now, tz, personal_item)
     _deck_progress(draw, state)
     if not state.get("defer_display_overlays") and not state.get("defer_timer_overlay"):
-        image = compose_display_overlays(image, state, now, state.get("timer_strip_progress"), state.get("shopping_ticker_progress"))
+        image = compose_display_overlays(image, state, now, state.get("timer_strip_progress"))
     if tuple(size) != BASE_SIZE:
         image = image.resize(tuple(size), Image.Resampling.NEAREST)
     return image

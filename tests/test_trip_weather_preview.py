@@ -193,12 +193,12 @@ def test_graphical_windows_render_and_disappear_when_presence_expires():
     card = airport(NOW) | preview_airports(source["snapshot"], SETTINGS, NOW)[1] | {"taf": forecast()}
     state["trip_weather"] = {"airports": [card]}
     labels, image = capture(state, SETTINGS)
-    assert "FORECAST AT SCHEDULED ARRIVAL / DEPARTURE" in labels
+    assert "SCHEDULED FLIGHT WINDOWS" in labels
     assert any("ARRIVAL / " in label for label in labels) and any("DEPARTURE / " in label for label in labels)
     assert any("POSSIBLE 30%" in label for label in labels)
     assert (image.size, image.mode) == ((512, 256), "RGB")
     hidden, _ = capture(state | {"presence": {"chris": {"state": "away", "stale": False, "last_seen": NOW.isoformat()}}}, SETTINGS)
-    assert "FORECAST AT SCHEDULED ARRIVAL / DEPARTURE" not in hidden
+    assert "SCHEDULED FLIGHT WINDOWS" not in hidden
 
 
 def test_nws_day_fallback_is_labeled_separately_from_unknown_timed_taf():

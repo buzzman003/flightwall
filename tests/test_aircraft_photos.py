@@ -7,7 +7,7 @@ import pytest
 
 from flightwall import aircraft_icons
 from flightwall.display import _present_frame, attach_nearby_photos
-from flightwall.render import display_content_bounds
+from flightwall.render import compose_display_overlays
 
 
 NOW = datetime(2026, 11, 18, 18, tzinfo=timezone.utc)
@@ -64,20 +64,21 @@ def test_catalog_accepts_only_bounded_matching_jpegs(photo_folder):
     assert aircraft_icons.thumbnail("B350").mode == "RGBA"
 
 
-def test_inner_photos_use_the_ticker_inset_and_keep_crisp_board(photo_folder):
+def test_inner_photos_keep_their_size_and_crisp_board_with_the_ticker(photo_folder):
     _write_jpeg(photo_folder, "C172")
     state = {"view": "nearby", "nearby_status": "ready", "nearby": [_aircraft(1, "C172", 1)],
              "timers": [{"id": "tea", "label": "Tea", "ends_at": (NOW + timedelta(minutes=5)).isoformat()}],
              "shopping_list": {"items": [{"id": "milk", "name": "milk"}]}}
-    frame = Image.new("RGB", (512, 256), (255, 255, 255))
-    attach_nearby_photos(frame, state, CONFIG, SCREEN, NOW, .2)
-    left, top, width, height = display_content_bounds(state, .2)
-    expected_box = (left + 454 * width / 512, top + 80 * height / 256,
-                    38 * width / 512, 30 * height / 256)
+    source = Image.new("RGB", (512, 256), (255, 255, 255))
+    frame = compose_display_overlays(source, state, NOW, 0, presentation=True)
+    attach_nearby_photos(frame, state, CONFIG, SCREEN, NOW)
     [(box, photo)] = frame.info["aircraft_patches"]
-    assert box == expected_box
-    attach_nearby_photos(frame, state, CONFIG, SCREEN, NOW, .2)
-    assert frame.info["aircraft_patches"][0][1] is photo
+    assert box == (454, 80, 38, 30)
+    state["shopping_list"]["visible"] = False
+    without_ticker = compose_display_overlays(source, state, NOW, 0, presentation=True)
+    attach_nearby_photos(without_ticker, state, CONFIG, SCREEN, NOW)
+    [(uncovered_box, uncovered_photo)] = without_ticker.info["aircraft_patches"]
+    assert uncovered_box == box and uncovered_photo is photo
     output = _present_frame(frame, {"led_effect": True, "dot_gap": .5, "brightness": .5}, SCREEN)
     x = round((box[0] + box[2] / 2) * 3)
     y = round((box[1] + box[3] / 2) * 3)

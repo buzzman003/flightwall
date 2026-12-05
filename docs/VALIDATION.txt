@@ -1,3 +1,11 @@
+0.4.59 SHOPPING FOOTER AND TV FILL
+
+Check a live ticker beside both single-row and paged rotation markers.
+Verify fixed board, map and photo bounds with the ticker shown and hidden,
+including paused rotation. Keep weather issue and check times visible. Check
+edge-to-edge fill in both presentation paths and whole-photo aspect on 16:9.
+On a TV, verify the HDMI mode and the saved Fill TV screen preference.
+
 0.4.58 ACTIVE GROCERY COUNTS
 
 On a list with thousands of checked-off items, verify that the import ends

@@ -117,6 +117,6 @@ def render_personal_tracking(draw, image, state, config, now):
         _text(draw, (16, 222), text, AMBER if live else MUTED, max_width=480)
     draw.line((14, 232, 498, 232), fill=LINE)
     phase = "ARRIVAL OBSERVED" if arrival else _phase(row)
-    _text(draw, (15, 241), "FLIGHTAWARE / " + phase + " / BOARDING UNKNOWN", MUTED,
+    _text(draw, (15, 234), "FLIGHTAWARE / " + phase + " / BOARDING UNKNOWN", MUTED,
           max_width=deck_footer_width(state))
     return True

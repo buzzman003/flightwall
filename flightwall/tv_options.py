@@ -6,14 +6,14 @@ RADIUS_PRESETS = (2.5, 5, 10, 25, 50, 100)
 RADAR_SCOPES = ('national', 'southeast', 'local', 'hyperlocal')
 GROUPS = (
     ('DISPLAY', ('brightness', 'dot_gap', 'display_scale_mode', 'rotation_seconds',
-                 'led_effect', 'motion_effects', 'sleep_enabled', 'shopping_ticker_visible')),
+                 'led_effect', 'motion_effects', 'sleep_enabled', 'shopping_ticker_visible', 'display_fill_enabled')),
     ('CARDS', tuple(CARD_LABELS)),
     ('MAPS', ('nearby_radius_miles', 'national_radar_scope', 'national_radar_flight_only')),
     ('TIMING', tuple('timing:' + name for name in TIMING_LABELS)),
 )
 LABELS = {
     'brightness': 'Brightness', 'dot_gap': 'Dot spacing',
-    'display_scale_mode': 'Display fit', 'rotation_seconds': 'Card seconds',
+    'display_scale_mode': 'Display fit', 'display_fill_enabled': 'Fill TV screen', 'rotation_seconds': 'Card seconds',
     'led_effect': 'LED effect', 'motion_effects': 'Motion effects', 'sleep_enabled': 'Sleep schedule',
     'shopping_ticker_visible': 'Shopping ticker', 'nearby_radius_miles': 'Aircraft radius',
     'national_radar_scope': 'Radar area', 'national_radar_flight_only': 'Radar schedule',
@@ -58,6 +58,8 @@ def next_value(config, name, direction):
         return _choice(config.get(name, 'national'), RADAR_SCOPES, direction)
     if name == 'display_scale_mode':
         return 'integer' if config.get(name, 'fit') == 'fit' else 'fit'
+    if name == 'display_fill_enabled':
+        return not config.get(name, False)
     step, low, high = {'brightness': (.05, .05, 1), 'dot_gap': (.05, 0, .65),
                        'rotation_seconds': (1, 3, 300)}[name]
     return max(low, min(high, round(config.get(name, low) + direction * step, 2)))

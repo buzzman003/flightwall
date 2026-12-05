@@ -57,10 +57,11 @@ def _lines(draw, xy, value, color, *, width=34, limit=2, max_width=220):
         _text(draw, (xy[0], xy[1] + index * 12), line, color, max_width=max_width)
 
 
-def _footer(draw, state, text):
+def _footer(draw, state, text=""):
     from .render import LINE, MUTED, _text, deck_footer_width
     draw.line((14, 232, 498, 232), fill=LINE)
-    _text(draw, (15, 241), text, MUTED, max_width=deck_footer_width(state))
+    if text:
+        _text(draw, (15, 234), text, MUTED, max_width=deck_footer_width(state))
 
 
 def _operating_map(draw, image, state, config, now):
@@ -453,7 +454,7 @@ def _preview_weather(draw, state, config, now, card):
         _text(draw, (256, 120), "SCHEDULED AIRPORT WINDOW UNAVAILABLE", MUTED, align="center")
         _footer(draw, state, "CALENDAR SCHEDULE / NO FORECAST WINDOW")
         return
-    _text(draw, (15, 55), "FORECAST AT SCHEDULED ARRIVAL / DEPARTURE", CYAN)
+    _text(draw, (15, 55), "SCHEDULED FLIGHT WINDOWS", CYAN)
     windows = target["windows"]
     page = state.get("weather_page", 0)
     page = page if type(page) is int and 0 <= page < (len(windows) + 1) // 2 else 0
@@ -504,7 +505,8 @@ def _preview_weather(draw, state, config, now, card):
         _text(draw, (497, 221), f"{page + 1} OF {pages}", MUTED, align="right")
     if daily_issue:
         _text(draw, (15, 221), "NWS DAY ISSUED " + _clock(daily_issue, config, True), MUTED, max_width=410)
-    _footer(draw, state, _airport_sources(card, all_tiles, config, now))
+    _text(draw, (497, 55), _airport_sources(card, all_tiles, config, now), MUTED, align="right", max_width=325)
+    _footer(draw, state)
 
 
 def _airport_hour(draw, x, y, width, heading, tile, tick):
@@ -552,7 +554,7 @@ def _airport_today(draw, image, state, config, now):
     else:
         _text(draw, (15, 60), "FRESH METAR OBSERVATION UNAVAILABLE", MUTED)
     draw.line((14, 83, 498, 83), fill=LINE)
-    _text(draw, (15, 92), "HOURLY FORECAST / AIRPORT LOCAL TIME", CYAN)
+    _text(draw, (15, 92), "HOURLY / AIRPORT TIME", CYAN)
     times = airport_today_hours(card, now)
     tiles = forecast_tiles(card, times, now)
     if not (tiles and any(tile.get("has_taf") is True or tile.get("has_nws") is True for tile in tiles)):
@@ -562,25 +564,27 @@ def _airport_today(draw, image, state, config, now):
             clock = format_time(at.astimezone(zone), include_zone=True).replace(":00 ", " ")
             _airport_hour(draw, 14 + index * 81, 103, 78, clock, tile, weather_motion_tick(state, offset=index * 7))
         _weather_alternatives(draw, (15, 220), [label for tile in tiles for label in tile.get("alternatives", [])])
-    _footer(draw, state, _airport_sources(card, tiles, local_config, now))
+    _text(draw, (497, 92), _airport_sources(card, tiles, local_config, now), MUTED, align="right", max_width=340)
+    _footer(draw, state)
 
 
 def _radar(draw, image, state, config, now):
     from .render import AMBER, CYAN, MUTED, _header, _text
     from .radar import SCOPE_LABELS
     scope = config.get("national_radar_scope", "national")
-    _header(draw, state, now, SCOPE_LABELS.get(scope, "UNKNOWN") + " RADAR / OBSERVATIONS")
+    title = SCOPE_LABELS.get(scope, "UNKNOWN") + " RADAR"
+    _header(draw, state, now, title)
     if radar_ready(state, config, now):
         _text(draw, (256, 116), "NOAA OBSERVED RADAR", CYAN, 2, align="center", max_width=472)
         _text(draw, (256, 144), "OBSERVATION LOOP / UTC CLOCK IN IMAGE", MUTED, align="center", max_width=472)
         meta = state["national_radar"]
         clock_label = "NOAA OBS " if meta.get("clock_basis") == "advertised_observation" else "NOAA FILE "
-        _footer(draw, state, clock_label + _clock(meta.get("issued_at") or meta.get("source_time"), config)
-                + " / CHECK " + _clock(meta.get("fetched_at"), config))
+        _text(draw, (497, 40), clock_label + _clock(meta.get("issued_at") or meta.get("source_time"), config)
+              + " / CHECK " + _clock(meta.get("fetched_at"), config), MUTED, align="right", max_width=300)
     else:
         _text(draw, (256, 115), "RADAR UNAVAILABLE / STALE", AMBER, 2, align="center", max_width=472)
         _text(draw, (256, 148), "NO CURRENT NATIONAL IMAGE", MUTED, align="center", max_width=472)
-        _footer(draw, state, "NOAA / SOURCE TIME REQUIRED")
+    _footer(draw, state)
 
 
 def _airport_alerts(draw, image, state, config, now):

@@ -1,3 +1,9 @@
+FLIGHT WALL 0.4.59 — SHOPPING IN THE CARD FOOTER
+
+The shopping ticker scrolls beside the rotation countdown without reducing the
+card, map or photo. Open Settings with S and use Display → Shopping ticker to
+hide it. Turn on Fill TV screen for an edge-to-edge board on a 16:9 TV.
+
 FLIGHT WALL 0.4.58 — ALEXA LISTS WITH LONG HISTORIES
 
 Flight Wall uses Amazon's verified active-item count to finish reading the

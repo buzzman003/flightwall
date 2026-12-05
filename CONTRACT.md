@@ -1,3 +1,11 @@
+## 0.4.59 Shopping footer and TV fill
+
+Keep the ticker inside the 512×256 card footer, clear of the countdown and
+rotation markers. The board and presentation layers have the same geometry
+with or without shopping items. The optional Fill TV screen setting maps the
+complete canvas to the display with nearest-pixel scaling. The fit and
+whole-pixel settings retain their existing behavior when fill is off.
+
 ## 0.4.56 Alexa household lists and alerts
 
 Read only the opted-in native Alexa shopping list for the local ticker.

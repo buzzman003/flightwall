@@ -11,7 +11,7 @@ from PIL import Image
 import pytest
 
 from flightwall.display import BackendConnection, attach_nearby_map, geographic_patch
-from flightwall.render import LINE, compose_display_overlays, display_content_bounds
+from flightwall.render import LINE, compose_display_overlays
 
 NOW = datetime(2026, 10, 21, 18, tzinfo=timezone.utc)
 
@@ -29,7 +29,7 @@ def test_map_point_is_local_only_and_invalid_data_returns_no_point():
         assert connection.local_map_config() == {}
 
 
-def test_map_follows_the_shopping_ticker_inset_and_never_exports_the_pin():
+def test_map_geometry_is_independent_of_the_shopping_ticker_and_never_exports_the_pin():
     class Connection:
         def local_map_config(self):
             return {"home_latitude": 30.4, "home_longitude": -86.5}
@@ -37,14 +37,13 @@ def test_map_follows_the_shopping_ticker_inset_and_never_exports_the_pin():
              "timers": [{"id": "tea", "label": "Tea", "ends_at": (NOW + timedelta(minutes=5)).isoformat()}],
              "shopping_list": {"items": [{"id": "milk", "name": "milk"}]}}
     config = {"nearby_enabled": True, "nearby_detailed_map": True}
-    for ticker_progress in (0, .2, 1):
-        frame = Image.new("RGB", (512, 256))
+    for visible in (False, True):
+        state["shopping_list"]["visible"] = visible
+        frame = compose_display_overlays(Image.new("RGB", (512, 256)), state, NOW, 0, presentation=True)
         with patch("flightwall.nearby_map.render_map", side_effect=lambda c, size, **kw: Image.new("RGB", size)):
-            attach_nearby_map(frame, state, config, Connection(), (3840, 2160), NOW, ticker_progress)
+            attach_nearby_map(frame, state, config, Connection(), (3840, 2160), NOW)
         box, image = frame.info["geographic_patch"]
-        left, y, width, height = display_content_bounds(state, ticker_progress)
-        assert box == (left + 14 * width / 512, y + 56 * height / 256,
-                       297 * width / 512, 149 * height / 256)
+        assert box == (14, 56, 297, 149)
         assert image.width > 512 and image.height > 256
         assert image.width <= 2048 and image.height <= 1024
         assert "home_latitude" not in str(frame.info.keys())
@@ -79,23 +78,21 @@ def test_schematic_stays_clear_when_geographic_detail_is_disabled_or_unavailable
     assert image.getpixel((20, 20)) == (64, 160, 208)
 
 
-def test_detail_stays_attached_at_small_sizes_and_during_ticker_animation():
+def test_detail_stays_attached_at_small_sizes_with_the_ticker():
     class Connection:
         def local_map_config(self):
             return {}
 
-    frame = Image.new("RGB", (512, 256))
     state = {"view": "nearby",
              "shopping_list": {"items": [{"name": "milk"}]}}
     config = {"nearby_enabled": True}
+    frame = compose_display_overlays(Image.new("RGB", (512, 256)), state, NOW, presentation=True)
     with patch("flightwall.nearby_map.render_map", side_effect=lambda c, size, **kw: Image.new("RGB", size)) as render:
-        attach_nearby_map(frame, state, config, Connection(), (432, 216), NOW, 0)
-        old_box, _ = frame.info["geographic_patch"]
-        attach_nearby_map(frame, state, config, Connection(), (432, 216), NOW, 1)
-        new_box, image = frame.info["geographic_patch"]
-    assert old_box != new_box
+        attach_nearby_map(frame, state, config, Connection(), (432, 216), NOW)
+    box, image = frame.info["geographic_patch"]
+    assert box == (14, 56, 297, 149)
     assert image.size == (256, 128)
-    assert [call.args[1] for call in render.call_args_list] == [(256, 128), (256, 128)]
+    assert render.call_args.args[1] == (256, 128)
 
 
 def test_top_center_timer_leaves_the_map_in_place():

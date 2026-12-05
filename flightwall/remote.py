@@ -48,7 +48,7 @@ SETTING_TYPES = {
     "dinner_start": "string", "dinner_end": "string",
     "guest_mode": "boolean", "flight_focus_seconds": "integer",
     "flight_window_before_minutes": "integer", "flight_window_after_minutes": "integer",
-    "display_scale_mode": "string", "timers_enabled": "boolean",
+    "display_scale_mode": "string", "display_fill_enabled": "boolean", "timers_enabled": "boolean",
     "custody_outlook_enabled": "boolean", "custody_outlook_days": "integer",
     "flight_preview_days": "integer",
     "local_visits_enabled": "boolean", "shopping_ticker_enabled": "boolean",

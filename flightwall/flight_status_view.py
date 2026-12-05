@@ -63,7 +63,7 @@ def _footer(draw, state, status, config, now, *, fresh):
         source = "FLIGHTAWARE / " + stamp + (f" / {age}M AGO" if fresh else " / STALE")
     else:
         source = "FLIGHTAWARE / NO CURRENT OBSERVATION"
-    _text(draw, (15, 241), source, MUTED, max_width=deck_footer_width(state))
+    _text(draw, (15, 234), source, MUTED, max_width=deck_footer_width(state))
 
 
 def render_operating(draw, image, state, config, now):
@@ -97,7 +97,7 @@ def render_operating(draw, image, state, config, now):
         _text(draw, (256, 147), label, WHITE, 3, align="center", max_width=464)
         received = format_time(observed.astimezone(zone), date_format="%m/%d", include_zone=True)
         draw.line((14, 232, 498, 232), fill=LINE)
-        _text(draw, (15, 241), "FLIGHTAWARE / CONFIRMED " + received, MUTED, max_width=deck_footer_width(state))
+        _text(draw, (15, 234), "FLIGHTAWARE / CONFIRMED " + received, MUTED, max_width=deck_footer_width(state))
         return
     if not fresh:
         title = {"off": "FLIGHT STATUS OFF", "demo": "DEMO / NO PROVIDER REQUESTS",
