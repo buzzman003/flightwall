@@ -161,5 +161,6 @@ class OperatingStatusViewTests(unittest.TestCase):
         with patch.object(render, "_text", wraps=render._text) as text:
             render_operating(ImageDraw.Draw(Image.new("RGB", (512, 256))), None,
                              {"demo": False, "operating_status": status(), "deck_count": 16}, CONFIG, NOW)
-        footer = next(call for call in text.call_args_list if call.args[1] == (15, 241))
+        footer = next(call for call in text.call_args_list if call.args[2].startswith("FLIGHTAWARE / "))
+        self.assertLess(footer.args[1][1] + 6, render.SHOPPING_TICKER_TOP)
         self.assertEqual(footer.kwargs["max_width"], 280)
