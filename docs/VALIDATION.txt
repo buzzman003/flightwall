@@ -1,3 +1,10 @@
+0.4.58 ACTIVE GROCERY COUNTS
+
+On a list with thousands of checked-off items, verify that the import ends
+when the number of distinct active items matches the exact count Amazon
+returns for the same shopping list. A capped estimate or conflicting count
+cannot establish completeness. Verify the live count without logging names.
+
 0.4.57 SHOPPING LIST PAGES
 
 Check the live list's item count and completeness after installing the matching

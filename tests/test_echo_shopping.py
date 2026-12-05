@@ -19,7 +19,8 @@ def paged_api(*pages):
 
     async def fetch(*, method, path, query, input_data):
         assert method == "POST" and query == {"limit": 100}
-        calls.append((path, input_data))
+        assert input_data.get("listAttributesToAggregate") == [{"type": "totalActiveItemsCount"}]
+        calls.append((path, {k: v for k, v in input_data.items() if k != "listAttributesToAggregate"}))
         page = pages[len(calls) - 1]
         if isinstance(page, Exception):
             raise page
@@ -30,6 +31,47 @@ def paged_api(*pages):
 
     handler = SimpleNamespace(_call_lists_api=fetch, _http_wrapper=SimpleNamespace(response_to_json=decode))
     return SimpleNamespace(_todo_handler=handler), calls
+
+
+def counted_page(rows, count, *, cursor=None, capped=False, list_id="default"):
+    return {"itemInfoList": rows, "nextToken": cursor, "aggregationError": None, "listInfo": {
+        "listId": list_id, "listType": "SHOP", "aggregationError": {}, "aggregatedAttributes": {
+            "totalActiveItemsCount": json.dumps({"count": count, "hasMore": capped})}}}
+
+
+@pytest.mark.parametrize("open_count", [0, 6])
+def test_exact_count_proves_every_open_item_without_downloading_checked_history(open_count):
+    rows = [row(str(i), f"Item {i}", "ACTIVE" if i < open_count else "COMPLETE") for i in range(100)]
+    api, calls = paged_api(counted_page(rows, open_count, cursor="thousands more checked items"))
+    assert asyncio.run(shopping._read_items(api, "default")) == ([f"Item {i}" for i in range(open_count)], True)
+    assert len(calls) == 1
+
+
+def test_count_follows_pages_until_all_distinct_open_items_match():
+    first = counted_page([row("a", "Peas")], 2, cursor="page-2")
+    second = counted_page([row("a", "Peas"), row("b", "Peas")], 2, cursor="checked-history")
+    api, calls = paged_api(first, second)
+    assert asyncio.run(shopping._read_items(api, "default")) == (["Peas", "Peas"], True)
+    assert len(calls) == 2
+
+
+@pytest.mark.parametrize("pages, outcome", [
+    ([counted_page([], 1)], ([], False)),
+    ([counted_page([], 0, list_id="other")], ValueError),
+    ([counted_page([row("a", "Peas")], 0)], ValueError),
+    ([counted_page([], False)], ValueError),
+    ([counted_page([], 0, capped="false")], ValueError),
+    ([counted_page([], 2, cursor="p"), counted_page([], 3)], ValueError),
+    ([counted_page([], 2, cursor="p"), {"itemInfoList": []}], ValueError),
+    ([counted_page([row("a", "Peas")], 1, capped=True, cursor=str(i)) for i in range(3)], (["Peas"], False)),
+])
+def test_count_inconsistencies_and_lower_bounds_do_not_certify_partial_shopping_list(pages, outcome):
+    api, _ = paged_api(*pages)
+    if outcome is ValueError:
+        with pytest.raises(ValueError):
+            asyncio.run(shopping._read_items(api, "default"))
+    else:
+        assert asyncio.run(shopping._read_items(api, "default")) == outcome
 
 
 def test_full_page_with_no_continuation_is_complete():

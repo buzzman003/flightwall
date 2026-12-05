@@ -51,9 +51,10 @@ events while Flight Wall runs. The TV option "Shopping ticker" hides it.
 The existing Flight Wall list can share the ticker; edits in the skill
 continue to apply to that separate list. The fixed-recipient email command
 uses only a fresh, complete native shopping list.
-Bridge 1.1.1 follows Amazon's shopping-list pages, including pages made up
-entirely of checked-off entries. It sends only unchecked items. A failed
-read, a repeated continuation, or an oversized list prevents a partial email.
+Bridge 1.1.2 requests Amazon's total unchecked-item count. Once it has that
+many distinct unchecked entries, it can send the complete list without
+reading old checked-off groceries. It follows additional pages when needed.
+If it cannot verify the whole list, it withholds the email.
 
 DINNER COMMAND UPDATE (0.4.1)
 

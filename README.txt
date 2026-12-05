@@ -1,3 +1,9 @@
+FLIGHT WALL 0.4.58 — ALEXA LISTS WITH LONG HISTORIES
+
+Flight Wall uses Amazon's verified active-item count to finish reading the
+grocery list as soon as it has every unchecked item. Long histories of
+checked-off groceries no longer require a full scan for each refresh.
+
 FLIGHT WALL 0.4.57 — COMPLETE ALEXA SHOPPING LISTS
 
 The Home Assistant companion now reads additional shopping-list pages so
