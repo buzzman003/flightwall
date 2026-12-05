@@ -1,0 +1,9 @@
+{
+  "domain": "flightwall_echo",
+  "name": "Flight Wall Echo Timer Bridge",
+  "after_dependencies": ["alexa_devices"],
+  "codeowners": [],
+  "iot_class": "local_push",
+  "integration_type": "service",
+  "version": "1.0.0"
+}

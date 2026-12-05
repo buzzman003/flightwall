@@ -1,3 +1,10 @@
+FLIGHT WALL 0.4.55 — OPTIONAL ECHO TIMER MIRROR
+
+An owner-installed Home Assistant integration can display the next named
+Alexa timer from each Echo beside Flight Wall’s existing timers. This uses
+the existing top overlay and a private local file. The separately installed
+Batocera runtime can start with Flight Wall and stop when it closes.
+
 FLIGHT WALL 0.4.54 — HURLBURT AND EGLIN EVENTS
 
 Local Events includes public family and community listings from Hurlburt

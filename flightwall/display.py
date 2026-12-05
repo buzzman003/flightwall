@@ -30,6 +30,7 @@ from .household_policy import (HOME_BRIEFING_VIEWS, build_rotation, card_visible
 from .card_preferences import card_enabled
 from .couple_photos import (LocalPhotoDeck, VIEW as COUPLE_PHOTOS,
                             display_ready as couple_photos_display_ready, eligible as couple_photos_eligible)
+from .echo_timers import EchoTimers
 from .tv_options import GROUPS, draw_options, next_value
 
 
@@ -1121,6 +1122,7 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
     logo_key, logo_started = None, 0.0
     analog_navigation = AnalogNavigation()
     couple_photos = LocalPhotoDeck(getattr(connection, "data_dir", None))
+    echo_timers = EchoTimers(getattr(connection, "data_dir", None))
     automatic, settings_open, settings_row, help_open = True, False, 0, False
     settings_group = 0
     settings_rows = GROUPS[settings_group][1]
@@ -1258,8 +1260,8 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
             current_status = fresh_household_status(status, config, wall_now, backend_available=backend_available)
             entries = build_rotation(current_status, config, wall_now)
             sleeping = is_sleeping(config, wall_now)
-            photos_permitted = (not (settings_open or help_open or sleeping)
-                                and couple_photos_display_ready(current_status, config))
+            private_display_ready = couple_photos_display_ready(current_status, config)
+            photos_permitted = not (settings_open or help_open or sleeping) and private_display_ready
             photo_day = wall_now.astimezone(ZoneInfo(config.get("timezone", "UTC"))).date() if photos_permitted else None
             if couple_photos.refresh(now, photos_permitted, photo_day,
                                      presence_eligible=couple_photos_eligible(current_status, config)):
@@ -1332,6 +1334,11 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
                 draw = ImageDraw.Draw(frame)
                 draw.rectangle((0, 233, 511, 255), fill=PANEL)
                 _text(draw, (8, 241), "GUEST MODE / MESSAGES & PRIVATE CARDS HIDDEN", AMBER, max_width=496)
+            mirrored_timers = echo_timers.visible(
+                now, wall_now, permitted=private_display_ready and not sleeping and config.get("timers_enabled") is True)
+            if mirrored_timers:
+                local_timers = state.get("timers")
+                state["timers"] = [*(local_timers if isinstance(local_timers, list) else ()), *mirrored_timers]
             timer_progress = timer_transition.value(now, bool(visible_timers(state, wall_now)))
             current_names = tuple(shopping_ticker_names(state))
             if current_names != ticker_names:

@@ -53,6 +53,8 @@ shopping/
 phone-invites/
 timers.json
 timers.lock
+echo-timer-import/
+echo-timers.json
 flight-watches.json
 flight-watches.lock
 flightaware-usage.json

@@ -1,3 +1,12 @@
+0.4.55 OPTIONAL ECHO TIMER MIRROR
+
+Check dated snapshots, stale samples, cancellation, expiry, demo and Guest
+mode. Verify on a real Echo that creation and cancellation reach the top
+overlay and that Home Assistant saves its Amazon connection across launches.
+On Batocera, confirm the private Home Assistant container and its dedicated
+Docker processes stop after the Flight Wall window exits. The local runtime
+and Amazon sign-in are separate from installing the signed release.
+
 0.4.54 HURLBURT AND EGLIN EVENTS
 
 Verify the two official public calendars independently. Check Central-time

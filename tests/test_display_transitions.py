@@ -40,7 +40,8 @@ def household_status(*, shared=False, expires=.15):
     return status
 
 
-def gui(monkeypatch, events, *, times=None, status=None, slots=SLOTS, fail_fetch=False, wall_start=NOW, gl=False):
+def gui(monkeypatch, events, *, times=None, status=None, slots=SLOTS, fail_fetch=False, wall_start=NOW,
+        gl=False, data_dir=None):
     pygame = pytest.importorskip("pygame")
     monkeypatch.setenv("SDL_VIDEODRIVER", "dummy")
     data = deepcopy(status or status_for())
@@ -49,6 +50,8 @@ def gui(monkeypatch, events, *, times=None, status=None, slots=SLOTS, fail_fetch
 
     class Connection:
         count = 0
+        def __init__(self):
+            self.data_dir = data_dir
         def status(self):
             self.count += 1
             if fail_fetch and self.count > 1:
@@ -313,6 +316,27 @@ def test_timer_and_ticker_are_live_layers_outside_the_card_reveal(monkeypatch):
         assert composites[index].crop(tile).tobytes() == expected.crop(tile).tobytes()
         assert composites[index].crop((0, 238, 512, 256)).tobytes() == expected.crop((0, 238, 512, 256)).tobytes()
     assert composites[0].crop(tile).tobytes() != composites[2].crop(tile).tobytes()
+
+
+def test_private_echo_overlay_joins_local_timers_and_hides_immediately_in_guest_mode(monkeypatch, tmp_path):
+    import json
+
+    from flightwall.echo_timers import FILE, FOLDER
+
+    pygame = pytest.importorskip("pygame")
+    end = (NOW + timedelta(minutes=3)).isoformat()
+    local = {"label": "LOCAL TIMER", "ends_at": end}
+    echo = {"id": "echo-" + "a" * 32, "label": "PASTA", "ends_at": end}
+    directory = tmp_path / FOLDER
+    directory.mkdir(mode=0o700)
+    snapshot = directory / FILE
+    snapshot.write_text(json.dumps({"schema": 1, "sampled_at": NOW.isoformat(), "timers": [echo]}))
+    snapshot.chmod(0o600)
+    original = status_for() | {"timers": [local]}
+    result = gui(monkeypatch, [[], [key(pygame, pygame.K_g)]], status=original, data_dir=tmp_path)
+    assert [box for box, _ in result.frames[0].info["timer_tiles"]] == [(159, 0, 94, 32), (258, 0, 94, 32)]
+    assert [box for box, _ in result.frames[1].info["timer_tiles"]] == [(209, 0, 94, 32)]
+    assert result.states[0]["timers"] == result.states[1]["timers"] == original["timers"] == [local]
 
 
 def test_detailed_map_is_attached_only_after_a_card_effect_ends(monkeypatch):

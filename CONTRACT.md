@@ -1,3 +1,15 @@
+## 0.4.55 Echo timer mirror
+
+The owner can separately install the local Home Assistant runtime and opt in
+to the private timer mirror. The normal Ports window starts the fixed private
+supervisor after its first healthy frame. The supervisor follows that window’s
+lifetime. Demo, previews and the background Flight Wall service do not start it.
+Read only bounded, fresh snapshots from the private exchange directory. Mirror
+the next active timer reported for each Echo with its supplied label and
+deadline. Keep imported timers out of Flight Wall’s stored timers, Alexa skill
+and maintenance routes. Removing or expiring a sample clears its tiles. The
+existing overlay size, position and Flight Wall timer completion rule apply.
+
 ## 0.4.54 base events
 
 Read family and community announcements from the public Hurlburt Field and

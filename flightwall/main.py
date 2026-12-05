@@ -556,13 +556,17 @@ def main(argv=None):
                     # of attempting to start a duplicate Runtime.
                 windowed, max_frames = getattr(args, "windowed", False), getattr(args, "frames", None)
                 foreground_stopped = threading.Event()
+                ha_process = None
+                from .ha_session import start_home_assistant, stop_home_assistant
 
                 def first_frame():
+                    nonlocal ha_process
                     mark_healthy(args.install_dir, args.data_dir, version=__version__)
                     if not windowed and max_frames is None:
                         from .window_focus import guard_foreground
                         threading.Thread(target=guard_foreground, name="flightwall-foreground", daemon=True,
                                          args=(args.install_dir, args.data_dir, foreground_stopped)).start()
+                        ha_process = start_home_assistant(args.data_dir, store.get())
 
                 try:
                     result = run_gui(connection, windowed=windowed, max_frames=max_frames, on_healthy=first_frame,
@@ -570,8 +574,11 @@ def main(argv=None):
                     emit(result)
                 finally:
                     foreground_stopped.set()
-                    if runtime:
-                        runtime.stop()
+                    try:
+                        if runtime:
+                            runtime.stop()
+                    finally:
+                        stop_home_assistant(ha_process)
         return 0
     except KeyboardInterrupt:
         return 130
