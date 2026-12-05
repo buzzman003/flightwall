@@ -55,6 +55,11 @@ timers.json
 timers.lock
 echo-timer-import/
 echo-timers.json
+echo-alerts.json
+echo-shopping.json
+echo-alert-inbox/
+shopping-mail-outbox.json
+shopping-mail-recipient.json
 flight-watches.json
 flight-watches.lock
 flightaware-usage.json

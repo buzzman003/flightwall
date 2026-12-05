@@ -113,7 +113,17 @@ farther requests wait locally without a query. Exact airline/day matching is
 required; multiple legs or further result pages are ambiguous. Schedule data
 is distinct from a fresh live position. No provider result is guaranteed.
 
-The board owns its own shopping list, separate from Amazon's native lists.
+Say "Alexa, ask Flight Wall to send the shopping list to Lisa." This queues an
+email with the current unchecked items from the native Alexa list provided by
+the private Home Assistant mirror. Alexa reports an empty or unavailable list.
+The recipient is fixed by the board owner. On Batocera, after configuring the
+household recipe email sender and recipient, run:
+  flightwall shopping-email --recipient YOUR_APPROVED_LISA_EMAIL
+Changing the household sender or recipient requires binding it again. Alexa
+accepts a request only in personal (non-guest, non-demo) use with its bridge
+enabled. The shopping list body is removed from the outbox before submission.
+
+The board also owns its own shopping list, separate from Amazon's native lists.
 After opening the skill, say shopping list; add olives; remove olives; or
 clear the shopping list. Clearing requires an explicit yes. Show shopping list
 keeps its TV ticker visible; read shopping list only reads the list. Up to 100

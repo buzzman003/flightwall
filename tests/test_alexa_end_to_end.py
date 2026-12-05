@@ -124,6 +124,10 @@ class AlexaBoardEndToEndTests(unittest.TestCase):
                     alexa.lambda_handler(event("AMAZON.YesIntent", "clear-confirm", attributes=prompt["sessionAttributes"]), None)
                     self.assertEqual(runtime.get_shopping_list()["items"], [])
 
+                    emailed = alexa.lambda_handler(event("EmailShoppingListIntent", "shopping-email"), None)
+                    self.assertIn("turned off", emailed["response"]["outputSpeech"]["text"])
+                    self.assertFalse(runtime.shopping_mail.outbox.exists())
+
                     begin = event("TrackFlightIntent", "watch-one", {"Airline": "Allegiant", "FlightNumber": "123", "Date": "2026-10-22"})
                     prompt = alexa.lambda_handler(begin, None)
                     self.assertEqual(runtime.flight_watches.list_watches(NOW), [])
@@ -139,7 +143,8 @@ class AlexaBoardEndToEndTests(unittest.TestCase):
                     self.assertFalse((data / "google-token.json").exists())
                     self.assertTrue(all(path in {"/api/v1/voice-context", "/api/v1/timers", "/api/v1/timers/cancel",
                                                 "/api/v1/flight-watches", "/api/v1/shopping-list", "/api/v1/shopping-list/add",
-                                                "/api/v1/shopping-list/show", "/api/v1/shopping-list/clear"} for _, path in paths))
+                                                "/api/v1/shopping-list/show", "/api/v1/shopping-list/clear",
+                                                "/api/v1/shopping-list/email-lisa"} for _, path in paths))
             finally:
                 runtime.stop()
 

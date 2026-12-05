@@ -1,3 +1,15 @@
+0.4.56 ALEXA GROCERIES AND ALERTS
+
+Check that ordinary Alexa grocery additions and completions reach the ticker.
+Check Guest mode and an unavailable or partial list. Verify recipient binding,
+request replay and empty-list handling with a test mail transport. Sending an
+actual household email requires a separate spoken request.
+Test a native alarm and reminder while the display and Home Assistant are
+running. Enter or controller A clears the first due alert on the TV. Availability
+depends on which upcoming notifications Amazon returns for the linked account.
+Real speech, receipt in the recipient inbox and TV appearance require a
+household test. The local companion and Alexa skill have separate deployments.
+
 0.4.55 OPTIONAL ECHO TIMER MIRROR
 
 Check dated snapshots, stale samples, cancellation, expiry, demo and Guest

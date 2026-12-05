@@ -1,3 +1,12 @@
+## 0.4.56 Alexa household lists and alerts
+
+Read only the opted-in native Alexa shopping list for the local ticker.
+The existing Flight Wall list keeps its own editing and storage. Email requires
+a fresh, complete list, an explicit voice command and the owner-configured
+recipient. Keep native items, alert labels and the destination out of public
+releases and maintenance responses. The TV may retain a due alarm or reminder
+until acknowledged locally. Acknowledging it changes only Flight Wall.
+
 ## 0.4.55 Echo timer mirror
 
 The owner can separately install the local Home Assistant runtime and opt in

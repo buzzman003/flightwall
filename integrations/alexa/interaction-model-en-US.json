@@ -410,6 +410,11 @@
           "name": "ClearShoppingListIntent",
           "samples": ["clear the shopping list", "clear my shopping list", "clear shopping list"]
         },
+          {
+            "name": "EmailShoppingListIntent",
+            "samples": ["send the shopping list to lisa", "send my shopping list to lisa", "email the shopping list to lisa",
+                        "email lisa the shopping list", "send lisa my shopping list", "send the grocery list to lisa"]
+          },
         {"name": "AMAZON.YesIntent", "samples": []},
         {"name": "AMAZON.NoIntent", "samples": []},
         {"name": "AMAZON.HelpIntent", "samples": []},

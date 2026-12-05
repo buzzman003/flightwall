@@ -20,7 +20,7 @@ from .dinner_options import DinnerOptions
 from .brief_focus import BriefFocus
 from .flight_brief_view import brief_rows
 from .commute import CommuteStore, attach_commute_plan
-from .recipe_mail import RecipeMail
+from .recipe_mail import RecipeMail, ShoppingMail
 from .household_calendar import HouseholdCalendars
 from .presence import PresenceStore
 from .messages import MessageFeeds
@@ -101,6 +101,7 @@ class Runtime:
                                       presence_getter=self.presence.snapshot)
         self.commute = CommuteStore(self.data_dir)
         self.recipe_mail = RecipeMail(data_dir, self.personal._locked, enabled=self._recipe_mail_enabled)
+        self.shopping_mail = ShoppingMail(data_dir, self.personal._locked, enabled=self._shopping_mail_enabled)
         self.timers = TimerStore(data_dir, self.config.get)
         self.flight_watches = FlightWatchStore(data_dir, self.config.get)
         self.personal_travel = PersonalTravel(data_dir, self.config.get)
@@ -896,6 +897,15 @@ class Runtime:
         config = self.config.get()
         return config.get("demo") is False and config.get("personal_enabled") is True
 
+    def _shopping_mail_enabled(self):
+        config = self.config.get()
+        return config.get("demo") is False and config.get("guest_mode") is False and config.get("alexa_enabled") is True
+
+    def email_shopping_list(self, payload):
+        from .echo_shopping import read_shopping_items
+        return {"status": self.shopping_mail.queue_list(payload.get("request_id"),
+                                                        lambda: read_shopping_items(self.data_dir))}
+
     def _run_brief_focus(self):
         while not self.stop_event.is_set():
             try:
@@ -911,11 +921,11 @@ class Runtime:
 
     def _run_recipe_mail(self):
         while not self.stop_event.is_set():
-            try:
-                if self._recipe_mail_enabled():
-                    self.recipe_mail.poll()
-            except Exception:
-                pass  # Never log addresses, credentials, or SMTP bodies.
+            for mail in (self.recipe_mail, self.shopping_mail):
+                try:
+                    mail.poll()
+                except Exception:
+                    pass  # Never log addresses, credentials, or SMTP bodies.
             self.stop_event.wait(5)
 
     def _sync_content(self):
@@ -947,6 +957,7 @@ class Runtime:
             "start_timer": self.start_timer, "cancel_timer": self.cancel_timer, "get_timers": self.get_timers,
             "create_flight_watch": self.create_flight_watch,
             "get_shopping_list": self.get_shopping_list,
+            "email_shopping_list": self.email_shopping_list,
             "add_shopping_item": lambda payload: self._shopping_edit("add", payload),
             "remove_shopping_item": lambda payload: self._shopping_edit("remove", payload),
             "clear_shopping_list": self.clear_shopping_list, "show_shopping_list": self.show_shopping_list,

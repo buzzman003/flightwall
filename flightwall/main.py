@@ -74,6 +74,8 @@ def parser():
     commands.add_parser("recipe-email-status", help="Check recipe email readiness without showing private data")
     recipe.add_argument("--sender", required=True)
     recipe.add_argument("--recipient", required=True)
+    shopping_mail = commands.add_parser("shopping-email", help="Bind Lisa's private shopping-list email recipient")
+    shopping_mail.add_argument("--recipient", required=True)
     secret = commands.add_parser("store-secret", help="Store your own optional API credential privately")
     secret.add_argument("name", choices=["flightaware", "openai", "hospitable"])
     secret.add_argument("--file", type=Path)
@@ -338,6 +340,11 @@ def main(argv=None):
                                                "app_password": password})
             private_json(store.data_dir / "recipe-mail.json", settings)
             emit({"configured": True, "note": "Future generated meal selections queue their recipe by email."})
+        elif command == "shopping-email":
+            from .recipe_mail import ShoppingMail
+            from .personal import PersonalStore
+            ShoppingMail(store.data_dir, PersonalStore(store.data_dir, store.get)._locked).bind_recipient(args.recipient)
+            emit({"configured": True})
         elif command == "recipe-email-status":
             from .personal import PersonalStore
             from .recipe_mail import RecipeMail

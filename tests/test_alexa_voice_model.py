@@ -19,6 +19,7 @@ def test_concise_voice_commands_map_to_the_expected_intents():
         "ReadHeadlinesIntent": ("read the headlines", "read today's news"),
         "ReadGuestOperationsIntent": ("guest operations", "read the check in and check out schedule"),
         "ReadHostBriefingIntent": ("host briefing", "give me the host briefing"),
+        "EmailShoppingListIntent": ("send the shopping list to lisa", "email the shopping list to lisa"),
     }
     intents = {intent["name"]: intent for intent in model["intents"]}
     for name, samples in expected.items():

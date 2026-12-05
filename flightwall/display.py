@@ -16,6 +16,7 @@ from pathlib import Path
 import random
 import socket
 import threading
+import textwrap
 import time
 import urllib.error
 import urllib.request
@@ -31,6 +32,8 @@ from .card_preferences import card_enabled
 from .couple_photos import (LocalPhotoDeck, VIEW as COUPLE_PHOTOS,
                             display_ready as couple_photos_display_ready, eligible as couple_photos_eligible)
 from .echo_timers import EchoTimers
+from .echo_alerts import EchoAlerts
+from .echo_shopping import EchoShopping
 from .tv_options import GROUPS, draw_options, next_value
 
 
@@ -962,7 +965,10 @@ def _present_frame(frame, config, size):
         if image.size != (width, height):
             image = image.resize((width, height), Image.Resampling.LANCZOS)
         output.paste(image, (x, y))
-    for value in frame.info.get("timer_tiles", [])[:5]:
+    overlays = list(frame.info.get("timer_tiles", [])[:5])
+    if "echo_alert" in frame.info:
+        overlays.append(frame.info["echo_alert"])
+    for value in overlays:
         tile = _project_layer(frame, viewport, value)
         if tile:
             image, (x, y, width, height) = tile
@@ -1090,6 +1096,26 @@ def report_display_activity(connection, view):
         pass  # Missing activity expires closed at the backend.
 
 
+def _echo_alert_tile(alert, timer_height, tz):
+    from .render import AMBER, CYAN, PANEL, WHITE, _text
+
+    _, kind, label, count, due = alert
+    lines = textwrap.wrap(label, width=70) if label.casefold() != kind.casefold() else []
+    width = 448
+    tile = Image.new("RGB", (width, 23 + 12 * len(lines)), PANEL)
+    draw = ImageDraw.Draw(tile)
+    accent = AMBER if kind == "Alarm" else CYAN
+    draw.rectangle((0, 0, width - 1, tile.height - 1), outline=accent)
+    local = due.astimezone(tz)
+    clock = local.strftime("%I:%M %p").lstrip("0")
+    _text(draw, (10, 5), f"ALEXA {kind} / {local:%b %d} {clock}", accent)
+    prompt = f"{count} PENDING / " if count > 1 else ""
+    _text(draw, (width - 10, 5), prompt + "ENTER OR A TO CLEAR", WHITE, align="right")
+    for index, line in enumerate(lines):
+        _text(draw, (10, 19 + 12 * index), line, WHITE)
+    return ((32, timer_height, width, tile.height), tile)
+
+
 def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
             initial_status=None, startup_config=None):
     import pygame
@@ -1123,6 +1149,9 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
     analog_navigation = AnalogNavigation()
     couple_photos = LocalPhotoDeck(getattr(connection, "data_dir", None))
     echo_timers = EchoTimers(getattr(connection, "data_dir", None))
+    echo_alerts = EchoAlerts(getattr(connection, "data_dir", None))
+    displayed_alert = None
+    echo_shopping = EchoShopping(getattr(connection, "data_dir", None))
     automatic, settings_open, settings_row, help_open = True, False, 0, False
     settings_group = 0
     settings_rows = GROUPS[settings_group][1]
@@ -1180,6 +1209,9 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
                 elif event.type == pygame.JOYBUTTONDOWN:
                     if event.button in {6, 8}:
                         running = False
+                    elif event.button == 0 and displayed_alert and not (settings_open or help_open or config.get("guest_mode")):
+                        echo_alerts.dismiss(displayed_alert)
+                        displayed_alert = None
                     elif event.button in {1, 2}:
                         settings_open = not settings_open
                     elif settings_open:
@@ -1204,6 +1236,9 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
                             settings_open = help_open = False
                         else:
                             running = False
+                    elif event.key == pygame.K_RETURN and displayed_alert and not (settings_open or help_open or config.get("guest_mode")):
+                        echo_alerts.dismiss(displayed_alert)
+                        displayed_alert = None
                     elif event.key == pygame.K_s:
                         settings_open = not settings_open
                     elif event.key in {pygame.K_h, pygame.K_F1}:
@@ -1340,6 +1375,9 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
                 local_timers = state.get("timers")
                 state["timers"] = [*(local_timers if isinstance(local_timers, list) else ()), *mirrored_timers]
             timer_progress = timer_transition.value(now, bool(visible_timers(state, wall_now)))
+            echo_shopping.add_to_ticker(
+                state, now, wall_now, permitted=private_display_ready and not sleeping
+                and config.get("shopping_ticker_visible") is True and config.get("shopping_ticker_enabled") is True)
             current_names = tuple(shopping_ticker_names(state))
             if current_names != ticker_names:
                 ticker_names, ticker_started_at = current_names, now
@@ -1347,6 +1385,12 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
             ticker_progress = ticker_transition.value(now, ticker_active)
             state["shopping_ticker_offset"] = max(0, now - ticker_started_at) * 12
             frame = compose_display_overlays(frame, state, wall_now, timer_progress, ticker_progress, presentation=True)
+            pending_alert = echo_alerts.visible(
+                now, wall_now, permitted=private_display_ready and not sleeping)
+            displayed_alert = pending_alert if not (settings_open or help_open or error) else None
+            if displayed_alert:
+                frame.info["echo_alert"] = _echo_alert_tile(
+                    displayed_alert, 34 if frame.info.get("timer_tiles") else 0, ZoneInfo(config.get("timezone", "UTC")))
             if not settings_open and not help_open and not sleeping and not card_transition.active:
                 display_surface = getattr(screen, "screen", None)
                 if display_surface is not None:

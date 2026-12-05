@@ -45,6 +45,16 @@ def test_optional_supervisor_uses_the_fixed_private_runner(monkeypatch, tmp_path
     assert checks[-3:] == [(directory, 0o700, True), (marker, 0o600, False), (runner, 0o700, False)]
     assert launch.call_args.args[0] == ["/usr/bin/python3", str(runner), "run", "412", "6123"]
     assert launch.call_args.kwargs["start_new_session"]
+    disabled = config | {"timers_enabled": False}
+    assert ha_session.start_home_assistant(data, disabled) is None
+    exchange = data / "echo-timer-import"
+    exchange.mkdir(parents=True)
+    assert ha_session.start_home_assistant(data, disabled) is None
+    for feature in ("shopping-enabled", "alerts-enabled"):
+        flag = exchange / feature
+        flag.touch()
+        assert ha_session.start_home_assistant(data, disabled) is process
+        flag.unlink()
 
 
 def test_stop_signals_only_the_owned_supervisor():

@@ -1,6 +1,7 @@
 """Opt-in shopping arrivals and bounded, at-most-once daily SMS dispatch.
 
-No native Alexa list access is available: Amazon retired that API in 2024.
+This module uses Flight Wall's own list. The optional Home Assistant
+reader in echo_shopping.py supplies the native Alexa list for the TV and email.
 Coordinates are used only in the current call and are never persisted. Call
 ``consume_location`` only after authenticating and accepting Lisa's phone report.
 An uncertain network outcome consumes the day's attempt; automatic retries

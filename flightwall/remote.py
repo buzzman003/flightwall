@@ -224,7 +224,7 @@ class RemoteServer:
         """HTTP-only bridge; the application validates dates and stores dedup keys."""
         operations = {"start_timer", "cancel_timer", "get_timers", "create_flight_watch",
                       "get_shopping_list", "add_shopping_item", "remove_shopping_item",
-                      "clear_shopping_list", "show_shopping_list", "select_dinner_option"}
+                      "clear_shopping_list", "show_shopping_list", "email_shopping_list", "select_dinner_option"}
         if name not in ("create_personal_item", "cancel_personal_item", "get_voice_context", "get_voice_briefing") and name not in operations:
             raise ValueError("Unknown voice operation")
         callback = self.callbacks.get(name)
@@ -243,6 +243,7 @@ class RemoteServer:
                 "remove_shopping_item": {"item", "id", "request_id", "source"},
                 "clear_shopping_list": {"confirmed", "request_id"},
                 "show_shopping_list": {"visible", "request_id"},
+                "email_shopping_list": {"request_id"},
                 "select_dinner_option": {"option", "title", "date", "generation", "request_id"},
             }[name]
             if not isinstance(payload, dict) or not payload or payload.keys() - allowed:
@@ -526,6 +527,7 @@ class RemoteServer:
                                        "/api/v1/shopping-list/add": "add_shopping_item",
                                        "/api/v1/shopping-list/remove": "remove_shopping_item",
                                        "/api/v1/shopping-list/clear": "clear_shopping_list",
+                                       "/api/v1/shopping-list/email-lisa": "email_shopping_list",
                                        "/api/v1/shopping-list/show": "show_shopping_list"}
                     if path in personal_routes:
                         if not self._auth(personal=True):

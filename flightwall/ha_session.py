@@ -21,10 +21,16 @@ def _private(path, mode, *, directory=False):
 def start_home_assistant(data_dir, config):
     """Run the fixed local supervisor after the first healthy Ports frame."""
     if (sys.platform != "linux" or os.geteuid() != 0 or Path(data_dir) != DATA_DIR
-            or config.get("demo") is not False or config.get("timers_enabled") is not True):
+            or config.get("demo") is not False):
         return None
     runner = HA_DIR / "runtime.py"
     try:
+        if config.get("timers_enabled") is not True:
+            exchange = DATA_DIR / "echo-timer-import"
+            if (exchange.resolve(strict=True) != exchange or not _private(exchange, 0o700, directory=True)
+                    or not any((exchange / name).is_file() and _private(exchange / name, 0o600)
+                               for name in ("shopping-enabled", "alerts-enabled"))):
+                return None
         if (HA_DIR.resolve(strict=True) != HA_DIR or not _private(HA_DIR, 0o700, directory=True)
                 or not _private(HA_DIR / "runtime-enabled", 0o600) or not _private(runner, 0o700)):
             return None

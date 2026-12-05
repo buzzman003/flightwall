@@ -6,13 +6,59 @@ from unittest.mock import MagicMock
 import pytest
 
 from flightwall.config import private_json
-from flightwall.recipe_mail import RecipeMail
+from flightwall.recipe_mail import RecipeMail, ShoppingMail
 
 
 SETTINGS = {"sender": "example-sender@gmail.com", "recipient": "example-recipient@example.net",
             "app_password": "syntheticonlyabc"}
 OPTION = {"number": 3, "title": "Test noodles", "minutes": 30, "servings": 8, "sides": "Broccoli",
           "ingredients": ["8 cups dry noodles"], "steps": ["Cook until tender."]}
+
+
+def test_shopping_email_delivers_the_native_snapshot_once_only_to_bound_recipient(tmp_path):
+    factory = MagicMock()
+    smtp = factory.return_value.__enter__.return_value
+    smtp.send_message.return_value = {}
+    queue = ShoppingMail(tmp_path, nullcontext, smtp_factory=factory)
+    private_json(queue.credentials, SETTINGS)
+    with pytest.raises(ValueError):
+        queue.bind_recipient("other@example.net")
+    source = MagicMock(return_value=["Olives", "Whole milk"])
+    assert queue.queue_list("request-A", source) == "not_configured"
+    queue.bind_recipient(SETTINGS["recipient"])
+    assert queue.queue_list("request-A", source) == "queued"
+    assert queue.queue_list("request-A", source) == "queued"
+    source.assert_called_once()
+    factory.assert_not_called()
+    queue.poll()
+    assert queue.queue_list("request-A", source) == "accepted"
+    queue.poll()
+    smtp.send_message.assert_called_once()
+    msg = smtp.send_message.call_args.args[0]
+    assert msg["To"] == SETTINGS["recipient"] and msg["Subject"] == "Alexa shopping list"
+    assert msg.get_content().splitlines() == ["- Olives", "- Whole milk"]
+    assert "Olives" not in queue.outbox.read_text()
+
+
+def test_shopping_email_unavailable_empty_guest_and_changed_recipient(tmp_path):
+    allow = True
+    factory = MagicMock()
+    queue = ShoppingMail(tmp_path, nullcontext, enabled=lambda: allow, smtp_factory=factory)
+    private_json(queue.credentials, SETTINGS)
+    queue.bind_recipient(SETTINGS["recipient"])
+    assert queue.queue_list("one", lambda: None) == "unavailable"
+    assert queue.queue_list("one", lambda: []) == "empty"
+    assert not queue.outbox.exists()
+    assert queue.queue_list("one", lambda: ["Apples"]) == "queued"
+    allow = False
+    assert queue.queue_list("two", lambda: ["Apples"]) == "disabled"
+    queue.poll()
+    allow = True
+    private_json(queue.credentials, {**SETTINGS, "recipient": "changed@example.net"})
+    with pytest.raises(ValueError):
+        queue.poll()
+    assert queue.queue_list("three", lambda: ["Apples"]) == "not_configured"
+    factory.assert_not_called()
 
 
 @pytest.mark.parametrize("fail", [False, True])

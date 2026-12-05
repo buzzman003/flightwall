@@ -32,7 +32,7 @@ HELP = ("You can say, start a pasta timer for five minutes, list timers, or canc
         "For an appointment, say, add a dentist appointment on Friday at nine A.M. "
         "To watch a public flight, say, track Delta flight one twenty three on Friday. "
         "Say read the headlines or guest operations for the latest briefing. "
-        "Say shopping list to show it, add olives, or remove olives. Clear shopping list asks for confirmation. "
+        "Say shopping list to show it, or email the shopping list to Lisa. "
         "I confirm appointments and flight requests before saving. For dinner instructions, say dinner help.")
 DINNER_HELP = ("Say, set dinner card to chicken teriyaki. "
                "I'll ask about sides and time.")
@@ -103,7 +103,7 @@ class BoardClient:
         if path not in ("/api/v1/voice-context", "/api/v1/voice-briefing", "/api/v1/personal-items", "/api/v1/timers",
                         "/api/v1/timers/cancel", "/api/v1/flight-watches", "/api/v1/shopping-list",
                         "/api/v1/shopping-list/add", "/api/v1/shopping-list/remove",
-                        "/api/v1/shopping-list/clear", "/api/v1/shopping-list/show",
+                        "/api/v1/shopping-list/clear", "/api/v1/shopping-list/show", "/api/v1/shopping-list/email-lisa",
                         "/api/v1/dinner-options/select") or (path == "/api/v1/voice-briefing" and payload is not None):
             raise BoardError(retryable=False)
         data = None if payload is None else json.dumps(payload, separators=(",", ":")).encode("utf-8")
@@ -237,6 +237,9 @@ class BoardClient:
 
     def shopping_list(self):
         return _shopping(self._request("/api/v1/shopping-list"))
+
+    def email_shopping_list(self, request_id):
+        return self._request("/api/v1/shopping-list/email-lisa", {"request_id": request_id}).get("status")
 
     def update_shopping(self, action, payload):
         if action not in {"add", "remove", "clear", "show"}:
@@ -1170,6 +1173,22 @@ def lambda_handler(event, lambda_context):
         client = BoardClient()
         if name in BRIEFING_INTENTS:
             return _read_briefing(client, BRIEFING_INTENTS[name])
+        if name == "EmailShoppingListIntent":
+            status = client.email_shopping_list(_request_id(request.get("requestId")))
+            replies = {
+                "queued": "I queued your Alexa shopping list for email to Lisa.",
+                "accepted": "The email service already accepted this shopping list for Lisa.",
+                "empty": "Your Alexa shopping list is empty.",
+                "unavailable": "I couldn't get a current shopping list from Alexa.",
+                "not_configured": "Lisa's shopping email needs setup on Flight Wall.",
+                "disabled": "Shopping email is turned off right now.",
+                "full": "The shopping email queue is full.",
+                "expired": "That shopping email request expired.",
+                "unconfirmed": "Flight Wall already attempted this email. Check Lisa's inbox.",
+            }
+            if status not in replies:
+                raise BoardError()
+            return _complete(replies[status])
         if name in {"ShowShoppingListIntent", "ReadShoppingListIntent", "AddShoppingItemIntent",
                     "RemoveShoppingItemIntent", "ClearShoppingListIntent"}:
             return _shopping_dialog(client, name, values, pending, request)

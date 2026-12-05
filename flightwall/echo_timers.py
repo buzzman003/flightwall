@@ -37,18 +37,19 @@ def _private(info):
     return os.name != "posix" or (info.st_uid == os.geteuid() and not info.st_mode & 0o077)
 
 
-def _read_snapshot(directory):
+def read_private_exchange(directory, filename, max_bytes):
+    """Read one bounded root-private regular file from the local HA mount."""
     directory_info = directory.lstat()
     if not stat.S_ISDIR(directory_info.st_mode) or not _private(directory_info):
         raise ValueError("Echo timer directory is not private")
-    path = directory / FILE
+    path = directory / filename
     flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
     if os.open in os.supports_dir_fd:
         parent = os.open(directory, flags | os.O_DIRECTORY)
         try:
             if not os.path.samestat(directory_info, os.fstat(parent)):
                 raise ValueError("Echo timer directory changed during read")
-            descriptor = os.open(FILE, flags, dir_fd=parent)
+            descriptor = os.open(filename, flags, dir_fd=parent)
         finally:
             os.close(parent)
     else:
@@ -58,12 +59,16 @@ def _read_snapshot(directory):
     with os.fdopen(descriptor, "rb") as stream:
         info = os.fstat(stream.fileno())
         if (not stat.S_ISREG(info.st_mode) or not _private(info)
-                or info.st_nlink != 1 or not 0 < info.st_size <= MAX_BYTES):
+                or info.st_nlink != 1 or not 0 < info.st_size <= max_bytes):
             raise ValueError("Echo timer snapshot is not a private bounded file")
-        raw = stream.read(MAX_BYTES + 1)
+        raw = stream.read(max_bytes + 1)
         if len(raw) != info.st_size or os.fstat(stream.fileno()).st_mtime_ns != info.st_mtime_ns:
             raise ValueError("Echo timer snapshot changed during read")
-    sample = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_fields)
+    return json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_fields)
+
+
+def _read_snapshot(directory):
+    sample = read_private_exchange(directory, FILE, MAX_BYTES)
     if (not isinstance(sample, dict) or set(sample) != {"schema", "sampled_at", "timers"}
             or type(sample["schema"]) is not int or sample["schema"] != 1
             or not isinstance(sample["timers"], list) or len(sample["timers"]) > MAX_ROWS):

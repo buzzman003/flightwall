@@ -1,3 +1,12 @@
+FLIGHT WALL 0.4.56 — ALEXA GROCERIES, REMINDERS AND ALARMS
+
+The native Alexa shopping list can scroll across the bottom of the TV.
+With shopping email set up, say “Alexa, ask Flight Wall to send the shopping
+list to Lisa.” Only unchecked items from a fresh, complete Alexa list are sent.
+Due Echo alarms and reminders appear on the TV. Press Enter or controller A
+to clear the displayed alert. The Echo keeps its own alarm controls.
+These features use the separately installed Home Assistant companion.
+
 FLIGHT WALL 0.4.55 — OPTIONAL ECHO TIMER MIRROR
 
 An owner-installed Home Assistant integration can display the next named

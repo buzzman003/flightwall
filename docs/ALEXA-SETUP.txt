@@ -43,6 +43,14 @@ cards. A card set to HIDE in S options is still saved for later. After 5 PM,
 today's menu shows NO SNACKS; tomorrow's preview does not invent that state.
 Native "add to shopping list" and regular Echo timers stay in Alexa's own
 system; a custom skill cannot read them simply because consent was given.
+With the optional Home Assistant Alexa Devices bridge enabled, say
+"Alexa, add olives to my shopping list." Unchecked items from Amazon's
+built-in shopping list scroll along the bottom of the physical Flight Wall.
+The adapter refreshes about once a minute and follows shopping list change
+events while Flight Wall runs. The TV option "Shopping ticker" hides it.
+The existing Flight Wall list can share the ticker; edits in the skill
+continue to apply to that separate list. The fixed-recipient email command
+uses only a fresh, complete native shopping list.
 
 DINNER COMMAND UPDATE (0.4.1)
 

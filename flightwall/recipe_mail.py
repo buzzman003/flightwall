@@ -30,6 +30,8 @@ def validate_mail_settings(settings):
 
 
 class RecipeMail:
+    max_outbox_bytes = _MAX_OUTBOX_BYTES
+
     def __init__(self, data_dir, lock, *, enabled=lambda: True, smtp_factory=smtplib.SMTP_SSL):
         self.directory = Path(data_dir)
         self.credentials = self.directory / "recipe-mail.json"
@@ -54,7 +56,7 @@ class RecipeMail:
 
     def _rows(self, now):
         try:
-            rows = self._read(self.outbox, _MAX_OUTBOX_BYTES)
+            rows = self._read(self.outbox, self.max_outbox_bytes)
         except FileNotFoundError:
             return {}, False
         if not isinstance(rows, dict) or len(rows) > _MAX_ROWS:
@@ -167,3 +169,55 @@ class RecipeMail:
         except OSError:
             self.next_connection = time.monotonic() + 60
             raise
+
+
+class ShoppingMail(RecipeMail):
+    """Deliver a fresh, complete Alexa list to the locally bound recipient."""
+
+    # Each list has up to 100 256-character items, plus bullets and newlines.
+    max_outbox_bytes = _MAX_ROWS * (12 * 26000 + 2500)
+
+    def __init__(self, data_dir, lock, **kwargs):
+        super().__init__(data_dir, lock, **kwargs)
+        self.outbox = self.directory / "shopping-mail-outbox.json"
+        self.binding_file = self.directory / "shopping-mail-recipient.json"
+
+    def bind_recipient(self, recipient):
+        settings = super()._config()
+        if recipient.casefold() != settings["recipient"].casefold():
+            raise ValueError("The recipient must match the configured household email recipient")
+        private_json(self.binding_file, {"binding": self._binding(settings)})
+
+    def _config(self):
+        settings = super()._config()
+        if self._read(self.binding_file, 1024) != {"binding": self._binding(settings)}:
+            raise ValueError("The shopping email recipient needs local setup")
+        return settings
+
+    def queue_list(self, request_id, read_items):
+        if not isinstance(request_id, str) or not re.fullmatch(r"[!-~]{1,512}", request_id):
+            raise ValueError("Invalid shopping email request identifier")
+        if not self.enabled():
+            return "disabled"
+        try:
+            settings = self._config()
+        except (OSError, ValueError, TypeError, KeyError):
+            return "not_configured"
+        binding = self._binding(settings)
+        key = hashlib.sha256(("shopping-email|" + binding + "|" + request_id).encode()).hexdigest()
+        now = datetime.now(timezone.utc)
+        with self.lock():
+            rows, _ = self._rows(now)
+            if key in rows:
+                return rows[key]["status"]
+            items = read_items()
+            if items is None:
+                return "unavailable"
+            if not items:
+                return "empty"
+            if len(rows) >= _MAX_ROWS:
+                return "full"
+            rows[key] = {"binding": binding, "created_at": now.isoformat(), "status": "queued",
+                         "subject": "Alexa shopping list", "body": "\n".join("- " + item for item in items)}
+            private_json(self.outbox, rows)
+        return "queued"

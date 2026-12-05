@@ -347,6 +347,15 @@ class HouseholdVoiceTests(unittest.TestCase):
         self.assertEqual(self.board.items, [])
         self.assertEqual(self.board.shopping_updates[-1], ("clear", {"request_id": "clear", "confirmed": True}))
 
+    def test_email_shopping_list_only_forwards_request_id_and_reports_queue_state(self):
+        with patch.object(self.board, "email_shopping_list", create=True, return_value="queued") as send:
+            response = self.call("EmailShoppingListIntent", request_id="synthetic-email")
+            send.assert_called_once_with("synthetic-email")
+            self.assertIn("queued", speech(response))
+            self.assertIn("Lisa", speech(response))
+            send.return_value = "unavailable"
+            self.assertIn("couldn't get a current shopping list", speech(self.call("EmailShoppingListIntent")))
+
     def test_uncertain_shopping_write_retries_same_request_without_duplicate(self):
         self.board.fail_after_shopping = True
         retry = self.call("AddShoppingItemIntent", {"Item": "olives"})

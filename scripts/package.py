@@ -34,8 +34,10 @@ def main():
                 shutil.copy2(previous, history / name)
     prefix = f"flightwall-batocera-{version}"
     installer = output / f"{prefix}.tar.gz"
-    private_dirs = {"__pycache__", "couple-photos"}
+    private_dirs = {"__pycache__", "couple-photos", "echo-timer-import", "echo-alert-inbox"}
     private_files = {"visit-activity.json", "guest-ops-snapshot.json", "host-checkin.json", "hospitable.key"}
+    private_files.update({"echo-timers.json", "echo-shopping.json", "echo-alerts.json",
+                          "shopping-mail-outbox.json", "shopping-mail-recipient.json"})
     # Audit the frozen tree once, then preserve every runtime file verbatim.
     _source_files(release)
 
