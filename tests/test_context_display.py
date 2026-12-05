@@ -90,7 +90,7 @@ def test_context_layer_keeps_its_box_and_resolution_when_ticker_visibility_chang
         box, image = frame.info["geographic_patch"]
         assert box == ((14, 56, 297, 149) if view == "operating_map" else (14, 56, 484, 169))
         assert 512 < image.width <= 2048 and 256 < image.height <= 1024
-        assert set(frame.info) == {"geographic_patch"}
+        assert set(frame.info) == ({"geographic_patch", "shopping_scroll"} if visible else {"geographic_patch"})
         sizes.append(image.size)
     assert sizes[0] == sizes[1]
 
