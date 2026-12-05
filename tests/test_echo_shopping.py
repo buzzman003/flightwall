@@ -10,8 +10,62 @@ from flightwall.render import shopping_ticker_names
 from integrations.home_assistant.custom_components.flightwall_echo import shopping
 
 
-def row(name, status="ACTIVE"):
-    return SimpleNamespace(name=name, status=status, version=1)
+def row(item_id, name, status="ACTIVE"):
+    return {"itemId": item_id, "itemName": name, "itemStatus": status}
+
+
+def paged_api(*pages):
+    calls = []
+
+    async def fetch(*, method, path, query, input_data):
+        assert method == "POST" and query == {"limit": 100}
+        calls.append((path, input_data))
+        page = pages[len(calls) - 1]
+        if isinstance(page, Exception):
+            raise page
+        return page
+
+    async def decode(response, label):
+        return response
+
+    handler = SimpleNamespace(_call_lists_api=fetch, _http_wrapper=SimpleNamespace(response_to_json=decode))
+    return SimpleNamespace(_todo_handler=handler), calls
+
+
+def test_full_page_with_no_continuation_is_complete():
+    api, _ = paged_api({"itemInfoList": [row(str(i), f"Thing {i}") for i in range(100)]})
+    names, complete = asyncio.run(shopping._read_items(api, "default"))
+    assert complete and len(names) == 100
+
+
+def test_read_all_pages_even_through_checked_history_and_keep_distinct_identities():
+    first = [row("a", "Peas")] + [row(str(i), "unused", "COMPLETE") for i in range(99)]
+    api, calls = paged_api({"itemInfoList": first, "nextToken": "page-2"},
+                           {"itemInfoList": [row("old", "unused", "COMPLETE")], "nextToken": "page-3"},
+                           {"itemInfoList": [row("a", "Peas"), row("b", "Peas"), row("c", "Green\nbeans")]})
+    assert asyncio.run(shopping._read_items(api, "default")) == (["Peas", "Peas", "Green beans"], True)
+    assert [body for _, body in calls] == [{}, {"nextToken": "page-2"}, {"nextToken": "page-3"}]
+    assert all(path == "default/items/fetch" for path, _ in calls)
+
+
+def test_repeated_cursor_and_exhausted_read_budget_never_authorize_email(monkeypatch):
+    page = {"itemInfoList": [row("a", "Peas")], "nextToken": "again"}
+    api, _ = paged_api(page, page)
+    assert asyncio.run(shopping._read_items(api, "default")) == (["Peas"], False)
+    monkeypatch.setattr(shopping, "_MAX_PAGES", 1)
+    api, _ = paged_api(page)
+    assert asyncio.run(shopping._read_items(api, "default")) == (["Peas"], False)
+
+
+@pytest.mark.parametrize("bad", [
+    {}, {"itemInfoList": [], "failures": ["error"]}, {"itemInfoList": [], "nextToken": 0},
+    {"itemInfoList": [row("a", "edited")]}, {"itemInfoList": [row("unknown", "x", "OTHER")]},
+    {"itemInfoList": [{"itemName": "Missing ID", "itemStatus": "ACTIVE"}]},
+])
+def test_reject_invalid_or_inconsistent_page(bad):
+    api, _ = paged_api({"itemInfoList": [row("a", "Peas")], "nextToken": "second"}, bad)
+    with pytest.raises(ValueError):
+        asyncio.run(shopping._read_items(api, "default"))
 
 
 def test_project_only_unchecked_names_and_decline_partial_email(tmp_path):
@@ -22,7 +76,9 @@ def test_project_only_unchecked_names_and_decline_partial_email(tmp_path):
     marker.touch(mode=0o600)
     path = exchange / FILE
     path.touch(mode=0o600)
-    payload = shopping._project({"private1": row("Green\nbeans"), "private2": row("Milk", "COMPLETE")}, now)
+    api, _ = paged_api({"itemInfoList": [row("private1", "Green\nbeans"), row("private2", "Milk", "COMPLETE")]})
+    names, complete = asyncio.run(shopping._read_items(api, "default"))
+    payload = {"schema": 1, "sampled_at": now.isoformat(), "complete": complete, "items": names}
     assert payload == {"schema": 1, "sampled_at": now.isoformat(), "complete": True, "items": ["Green beans"]}
     path.write_text(json.dumps(payload))
     assert read_shopping_items(tmp_path) == ["Green beans"]
@@ -36,8 +92,10 @@ def test_project_only_unchecked_names_and_decline_partial_email(tmp_path):
     private = {"shopping_list": {"items": []}}
     mirror.add_to_ticker(private, 0.1, now, permitted=False)
     assert not shopping_ticker_names(private)
-    full = {str(i): row("Thing " + str(i)) for i in range(100)}
-    partial = shopping._project(full, now)
+    full = [row(str(i), "Thing " + str(i)) for i in range(100)]
+    api, _ = paged_api({"itemInfoList": full, "nextToken": "more"}, {"itemInfoList": [row("101", "Peas")]})
+    names, complete = asyncio.run(shopping._read_items(api, "default"))
+    partial = payload | {"items": names, "complete": complete}
     assert not partial["complete"]
     path.write_text(json.dumps(partial))
     assert read_shopping_items(tmp_path) is None
@@ -52,7 +110,7 @@ def test_project_only_unchecked_names_and_decline_partial_email(tmp_path):
 
 
 def test_only_default_shopping_type_is_requested_and_errors_clear_snapshot(monkeypatch, tmp_path):
-    calls, writes, clears = [], [], []
+    writes, clears = [], []
     monkeypatch.setattr(shopping, "_enabled", lambda path: True)
     monkeypatch.setattr(shopping, "_CHECK", .001)
     monkeypatch.setattr(shopping, "_REFRESH", .01)
@@ -60,17 +118,12 @@ def test_only_default_shopping_type_is_requested_and_errors_clear_snapshot(monke
     source = [SimpleNamespace(id=id_, list_type=t) for id_, t in (
         ("todo", "TODO"), ("private", "CUSTOM"), ("default", "SHOP"))]
 
-    async def read(list_id):
-        calls.append(list_id)
-        if len(calls) > 1:
-            raise OSError("fixture")
-        return {"secret": row("Peas")}
-
     async def executor(f, *args):
         return f(*args)
 
-    coordinator = SimpleNamespace(api=SimpleNamespace(todo_lists=source, get_todo_list_items=read),
-                                  todo_list_items={}, last_update_success=True)
+    api, calls = paged_api({"itemInfoList": [row("secret", "Peas")]}, OSError("fixture"))
+    api.todo_lists = source
+    coordinator = SimpleNamespace(api=api, todo_list_items={}, last_update_success=True)
     entries = [SimpleNamespace(runtime_data=coordinator)]
     hass = SimpleNamespace(config_entries=SimpleNamespace(async_loaded_entries=lambda name: entries),
                            async_add_executor_job=executor)
@@ -87,6 +140,6 @@ def test_only_default_shopping_type_is_requested_and_errors_clear_snapshot(monke
                 await worker
 
     asyncio.run(asyncio.wait_for(test(), timeout=7))
-    assert calls == ["default", "default"]
+    assert calls == [("default/items/fetch", {}), ("default/items/fetch", {})]
     assert len(writes) == 1 and writes[0]["items"] == ["Peas"]
     assert clears == [False, False, True]

@@ -1,3 +1,10 @@
+0.4.57 SHOPPING LIST PAGES
+
+Check the live list's item count and completeness after installing the matching
+Home Assistant companion. A household with a long list history can have active
+groceries on later pages. Ignore duplicate item IDs and withhold email when a
+page is missing or the provider repeats its continuation token.
+
 0.4.56 ALEXA GROCERIES AND ALERTS
 
 Check that ordinary Alexa grocery additions and completions reach the ticker.

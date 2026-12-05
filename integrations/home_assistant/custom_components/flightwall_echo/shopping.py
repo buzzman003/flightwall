@@ -4,6 +4,8 @@ import asyncio
 from collections.abc import Mapping
 from contextlib import suppress
 from datetime import datetime, timezone
+from hashlib import sha256
+from http import HTTPMethod
 import os
 import stat
 import unicodedata
@@ -12,7 +14,9 @@ import unicodedata
 _REFRESH = 60
 _CHECK = 2
 _MIN_READ_INTERVAL = 5
-_SOURCE_LIMIT = 100  # aioamazondevices 18.0.4 get_list_items default page size
+_PAGE_SIZE = 100
+_MAX_PAGES = 24
+_MAX_ITEMS = 100
 
 
 def _enabled(directory):
@@ -24,25 +28,66 @@ def _enabled(directory):
             and not info.st_mode & 0o077 and info.st_size == 0)
 
 
-def _project(rows, now):
-    if not isinstance(rows, Mapping):
-        raise ValueError("Incomplete shopping list")
+def _active_name(row):
+    if row.get("itemStatus") == "COMPLETE":
+        return None
+    name = row.get("itemName")
+    if row.get("itemStatus") != "ACTIVE" or not isinstance(name, str):
+        raise ValueError("Unknown shopping item")
+    name = " ".join("".join(" " if unicodedata.category(c).startswith("C") else c
+                            for c in name).split())
+    if not name:
+        raise ValueError("Missing shopping item")
+    return name
+
+
+async def _read_items(api, list_id):
+    # aioamazondevices 18.0.4's public get_todo_list_items drops nextToken.
+    # Use its existing authenticated read transport for the same v2 endpoint.
+    handler = api._todo_handler
+    seen_items = {}
+    seen_cursors = set()
     names = []
-    complete = len(rows) < _SOURCE_LIMIT
-    for row in rows.values():
-        if row.status == "COMPLETE":
-            continue
-        if row.status != "ACTIVE" or not isinstance(row.name, str):
-            raise ValueError("Unknown shopping item")
-        name = " ".join("".join(" " if unicodedata.category(c).startswith("C") else c
-                                for c in row.name).split())
-        if not name:
-            raise ValueError("Missing shopping item")
-        if len(name) > 256 or len(names) >= _SOURCE_LIMIT:
-            complete = False
-        if len(names) < _SOURCE_LIMIT:
-            names.append(name[:256])
-    return {"schema": 1, "sampled_at": now.isoformat(), "complete": complete, "items": names}
+    token = None
+    for _ in range(_MAX_PAGES):
+        response = await handler._call_lists_api(
+            method=HTTPMethod.POST, path=f"{list_id}/items/fetch",
+            query={"limit": _PAGE_SIZE}, input_data={"nextToken": token} if token else {},
+        )
+        page = await handler._http_wrapper.response_to_json(response, "(todo)ItemsFetch")
+        if not isinstance(page, Mapping) or page.get("failures") or not isinstance(page.get("itemInfoList"), list):
+            raise ValueError("Incomplete shopping page")
+        rows = page["itemInfoList"]
+        if len(rows) > _PAGE_SIZE:
+            raise ValueError("Unexpected shopping page size")
+        for row in rows:
+            item_id = row.get("itemId") if isinstance(row, Mapping) else None
+            if not isinstance(item_id, str) or not item_id:
+                raise ValueError("Missing shopping item ID")
+            key = sha256(item_id.encode()).digest()
+            name = _active_name(row)
+            if key in seen_items:
+                if seen_items[key] != name:
+                    # The same item changed between pages. Retry on the next read.
+                    raise ValueError("Shopping list changed during read")
+                continue
+            seen_items[key] = name
+            if name is not None:
+                if len(names) == _MAX_ITEMS:
+                    return names, False
+                names.append(name[:256])
+                if len(name) > 256:
+                    return names, False
+        token = page.get("nextToken")
+        if token is None or token == "":
+            return names, True
+        if not isinstance(token, str) or len(token) > 16384:
+            raise ValueError("Invalid shopping continuation")
+        fingerprint = sha256(token.encode()).digest()
+        if fingerprint in seen_cursors:
+            return names, False
+        seen_cursors.add(fingerprint)
+    return names, False
 
 
 async def mirror_shopping(hass, sink):
@@ -72,12 +117,13 @@ async def mirror_shopping(hass, sink):
                         previous = revision
                         retry_after = tick + _MIN_READ_INTERVAL
                         next_read = tick + _REFRESH
-                        async with asyncio.timeout(20):
-                            rows = await coordinator.api.get_todo_list_items(list_id)
+                        async with asyncio.timeout(40):
+                            names, complete = await _read_items(coordinator.api, list_id)
                         active = hass.config_entries.async_loaded_entries("alexa_devices")
                         if len(active) != 1 or active[0].runtime_data is not coordinator:
                             raise ValueError("Alexa account changed")
-                        payload = _project(rows, datetime.now(timezone.utc))
+                        payload = {"schema": 1, "sampled_at": datetime.now(timezone.utc).isoformat(),
+                                   "complete": complete, "items": names}
                         await hass.async_add_executor_job(sink.publish, payload)
                         published = True
                 else:

@@ -1,3 +1,8 @@
+FLIGHT WALL 0.4.57 — COMPLETE ALEXA SHOPPING LISTS
+
+The Home Assistant companion now reads additional shopping-list pages so
+older checked-off groceries cannot hide active items from the ticker or email.
+
 FLIGHT WALL 0.4.56 — ALEXA GROCERIES, REMINDERS AND ALARMS
 
 The native Alexa shopping list can scroll across the bottom of the TV.
