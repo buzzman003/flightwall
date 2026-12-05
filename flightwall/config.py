@@ -77,7 +77,7 @@ DEFAULTS = {
     "custody_outlook_enabled": True, "custody_outlook_days": 10, "flight_preview_days": 5,
     "planned_trip_days": "[]", "family_travel_plan": "{}",
     "local_visits_enabled": True, "shopping_ticker_enabled": True,
-    "shopping_ticker_visible": True, "shopping_enabled": False,
+    "shopping_ticker_visible": True, "shopping_ticker_paged": False, "shopping_enabled": False,
     "shopping_lisa_opt_in": False, "shopping_list_source": "flightwall",
     "shopping_stores": "[]",
 }
@@ -92,7 +92,7 @@ REMOTE_SETTINGS = frozenset({
     "guest_mode", "flight_focus_seconds", "flight_window_before_minutes", "flight_window_after_minutes",
     "flight_focus_only",
     "display_scale_mode", "display_fill_enabled", "timers_enabled", "custody_outlook_enabled", "custody_outlook_days", "flight_preview_days",
-    "local_visits_enabled", "shopping_ticker_enabled", "shopping_ticker_visible",
+    "local_visits_enabled", "shopping_ticker_enabled", "shopping_ticker_visible", "shopping_ticker_paged",
 })
 PUBLIC_FIELDS = (REMOTE_SETTINGS - {"home_latitude", "home_longitude"}) | {
     "demo", "calendar_name", "flightaware_enabled", "updates_enabled", "presence_enabled",

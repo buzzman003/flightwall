@@ -302,6 +302,20 @@ class ShoppingTickerTests(unittest.TestCase):
                 right = 497 - columns * 8 - 27
                 self.assertEqual(ImageChops.difference(with_ticker, without).getbbox(), (15, 244, right, 255))
 
+    def test_pages_hold_then_advance_without_scrolling(self):
+        names = ("X" * 60, "Y" * 60, "Z" * 60)
+        state = {"shopping_ticker_paged": True, "shopping_list": {"items": [{"name": name} for name in names]}}
+        source = Image.new("RGB", (512, 256))
+        def frame_at(seconds):
+            return render.compose_display_overlays(
+                source, state | {"shopping_ticker_offset": seconds * 12}, NOW, presentation=True)
+        first, next_page = frame_at(0), frame_at(5)
+        self.assertNotIn("shopping_scroll", first.info)
+        self.assertEqual(first.tobytes(), frame_at(4.99).tobytes())
+        self.assertEqual(next_page.tobytes(), frame_at(9.99).tobytes())
+        self.assertNotEqual(first.tobytes(), next_page.tobytes())
+        self.assertEqual(first.tobytes(), frame_at(15).tobytes())
+
     def test_ticker_is_persistent_across_views_and_does_not_bypass_privacy(self):
         base = render.demo_snapshot(NOW) | self.state
         expected = render._shopping_ticker(["MILK", "EGGS"], 0, 483).tobytes()

@@ -24,7 +24,8 @@ from zoneinfo import ZoneInfo
 
 from PIL import Image, ImageDraw
 
-from .render import compose_display_overlays, render_frame, shopping_ticker_names, visible_timers
+from .render import (PANEL, SHOPPING_PIXELS_PER_SECOND, SHOPPING_TEXT_X, SHOPPING_TICKER_TOP, _text,
+                     compose_display_overlays, render_frame, shopping_ticker_names, visible_timers)
 from .feeds import parse_time
 from .household_policy import (HOME_BRIEFING_VIEWS, build_rotation, card_visible, filter_personal_items,
                                home_briefing_sections, household_context)
@@ -910,6 +911,38 @@ def _project_layer(frame, viewport, value, max_size=(2048, 1024)):
         return None
 
 
+@lru_cache(maxsize=128)
+def _shopping_glyph(char, stride, height, led, gap):
+    glyph = Image.new("RGB", (6, 11), PANEL)
+    _text(ImageDraw.Draw(glyph), (0, 2), char)
+    return _render_led(glyph, {"led_effect": led, "dot_gap": gap}, (stride, height))
+
+
+def _present_shopping_scroll(output, frame, config):
+    scroll = frame.info.get("shopping_scroll")
+    if scroll is None:
+        return
+    right, cycle, offset = scroll
+    scale_x, scale_y = output.width / frame.width, output.height / frame.height
+    left = round((15 + SHOPPING_TEXT_X) * scale_x)
+    top = round(SHOPPING_TICKER_TOP * scale_y)
+    width = round(right * scale_x) - left
+    height = round((SHOPPING_TICKER_TOP + 11) * scale_y) - top
+    if width <= 0 or height <= 0:
+        return
+    stride = max(1, round(6 * scale_x))
+    # Move by physical pixels, keeping the shape and spacing of each dot fixed.
+    step = int(offset * stride / 6) % (len(cycle) * stride)
+    index, shift = divmod(step, stride)
+    led, gap = config.get("led_effect", True), config.get("dot_gap", .22)
+    strip = Image.new("RGB", (width, height), PANEL)
+    for x in range(-shift, width, stride):
+        glyph = _shopping_glyph(cycle[index], stride, height, led, gap)
+        strip.paste(glyph, (x, 0))
+        index = (index + 1) % len(cycle)
+    output.paste(strip, (left, top))
+
+
 def _present_frame(frame, config, size):
     """Use the same direct pixel path for the card, ticker and timer."""
     viewport = (0, 0, *size)
@@ -950,6 +983,7 @@ def _present_frame(frame, config, size):
         if tile:
             image, (x, y, width, height) = tile
             output.paste(_render_led(image, config, (width, height)), (x, y))
+    _present_shopping_scroll(output, frame, config)
     brightness = config.get("brightness", .7)
     return output if brightness == 1 else output.point([int(value * brightness) for value in range(256)] * 3)
 
@@ -1359,7 +1393,8 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
             current_names = tuple(shopping_ticker_names(state))
             if current_names != ticker_names:
                 ticker_names, ticker_started_at = current_names, now
-            state["shopping_ticker_offset"] = max(0, now - ticker_started_at) * 12
+            state["shopping_ticker_paged"] = config.get("shopping_ticker_paged", False)
+            state["shopping_ticker_offset"] = max(0, now - ticker_started_at) * SHOPPING_PIXELS_PER_SECOND
             frame = compose_display_overlays(frame, state, wall_now, timer_progress, presentation=True)
             pending_alert = echo_alerts.visible(
                 now, wall_now, permitted=private_display_ready and not sleeping)
@@ -1402,8 +1437,11 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
             animated_radar = (state.get("view") == "national_radar"
                               and card_enabled("national_radar", config)
                               and isinstance(state.get("national_radar", {}).get("animation"), dict))
-            clock.tick((30 if screen.gl else 12) if transitioning or current_names else
-                       (12 if screen.gl or animated_radar or logo_sweep else 8 if weather_motion else 4))
+            if current_names and not state["shopping_ticker_paged"]:
+                clock.tick(30 if screen.gl else 24)
+            else:
+                clock.tick((30 if screen.gl else 12) if transitioning else
+                           (12 if screen.gl or animated_radar or logo_sweep else 8 if weather_motion else 4))
     finally:
         if max_frames is None and activity_view != "other":
             report_display_activity(connection, "other")

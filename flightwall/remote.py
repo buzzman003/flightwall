@@ -52,7 +52,7 @@ SETTING_TYPES = {
     "custody_outlook_enabled": "boolean", "custody_outlook_days": "integer",
     "flight_preview_days": "integer",
     "local_visits_enabled": "boolean", "shopping_ticker_enabled": "boolean",
-    "shopping_ticker_visible": "boolean",
+    "shopping_ticker_visible": "boolean", "shopping_ticker_paged": "boolean",
 }
 _SECRET_KEYS = re.compile(r"(token|secret|password|credential|api.?key|private.?key)", re.I)
 _PKCE = re.compile(r"^[A-Za-z0-9._~-]{43,128}$")

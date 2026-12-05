@@ -6,7 +6,8 @@ RADIUS_PRESETS = (2.5, 5, 10, 25, 50, 100)
 RADAR_SCOPES = ('national', 'southeast', 'local', 'hyperlocal')
 GROUPS = (
     ('DISPLAY', ('brightness', 'dot_gap', 'display_scale_mode', 'rotation_seconds',
-                 'led_effect', 'motion_effects', 'sleep_enabled', 'shopping_ticker_visible', 'display_fill_enabled')),
+                 'led_effect', 'motion_effects', 'sleep_enabled', 'shopping_ticker_visible',
+                 'shopping_ticker_paged', 'display_fill_enabled')),
     ('CARDS', tuple(CARD_LABELS)),
     ('MAPS', ('nearby_radius_miles', 'national_radar_scope', 'national_radar_flight_only')),
     ('TIMING', tuple('timing:' + name for name in TIMING_LABELS)),
@@ -15,7 +16,8 @@ LABELS = {
     'brightness': 'Brightness', 'dot_gap': 'Dot spacing',
     'display_scale_mode': 'Display fit', 'display_fill_enabled': 'Fill TV screen', 'rotation_seconds': 'Card seconds',
     'led_effect': 'LED effect', 'motion_effects': 'Motion effects', 'sleep_enabled': 'Sleep schedule',
-    'shopping_ticker_visible': 'Shopping ticker', 'nearby_radius_miles': 'Aircraft radius',
+    'shopping_ticker_visible': 'Shopping ticker', 'shopping_ticker_paged': 'Ticker motion',
+    'nearby_radius_miles': 'Aircraft radius',
     'national_radar_scope': 'Radar area', 'national_radar_flight_only': 'Radar schedule',
     **CARD_LABELS,
     **{'timing:' + name: label for name, label in TIMING_LABELS.items()},
@@ -58,7 +60,7 @@ def next_value(config, name, direction):
         return _choice(config.get(name, 'national'), RADAR_SCOPES, direction)
     if name == 'display_scale_mode':
         return 'integer' if config.get(name, 'fit') == 'fit' else 'fit'
-    if name == 'display_fill_enabled':
+    if name in {'display_fill_enabled', 'shopping_ticker_paged'}:
         return not config.get(name, False)
     step, low, high = {'brightness': (.05, .05, 1), 'dot_gap': (.05, 0, .65),
                        'rotation_seconds': (1, 3, 300)}[name]
@@ -72,6 +74,8 @@ def value_label(config, name):
         return f'{seconds} SEC' if seconds else 'GLOBAL'
     if name in CARD_LABELS:
         return 'SHOW' if value is True else 'HIDE'
+    if name == 'shopping_ticker_paged':
+        return 'PAGES' if config.get(name, False) else 'SCROLL'
     if name == 'nearby_radius_miles':
         return f'{nearby_radius(config):g} MI'
     if name == 'national_radar_scope':

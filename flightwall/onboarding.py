@@ -43,7 +43,7 @@ WIZARD_SETTINGS = frozenset({
     "brief_focus_enabled", "card_seconds",
     "hotel_details_enabled",
     "display_scale_mode", "display_fill_enabled", "timers_enabled", "custody_outlook_enabled", "custody_outlook_days", "flight_preview_days",
-    "local_visits_enabled", "shopping_ticker_enabled", "shopping_ticker_visible",
+    "local_visits_enabled", "shopping_ticker_enabled", "shopping_ticker_visible", "shopping_ticker_paged",
     "weather_enabled", "nearby_radius_miles",
     "dinner_options_enabled", "dinner_options_monthly_limit_usd", "dinner_options_servings",
     "dinner_options_max_minutes", "dinner_options_preferences",

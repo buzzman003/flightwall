@@ -22,6 +22,9 @@ from .time_format import format_leave_clock, format_time
 
 BASE_SIZE = (512, 256)
 SHOPPING_TICKER_TOP = 244
+SHOPPING_TEXT_X = 60
+SHOPPING_PAGE_SECONDS = 5
+SHOPPING_PIXELS_PER_SECOND = 12
 ASSETS = Path(__file__).resolve().parent.parent / "assets" / "maps"
 BG = (3, 9, 13)
 PANEL = (7, 17, 23)
@@ -1730,28 +1733,53 @@ def _overlay_progress(value, active):
         return float(bool(active))
 
 
-def _shopping_ticker(names, offset, width):
+@lru_cache(maxsize=16)
+def _shopping_panel(width):
     ticker = Image.new("RGB", (width, 11), PANEL)
     draw = ImageDraw.Draw(ticker)
     _text(draw, (3, 2), "SHOPPING", GREEN)
     draw.line((54, 1, 54, 9), fill=LINE)
-    # Draw just the characters currently crossing the viewport, not the entire
-    # list every frame. The repeated separator makes the wrap continuous.
-    cycle = "   /   ".join(names) + "   /   "
+    return ticker
+
+
+def _shopping_offset(offset):
     try:
         offset = float(offset)
-        offset = offset if math.isfinite(offset) else 0.0
+        return offset if math.isfinite(offset) else 0.0
     except (ValueError, TypeError):
-        offset = 0.0
+        return 0.0
+
+
+def _shopping_cycle(names):
+    return "   /   ".join(names) + "   /   "
+
+
+def _shopping_ticker(names, offset, width):
+    ticker = _shopping_panel(width).copy()
+    cycle = _shopping_cycle(names)
+    offset = _shopping_offset(offset)
     pixels = int(offset) % (len(cycle) * 6)
     index, partial = divmod(pixels, 6)
-    scroll_left = 60
-    scroll_width = width - scroll_left - 2
+    scroll_width = width - SHOPPING_TEXT_X - 2
     viewport = Image.new("RGB", (scroll_width, ticker.height), PANEL)
     letters = "".join(cycle[(index + i) % len(cycle)] for i in range((scroll_width + 11) // 6))
     _text(ImageDraw.Draw(viewport), (-partial, 2), letters, WHITE)
-    ticker.paste(viewport, (scroll_left, 0))
+    ticker.paste(viewport, (SHOPPING_TEXT_X, 0))
     return ticker
+
+
+@lru_cache(maxsize=2)
+def _shopping_pages(names, columns):
+    pages, line = [], ""
+    for name in names:
+        for part in textwrap.wrap(name, columns, break_on_hyphens=False):
+            combined = line + " / " + part if line else part
+            if len(combined) > columns:
+                pages.append(line)
+                line = part
+            else:
+                line = combined
+    return (*pages, line)
 
 
 def _timer_tiles(timers, progress):
@@ -1792,7 +1820,18 @@ def compose_display_overlays(image, state, now, timer_progress=None, *, presenta
     if names:
         position = _deck_position(state)
         right = position[2] - 27 if position else 498
-        ticker = _shopping_ticker(names, state.get("shopping_ticker_offset", 0), right - 15)
+        width = right - 15
+        offset = state.get("shopping_ticker_offset", 0)
+        if state.get("shopping_ticker_paged") is True:
+            ticker = _shopping_panel(width).copy()
+            pages = _shopping_pages(tuple(names), (width - SHOPPING_TEXT_X - 2) // 6)
+            page = int(_shopping_offset(offset) // (SHOPPING_PAGE_SECONDS * SHOPPING_PIXELS_PER_SECOND))
+            _text(ImageDraw.Draw(ticker), (SHOPPING_TEXT_X, 2), pages[page % len(pages)], WHITE)
+        elif presentation:
+            ticker = _shopping_panel(width)
+            output.info["shopping_scroll"] = (right - 2, _shopping_cycle(names), _shopping_offset(offset))
+        else:
+            ticker = _shopping_ticker(names, offset, width)
         output.paste(ticker, (15, SHOPPING_TICKER_TOP))
     return output
 
@@ -1814,6 +1853,7 @@ def render_frame(state, config, size=BASE_SIZE):
     state = dict(state)
     state["display_timezone"] = config.get("timezone", "UTC")
     state.setdefault("demo", bool(config.get("demo", False)))
+    state.setdefault("shopping_ticker_paged", config.get("shopping_ticker_paged", False))
     now = _dt(state.get("now")) or datetime.now(timezone.utc)
     tz = _tz(config)
     flights = _flights(state, config, now)

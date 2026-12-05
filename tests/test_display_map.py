@@ -47,7 +47,7 @@ def test_map_geometry_is_independent_of_the_shopping_ticker_and_never_exports_th
         assert image.width > 512 and image.height > 256
         assert image.width <= 2048 and image.height <= 1024
         assert "home_latitude" not in str(frame.info.keys())
-        assert set(frame.info) == {"geographic_patch"}
+        assert set(frame.info) == ({"geographic_patch", "shopping_scroll"} if visible else {"geographic_patch"})
 
 
 def test_demo_disabled_feed_and_other_views_have_no_nearby_map():

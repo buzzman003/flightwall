@@ -1,3 +1,9 @@
+FLIGHT WALL 0.4.60 — SMOOTHER SHOPPING TICKER
+
+The ticker text advances one output pixel at a time at the existing scroll
+speed. Settings → Display → Ticker motion switches between Scroll and Pages.
+Pages holds each group of groceries for five seconds.
+
 FLIGHT WALL 0.4.59 — SHOPPING IN THE CARD FOOTER
 
 The shopping ticker scrolls beside the rotation countdown without reducing the

@@ -1,3 +1,10 @@
+0.4.60 SMOOTHER SHOPPING TICKER
+
+Check at 1920×1080 and 3840×2160 that intermediate native-pixel scroll
+positions keep the text crisp and all other board pixels unchanged. Check
+the full wrap, off and Guest settings, software fallback, and the five-second
+static pages. Subjective playback smoothness depends on the TV and renderer.
+
 0.4.59 SHOPPING FOOTER AND TV FILL
 
 Check a live ticker beside both single-row and paged rotation markers.

@@ -79,6 +79,30 @@ class PresentationTests(unittest.TestCase):
         config["sleep_start"] = config["sleep_end"]
         self.assertFalse(is_sleeping(config))
 
+    def test_ticker_moves_one_screen_pixel_before_a_logical_dot_elapses(self):
+        from PIL import ImageChops
+        from flightwall.display import _present_frame
+        from flightwall.render import compose_display_overlays
+
+        source = Image.new("RGB", (512, 256))
+        state = {"shopping_list": {"items": [{"name": "Milk"}]}}
+        config = {"led_effect": True, "brightness": 1, "dot_gap": .2}
+        now = datetime(2026, 10, 31, 18, tzinfo=timezone.utc)
+        frames = []
+        for offset in (0, .3, .6, 22 * 6):
+            composed = compose_display_overlays(
+                source, state | {"shopping_ticker_offset": offset}, now, presentation=True)
+            frames.append(_present_frame(composed, config, (1920, 1080)))
+        left, top, right, bottom = 281, 1029, 1860, 1076
+        for first, second in zip(frames[:2], frames[1:3]):
+            self.assertEqual(first.crop((left + 1, top, right, bottom)).tobytes(),
+                             second.crop((left, top, right - 1, bottom)).tobytes())
+            bounds = ImageChops.difference(first, second).getbbox()
+            self.assertIsNotNone(bounds)
+            self.assertGreaterEqual(bounds[0], left)
+            self.assertGreaterEqual(bounds[1], top)
+        self.assertEqual(frames[0].tobytes(), frames[3].tobytes())
+
 
 @unittest.skipUnless(importlib.util.find_spec("pygame"), "pygame is optional for renderer-only tests")
 class GuiInputTests(unittest.TestCase):
