@@ -1,3 +1,17 @@
+0.4.64 CAMERA GROUPS, CARD TIMING AND VERIFIED FLIGHT CHANGES
+
+Check that the previous camera index remains readable, schema 3 offers the
+latest clip in each same-camera burst, and A toggles the full list. Check
+Page Up, Page Down, thumbnails and V through the existing local companion.
+Cross-network HomeBase playback needs a separate test after relocation.
+Check paused rotation when the guest and family calendar limits expire,
+including a late app launch and an evening with actual guest movements.
+The tested mini PC exposes HDMI connection state without reliable TV power
+state, so the time limit is based on Flight Wall uptime.
+Test Home Today ordering and flight change badges with mocked provider
+responses. Verify that cancellations and stale observations remain distinct,
+exact times come from the provider, and email contents stay local.
+
 0.4.63 ROLLING CAMERA EVENTS AND HOME TODAY
 
 Test the first and last rows of the rolling window, daylight-saving changes,

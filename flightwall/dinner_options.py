@@ -25,7 +25,7 @@ from zoneinfo import ZoneInfo
 
 from PIL import Image
 
-from .config import private_json
+from .config import DINNER_MAX_MONTHLY_LIMIT_USD, private_json
 from .household_policy import both_adults_away
 from .personal import PersonalError, PersonalStore, dinner_meal_date
 
@@ -256,7 +256,7 @@ class DinnerOptions:
         if isinstance(limit, bool):
             raise ValueError("Invalid meal budget")
         limit = Decimal(str(limit))
-        if not limit.is_finite() or not 0 <= limit <= 3:
+        if not limit.is_finite() or not 0 <= limit <= DINNER_MAX_MONTHLY_LIMIT_USD:
             raise ValueError("Invalid meal budget")
         return config, zone, servings, minutes, preferences, int(limit * 100)
 

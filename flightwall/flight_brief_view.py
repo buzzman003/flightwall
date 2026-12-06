@@ -11,6 +11,8 @@ PHASE_LABELS = {
 AIRPORT_LABELS = {"ground_stop": "GROUND STOP", "ground_delay": "GROUND DELAY",
                   "arrival_delay": "ARRIVAL DELAY", "departure_delay": "DEPARTURE DELAY"}
 EVENT_LABELS = {"out": "GATE OUT", "off": "TAKEOFF", "on": "LANDING", "in": "GATE IN"}
+MILESTONES = {"taxi_out": ("gate_out", "out"), "airborne": ("takeoff", "off"),
+              "taxi_in": ("landing", "on"), "at_gate": ("gate_in", "in")}
 
 
 def brief_rows(context, config):
@@ -48,14 +50,38 @@ def brief_rows(context, config):
         rows.append(("leave_time", "VPS / LEAVE HOME BY", detail, True))
     if visit.get("scheduled_departure_at"):
         rows.append(("vps_departure", "VPS / NEXT DEPARTURE", "SCHEDULE / " + clock(visit["scheduled_departure_at"]), False))
+    provider = context.get("provider") or {}
+    updates = provider.get("updates", {})
+    if estimate := updates.get("estimated_in"):
+        delta = estimate["delta_minutes"]
+        timing = "LATER" if delta > 0 else "EARLIER"
+        rows.append(("arrival_estimate_change", f"GATE ETA / {round(abs(delta))} MIN {timing}",
+                     "FLIGHTAWARE ESTIMATED / " + clock(estimate["at"]), False))
+    for field, label in (("gate_origin", "DEPARTURE GATE"), ("gate_destination", "ARRIVAL GATE")):
+        if change := updates.get(field):
+            rows.append(("gate_change", f"{label} / {change['from']} > {change['to']}",
+                         "FLIGHTAWARE ASSIGNMENT / CHECK AIRLINE", False))
+    milestone, latest_event = MILESTONES.get(phase, (None, None))
+    milestone_at = provider.get("events", {}).get(milestone)
+    milestone_shown = False
     for direction in ("arrival", "departure"):
-        update = (context.get("provider") or {}).get(direction) or {}
+        update = provider.get(direction) or {}
+        if estimate and update.get("basis") == "estimated" and update.get("event") == "in":
+            continue
         delta = update.get("delta_minutes")
         if delta is not None and abs(delta) >= 10:
             timing = "LATE" if delta > 0 else "EARLY"
             label = f"{EVENT_LABELS[update['event']]} / {round(abs(delta))} MIN {timing}"
             source = f"FLIGHTAWARE {update['basis'].upper()} / " + clock(update["at"])
-            rows.append((direction + "_change", label, source, False))
+            latest = update["basis"] == "actual" and update["event"] == latest_event and update["at"] == milestone_at
+            milestone_shown = milestone_shown or latest
+            rows.append((direction + "_change", label, source, latest))
+        elif (direction == "arrival" and phase in {"airborne", "taxi_in"}
+              and update.get("basis") == "estimated"):
+            label = f"ESTIMATED {EVENT_LABELS[update['event']]}"
+            rows.append(("arrival_estimate", label, "FLIGHTAWARE / " + clock(update["at"]), False))
+    if milestone_at and not milestone_shown:
+        rows.append(("flight_milestone", EVENT_LABELS[latest_event], "FLIGHTAWARE ACTUAL / " + clock(milestone_at), True))
     for advisory in context["airport_advisories"]:
         if advisory["kind"] != "ground_stop":
             label = f"{advisory['airport']} {AIRPORT_LABELS[advisory['kind']]}"

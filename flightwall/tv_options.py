@@ -10,13 +10,14 @@ GROUPS = (
                  'shopping_ticker_paged', 'display_fill_enabled')),
     ('CARDS', tuple(CARD_LABELS)),
     ('MAPS', ('nearby_radius_miles', 'national_radar_scope', 'national_radar_flight_only')),
-    ('TIMING', tuple('timing:' + name for name in TIMING_LABELS)),
+    ('TIMING', ('static_card_hours', *('timing:' + name for name in TIMING_LABELS))),
 )
 LABELS = {
     'brightness': 'Brightness', 'dot_gap': 'Dot spacing',
     'display_scale_mode': 'Display fit', 'display_fill_enabled': 'Fill TV screen', 'rotation_seconds': 'Card seconds',
     'led_effect': 'LED effect', 'motion_effects': 'Motion effects', 'sleep_enabled': 'Sleep schedule',
     'shopping_ticker_visible': 'Shopping ticker', 'shopping_ticker_paged': 'Ticker motion',
+    'static_card_hours': 'Guest and calendar hours',
     'nearby_radius_miles': 'Aircraft radius',
     'national_radar_scope': 'Radar area', 'national_radar_flight_only': 'Radar schedule',
     **CARD_LABELS,
@@ -42,6 +43,8 @@ def _choice(value, values, direction):
 
 def next_value(config, name, direction):
     direction = 1 if direction >= 0 else -1
+    if name == 'static_card_hours':
+        return _choice(config.get(name, 0), tuple(range(9)), direction)
     if name.startswith('timing:') and name[7:] in TIMING_LABELS:
         values = json.loads(config.get('card_seconds', '{}'))
         key = name[7:]
@@ -69,6 +72,9 @@ def next_value(config, name, direction):
 
 def value_label(config, name):
     value = config.get(name, True)
+    if name == 'static_card_hours':
+        hours = config.get(name, 0)
+        return f'{hours} H AFTER START' if hours else 'ALWAYS'
     if name.startswith('timing:'):
         seconds = json.loads(config.get('card_seconds', '{}')).get(name[7:])
         return f'{seconds} SEC' if seconds else 'GLOBAL'

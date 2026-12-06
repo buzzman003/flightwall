@@ -1,3 +1,14 @@
+FLIGHT WALL 0.4.64 — CAMERA GROUPS, CARD TIMING AND FLIGHT CHANGES
+
+Camera Highlights groups person events from the same camera within a short
+burst. Press A to switch between groups and all events. Selecting a clip and
+pressing V still plays it. The grouping uses local event times.
+Settings → Timing → Guest and calendar hours can hide routine hosting and
+family calendar cards after an adjustable number of hours from launch. The
+evening Host Brief can still show tomorrow’s actual arrivals and departures.
+Home Today can use OpenAI to prioritize verified action categories. Flight
+Brief can show confirmed operating changes. The dinner budget supports $5.
+
 FLIGHT WALL 0.4.63 — RECENT CAMERA EVENTS AND HOME TODAY
 
 Camera Highlights shows the most recent Person recordings from the last 48

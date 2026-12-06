@@ -18,6 +18,7 @@ TIME_FIELDS = tuple(kind + "_" + event for event in ("out", "off", "on", "in") f
 _RFC3339 = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})")
 _NEARBY_AIRPORT = re.compile(r"(?=[A-Z0-9]*[A-Z])[A-Z0-9]{3,4}")
 _US_REGISTRATION = re.compile(r"N[1-9](?:[0-9]{0,4}|[0-9]{0,3}[A-HJ-NP-Z]|[0-9]{0,2}[A-HJ-NP-Z]{2})")
+_GATE = re.compile(r"(?=[A-Z0-9-]*[0-9])[A-Z0-9]{1,6}(?:-[A-Z0-9]{1,2})?")
 
 
 def _nearby_airport(airport):
@@ -171,7 +172,48 @@ def _clock_group(times, events):
                           else "on_time" if delta == 0 else "unknown"}
 
 
-def normalize_operating_status(item, selected, now):
+def provider_gate(value):
+    """A short provider gate label, with no terminal guessing."""
+    if isinstance(value, str) and len(value) <= 12:
+        value = value.strip().upper()
+        if _GATE.fullmatch(value):
+            return value
+    return None
+
+
+def _operating_changes(current, previous, now):
+    if (not isinstance(previous, dict) or previous.get("status") != "fresh"
+            or previous.get("source") != SOURCE or not previous.get("provider_flight_id")
+            or any(previous.get(key) != current.get(key)
+                   for key in ("provider_flight_id", "flight_id", "number", "origin", "destination"))
+            or any(row.get("diverted") is True or row.get("cancelled") is True
+                   or row.get("phase") in {"blocked", "tracking_ended", "at_gate"} for row in (previous, current))):
+        return {}
+    try:
+        age = (now - stamp(previous["fetched_at"])).total_seconds()
+    except (KeyError, ValueError, TypeError, OverflowError):
+        return {}
+    if not 0 < age <= MAX_STATUS_AGE:
+        return {}
+    changes = {}
+    for field in ("gate_origin", "gate_destination"):
+        if field == "gate_origin" and current["phase"] != "scheduled":
+            continue
+        before, after = provider_gate(previous.get(field)), current.get(field)
+        if before and after and before != after:
+            changes[field] = {"from": before, "to": after}
+    previous_times = previous.get("times")
+    try:
+        before = stamp(previous_times.get("estimated_in")) if isinstance(previous_times, dict) else None
+        after = stamp(current["times"].get("estimated_in"))
+        if before and after > now and abs(after - before) >= timedelta(minutes=10):
+            changes["estimated_in"] = {"previous_at": before.isoformat(), "at": after.isoformat()}
+    except (ValueError, TypeError, OverflowError):
+        pass
+    return changes
+
+
+def normalize_operating_status(item, selected, now, *, previous=None):
     """Project only verified timestamps and booleans from one matched object."""
     start = stamp(selected["start"])
     now = now.astimezone(UTC)
@@ -194,11 +236,17 @@ def normalize_operating_status(item, selected, now):
     phase = ("blocked" if blocked else "tracking_ended" if cancelled else "at_gate" if times.get("actual_in") else
              "landed" if times.get("actual_on") else "airborne" if times.get("actual_off") else
              "departed_gate" if times.get("actual_out") else "scheduled")
-    return {"status": "fresh", "flight_id": selected["id"], "provider_flight_id": item["fa_flight_id"],
-            "number": selected["number"], "origin": selected["origin"], "destination": selected["destination"],
-            "source": SOURCE, "fetched_at": now.isoformat(), "times": times,
-            "departure": _clock_group(times, ("out", "off")), "arrival": _clock_group(times, ("in", "on")),
-            "cancelled": cancelled, "diverted": diverted, "phase": phase}
+    result = {"status": "fresh", "flight_id": selected["id"], "provider_flight_id": item["fa_flight_id"],
+              "number": selected["number"], "origin": selected["origin"], "destination": selected["destination"],
+              "source": SOURCE, "fetched_at": now.isoformat(), "times": times,
+              "departure": _clock_group(times, ("out", "off")), "arrival": _clock_group(times, ("in", "on")),
+              "cancelled": cancelled, "diverted": diverted, "phase": phase}
+    for field in ("gate_origin", "gate_destination"):
+        if gate := provider_gate(item.get(field)):
+            result[field] = gate
+    if changes := _operating_changes(result, previous, now):
+        result["changes"] = changes
+    return result
 
 
 def fresh_status(status, now, backend_available=True):

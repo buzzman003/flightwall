@@ -47,6 +47,7 @@ REQUEST_AGE = timedelta(seconds=25)
 INDEX_AGE = timedelta(minutes=15)
 HIGHLIGHT_WINDOW = timedelta(hours=48)
 RECORDING_SETTLE = timedelta(seconds=30)
+ACTIVITY_BURST = timedelta(minutes=2)
 
 
 def _moment(value):
@@ -140,6 +141,18 @@ def _match(camera, camera_name, row, now, zone, tags):
             return _SeenClip(keys[0], camera_name, stamp.astimezone(UTC), station, row,
                              (stamp - start).total_seconds())
     return None
+
+
+def _activity_rows(clips):
+    """Flag the newest clip in each short, same-camera burst without matching people."""
+    newest_by_camera = {}
+    for clip in clips:
+        camera = clip.station.serial, clip.row.device_sn
+        newest = newest_by_camera.get(camera)
+        highlight = newest is None or newest - clip.at >= ACTIVITY_BURST
+        if highlight:
+            newest_by_camera[camera] = clip.at
+        yield {"id": clip.id, "camera": clip.camera, "at": clip.at.isoformat(), "highlight": highlight}
 
 
 @dataclass(frozen=True)
@@ -545,8 +558,7 @@ class _Broker:
         clips = sorted((clip for clip in verified.values() if _in_window(clip.at, now)),
                        key=lambda clip: (clip.at, clip.id), reverse=True)[:MAX_EVENTS]
         payload = {
-            "schema": 2, "sampled_at": now.isoformat(),
-            "events": [{"id": clip.id, "camera": clip.camera, "at": clip.at.isoformat()} for clip in clips],
+            "schema": 3, "sampled_at": now.isoformat(), "events": list(_activity_rows(clips)),
         }
         await self.hass.async_add_executor_job(self.exchange.write, "index.json", payload)
         self.sampled = now

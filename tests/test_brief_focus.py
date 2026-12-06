@@ -5,9 +5,9 @@ from unittest.mock import patch
 
 from PIL import Image, ImageDraw
 
-from flightwall.brief_focus import BriefFocus, _parse
+from flightwall.brief_focus import BriefFocus, HomeActionFocus, _parse
 from flightwall.display import entry_render_state
-from flightwall.flight_brief_view import render_brief
+from flightwall.flight_brief_view import brief_rows, render_brief
 from flightwall.flight_context import build_flight_context
 from flightwall.household_policy import build_rotation
 from test_flight_context import CONFIG, NOW, state
@@ -87,6 +87,42 @@ def test_parse_rejects_refusal_and_unavailable_choices():
     response = _response("weather")
     response["output"][0]["content"][0]["type"] = "refusal"
     assert _parse(response, codes) is None
+
+
+def test_home_priority_only_sends_opaque_categories_when_phone_is_home(tmp_path):
+    config = {"home_action_focus_enabled": True, "home_actions_enabled": True, "presence_enabled": True,
+              "demo": False, "guest_mode": False}
+    presence = {"chris": {"state": "unknown", "stale": True}}
+    focus = HomeActionFocus(tmp_path, lambda: config, nullcontext, lambda: "example-key",
+                            presence_getter=lambda: presence)
+    codes = ("inbox_a", "upcoming_appointment", "A private email subject")
+    day = "2026-11-04"
+    with patch("flightwall.brief_focus.request_json", return_value=_response("upcoming_appointment")) as call:
+        focus.poll(codes, day)
+        call.assert_not_called()
+        presence["chris"] = {"state": "home", "stale": False}
+        focus.poll(codes, day)
+        focus.poll(codes, day)
+        call.assert_called_once()
+        payload = call.call_args.args[-1]
+        assert json.loads(payload["input"]) == {"available_categories": ["inbox_a", "upcoming_appointment"]}
+        assert payload["store"] is False
+        assert focus.selection(codes, day) == "upcoming_appointment"
+        assert focus.selection(("inbox_a", "guest_question"), day) is None
+
+
+def test_brief_adds_verified_milestone_and_current_gate_estimate():
+    config = CONFIG | {"timezone": "America/Chicago", "guest_mode": False}
+    status = state(actual_off="2026-11-04T21:58:00Z", estimated_in="2026-11-04T23:12:00Z",
+                   scheduled_in="2026-11-04T23:10:00Z")
+    context = build_flight_context(status, config, NOW)
+    rows = brief_rows(context, config)
+    assert ("flight_milestone", "TAKEOFF", "FLIGHTAWARE ACTUAL / Wed 11/04 3:58 PM CST", True) in rows
+    assert ("arrival_estimate", "ESTIMATED GATE IN", "FLIGHTAWARE / Wed 11/04 5:12 PM CST", False) in rows
+    expired_estimate = brief_rows(build_flight_context(status, config, NOW + timedelta(minutes=13)), config)
+    assert not any(code == "arrival_estimate" for code, *_ in expired_estimate)
+    outdated_feed = brief_rows(build_flight_context(status, config, NOW + timedelta(minutes=16)), config)
+    assert not any(code == "flight_milestone" for code, *_ in outdated_feed)
 
 
 def test_rotation_renders_verified_sources_and_preserves_critical_row_priority():

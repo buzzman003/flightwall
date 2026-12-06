@@ -130,8 +130,29 @@ def test_archive_scan_includes_today_and_sorts_latest_forty_eight_hours(monkeypa
     assert pages[0]["day"] == NOW.astimezone(ZONE).date()
     name, snapshot = snapshots[0]
     assert name == "index.json"
-    assert set(snapshot) == {"schema", "sampled_at", "events"} and snapshot["schema"] == 2
+    assert set(snapshot) == {"schema", "sampled_at", "events"} and snapshot["schema"] == 3
     assert [row["at"] for row in snapshot["events"]] == [latest.isoformat(), oldest.isoformat()]
+    assert all(row["highlight"] is True for row in snapshot["events"])
+
+
+def test_camera_activity_bursts_keep_every_row_and_do_not_chain_or_mix_cameras():
+    events = [
+        ("latest", 0, "A"),
+        ("second camera", 30, "B"),
+        ("short gap", 90, "A"),
+        ("window boundary", 120, "A"),
+        ("same burst", 170, "A"),
+        ("new burst", 300, "A"),
+    ]
+    clips = [
+        Value(id=label, at=NOW - timedelta(seconds=elapsed), station=CAMERA.station,
+              row=Value(device_sn=serial), camera="Same camera label")
+        for label, elapsed, serial in events
+    ]
+    rows = list(highlights._activity_rows(clips))
+    assert [row["id"] for row in rows] == [clip.id for clip in clips]
+    assert all(set(row) == {"id", "camera", "at", "highlight"} for row in rows)
+    assert [row["highlight"] for row in rows] == [True, True, False, True, False, True]
 
 
 def test_playback_request_requires_fresh_id_and_nonce():

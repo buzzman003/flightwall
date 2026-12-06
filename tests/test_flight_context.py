@@ -1,6 +1,7 @@
 from datetime import datetime, timedelta, timezone
 
 from flightwall.flight_alerts import normalize_operating_status
+from flightwall.flight_brief_view import brief_rows
 from flightwall.flight_context import build_flight_context
 
 
@@ -56,6 +57,27 @@ def test_stale_or_mismatched_provider_cannot_project_phase_or_event():
     assert build_flight_context(fixture | {"backend_available": False}, CONFIG, NOW) is None
     assert build_flight_context(fixture | {"snapshot": {"demo": False, "flights": []}}, CONFIG, NOW) is None
     assert build_flight_context(fixture, CONFIG | {"demo": True}, NOW) is None
+
+
+def test_flight_brief_compares_only_two_fresh_polls_for_the_same_provider_leg():
+    config = CONFIG | {"timezone": "America/Chicago"}
+    previous = normalize_operating_status(
+        {"fa_flight_id": "fictional-id", "gate_origin": "B12", "gate_destination": "A2",
+         "estimated_in": "2026-11-04T23:10:00Z"}, FLIGHT, NOW - timedelta(minutes=4))
+    raw = {"fa_flight_id": "fictional-id", "gate_origin": "B14", "gate_destination": "A3",
+           "estimated_in": "2026-11-04T23:25:00Z"}
+    update = normalize_operating_status(raw, FLIGHT, NOW, previous=previous)
+    context = build_flight_context(state(current=update), config, NOW)
+    titles = [title for _, title, _, _ in brief_rows(context, config)]
+    assert {"GATE ETA / 15 MIN LATER", "ARRIVAL GATE / A2 > A3", "DEPARTURE GATE / B12 > B14"} <= set(titles)
+    assert "fictional-id" not in repr(context)
+    assert build_flight_context(state(current=update), config, NOW + timedelta(minutes=6))["provider"] is None
+
+    for changed in (previous | {"provider_flight_id": "another-instance"},
+                    previous | {"fetched_at": (NOW - timedelta(minutes=6)).isoformat()}):
+        assert "changes" not in normalize_operating_status(raw, FLIGHT, NOW, previous=changed)
+    no_change = raw | {"gate_origin": "B12", "gate_destination": "not a gate", "estimated_in": "2026-11-04T23:15:00Z"}
+    assert "changes" not in normalize_operating_status(no_change, FLIGHT, NOW, previous=previous)
 
 
 def test_vps_note_stays_distinct_and_requires_consent_and_unique_association():

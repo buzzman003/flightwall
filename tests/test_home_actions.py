@@ -3,7 +3,7 @@ import json
 
 from flightwall.config import DEFAULTS, validate
 from flightwall.display import entry_render_state, fresh_household_status, transition_signature
-from flightwall.home_actions import action_rows, appointment_count, visible_actions
+from flightwall.home_actions import action_rows, appointment_count, focus_candidates, visible_actions
 
 
 NOW = datetime(2026, 12, 1, 18, tzinfo=timezone.utc)
@@ -60,6 +60,25 @@ def test_home_appointments_filters_to_selected_timed_entries_within_six_hours():
     terms = validate("home_action_event_terms", ["Court appointment"])
     assert appointment_count(rows, terms, NOW.isoformat(), NOW) == (2, expected_expiry)
     assert appointment_count(rows, terms, (NOW - timedelta(minutes=30)).isoformat(), NOW) is None
+
+
+def test_home_focus_preserves_urgent_rows_and_revalidates_guest_summary_consent():
+    status = fixture()
+    config = CONFIG | {"home_action_focus_enabled": True}
+    candidates = focus_candidates(status, config, NOW)
+    assert candidates == ["awaiting_verification", "guest_question", "inbox_a"]
+    status["home_action_focus"] = {"candidates": candidates, "focus": "inbox_a"}
+    rows = visible_actions(status, config, NOW)
+    assert [row["label"] for row in rows][:2] == ["1 DIRECT BOOKING TO REVIEW", "2 LEGAL EMAILS TO REVIEW"]
+
+    guest_row = next(row for row in status["home_actions"] if row["kind"] == "guest_reply")
+    guest_row.update(summary="Driveway gate will not open.", action="investigate", topic=None)
+    rows = visible_actions(status, config, NOW)
+    assert rows[1]["detail"] == "CHECK REPORTED ISSUE"
+    config |= {"guest_message_summaries_enabled": True, "guest_message_text_ai_enabled": True}
+    assert visible_actions(status, config, NOW)[1]["detail"] == "DRIVEWAY GATE WILL NOT OPEN."
+    assert visible_actions(status, config | {"guest_mode": True}, NOW) == []
+    assert visible_actions(status | {"backend_available": False}, config, NOW) == []
 
 
 def test_sender_config_projects_exact_addresses_to_the_same_format_as_the_existing_file():

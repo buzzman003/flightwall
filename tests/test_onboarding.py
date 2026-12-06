@@ -94,6 +94,16 @@ class OnboardingTests(unittest.TestCase):
         self.assertEqual(self.call("/setup/settings", {"settings": {"brief_focus_enabled": False}}).status, 200)
         self.assertFalse(self.config.get()["brief_focus_enabled"])
 
+    def test_home_focus_rejects_missing_or_wrong_owner_consent(self):
+        self.login()
+        body = {"settings": {"home_action_focus_enabled": True}}
+        for approval in ({}, self.consent("lisa")):
+            self.assertEqual(self.call("/setup/settings", body | approval).status, 400)
+        self.assertEqual(self.call("/setup/settings", body | self.consent("chris")).status, 200)
+        self.assertTrue(self.config.get()["home_action_focus_enabled"])
+        self.assertFalse(self.config.get()["home_actions_enabled"])
+        self.assertFalse(self.config.get()["brief_focus_enabled"])
+
     def test_private_checklist_requires_administrator_chris_consent_and_csrf(self):
         from flightwall.chris_agenda import ChrisAgenda
         agenda = ChrisAgenda(self.data, self.config.get, lambda: None)
@@ -127,7 +137,10 @@ class OnboardingTests(unittest.TestCase):
         self.assertTrue(actual['dinner_options_enabled'])
         for name in ('openai_enabled', 'inspiration_enabled', 'lisa_private_enabled', 'lisa_gmail_enabled'):
             self.assertFalse(actual[name])
-        rejected = self.call('/setup/settings', {"settings": {"dinner_options_monthly_limit_usd": 4}})
+        expanded = self.call('/setup/settings', {"settings": {"dinner_options_monthly_limit_usd": 5}})
+        self.assertEqual(expanded.status, 200)
+        self.assertEqual(self.config.get()['dinner_options_monthly_limit_usd'], 5)
+        rejected = self.call('/setup/settings', {"settings": {"dinner_options_monthly_limit_usd": 5.01}})
         self.assertEqual(rejected.status, 400)
 
     def test_phone_recipe_read_requires_an_authenticated_setup_session(self):

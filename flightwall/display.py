@@ -1175,6 +1175,7 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
     settings_group = 0
     settings_rows = GROUPS[settings_group][1]
     last_fetch, frames = time.monotonic(), 0
+    display_started_at = last_fetch
     activity_view, last_activity = "other", last_fetch
     last_agenda_ids, last_agenda_report = (), float("-inf")
     clock = pygame.time.Clock()
@@ -1288,7 +1289,8 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
                     elif settings_open and event.key in {pygame.K_LEFT, pygame.K_RIGHT, pygame.K_RETURN}:
                         change_setting(-1 if event.key == pygame.K_LEFT else 1)
                     elif (camera_card_active and not (settings_open or help_open)
-                          and event.key in {pygame.K_UP, pygame.K_DOWN, pygame.K_PAGEUP, pygame.K_PAGEDOWN, pygame.K_v}):
+                          and event.key in {pygame.K_UP, pygame.K_DOWN, pygame.K_PAGEUP, pygame.K_PAGEDOWN,
+                                            pygame.K_v, pygame.K_a}):
                         camera_actions.append(event.key)
                     elif event.key in {pygame.K_LEFT, pygame.K_RIGHT}:
                         (cursor.advance if event.key == pygame.K_RIGHT else cursor.retreat)(entries, time.monotonic())
@@ -1318,7 +1320,9 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
                 last_fetch = now
             wall_now = datetime.now(timezone.utc)
             current_status = fresh_household_status(status, config, wall_now, backend_available=backend_available)
-            entries = build_rotation(current_status, config, wall_now)
+            static_hours = config.get("static_card_hours", 0)
+            entries = build_rotation(current_status, config, wall_now,
+                                     static_cards_open=not static_hours or now - display_started_at < static_hours * 3600)
             sleeping = is_sleeping(config, wall_now)
             private_display_ready = couple_photos_display_ready(current_status, config)
             photos_permitted = not (settings_open or help_open or sleeping) and private_display_ready
@@ -1337,7 +1341,9 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
                     if action == pygame.K_v:
                         highlights.toggle_playback(now, wall_now)
                     else:
-                        if action in {pygame.K_PAGEUP, pygame.K_PAGEDOWN}:
+                        if action == pygame.K_a:
+                            highlights.toggle_all(wall_now)
+                        elif action in {pygame.K_PAGEUP, pygame.K_PAGEDOWN}:
                             highlights.move_page(1 if action == pygame.K_PAGEDOWN else -1)
                         else:
                             highlights.move(1 if action == pygame.K_DOWN else -1)

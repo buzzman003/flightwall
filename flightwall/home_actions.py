@@ -5,7 +5,7 @@ from datetime import timedelta
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from .feeds import parse_time
-from .guest_message_brief import actionable_message_brief, message_action_detail
+from .guest_message_brief import actionable_message_brief, message_action_detail, message_brief
 from .time_format import format_time
 
 
@@ -18,6 +18,11 @@ ACTION_LABELS = {
     "legal": ("LEGAL EMAIL TO REVIEW", "LEGAL EMAILS TO REVIEW", ""),
     "military": ("MILITARY EMAIL TO REVIEW", "MILITARY EMAILS TO REVIEW", ""),
     "medical": ("MEDICAL EMAIL TO REVIEW", "MEDICAL EMAILS TO REVIEW", ""),
+}
+HOME_FOCUS_CODES = {
+    "guest_reply": "guest_question", "booking_verification": "awaiting_verification",
+    "appointment": "upcoming_appointment",
+    "legal": "inbox_a", "military": "inbox_b", "medical": "inbox_c",
 }
 
 
@@ -81,7 +86,8 @@ def action_rows(booking, guest_messages, mail, appointments):
                 lead = next((brief for brief in briefs if brief["action"] == "investigate"), briefs[0])
                 collect("guest_reply", len(briefs),
                         (parse_time(guest_messages["synced"]) + timedelta(minutes=20)).isoformat(),
-                        action=lead["action"], topic=lead.get("topic"))
+                        action=lead["action"], topic=lead.get("topic"),
+                        minutes=lead.get("minutes"), summary=lead.get("summary"))
         except (TypeError, ValueError, KeyError, OverflowError):
             pass
     if mail and isinstance(mail.get("counts"), dict):
@@ -114,8 +120,7 @@ def _mail_detail(row, count, now, timezone_name):
                                          f"{read} READ, NO REPLY" if read else "") if part)
 
 
-def visible_actions(status, config, now):
-    """Recheck presence and per-source expiration on every Home Today frame."""
+def _active_rows(status, config, now):
     if status.get("backend_available") is not True or not enabled(config):
         return []
     snapshot = status.get("snapshot") or {}
@@ -129,7 +134,7 @@ def visible_actions(status, config, now):
     except (TypeError, ValueError, OverflowError):
         return []
     rows = status.get("home_actions")
-    result = []
+    result = {}
     for row in rows if isinstance(rows, list) else ():
         if not isinstance(row, dict) or not isinstance(row.get("kind"), str) or row["kind"] not in ACTION_LABELS:
             continue
@@ -141,12 +146,58 @@ def visible_actions(status, config, now):
                 continue
         except (TypeError, ValueError, OverflowError):
             continue
-        single, plural, detail = ACTION_LABELS[row["kind"]]
-        if row["kind"] in MAIL_CATEGORIES:
+        if row["kind"] == "guest_reply" and not message_action_detail(row.get("action"), row.get("topic")):
+            continue
+        result.setdefault(row["kind"], row)
+    return list(result.values())
+
+
+def _action_code(row):
+    # A booking approval or a reported issue stays ahead of supporting items.
+    if row["kind"] == "guest_reply" and row.get("action") == "investigate":
+        return None
+    return HOME_FOCUS_CODES.get(row["kind"])
+
+
+def _focus_codes(rows):
+    return sorted({code for row in rows if (code := _action_code(row)) is not None})
+
+
+def focus_candidates(status, config, now):
+    return _focus_codes(_active_rows(status, config, now)) if config.get("home_action_focus_enabled") is True else []
+
+
+def _guest_detail(row, config):
+    action, topic = row.get("action"), row.get("topic")
+    detail = message_action_detail(action, topic)
+    if (config.get("guest_message_summaries_enabled") is True
+            and config.get("guest_message_text_ai_enabled") is True):
+        brief = message_brief({"action": action, "summary": row.get("summary")})
+        if brief:
+            return brief["summary"].upper()
+    minutes = row.get("minutes")
+    if topic in {"checkout_time", "checkin_time"} and type(minutes) is int and 0 <= minutes < 1440:
+        hours, mins = divmod(minutes, 60)
+        detail += f" / {hours % 12 or 12}:{mins:02d} {'AM' if hours < 12 else 'PM'}"
+    return detail
+
+
+def visible_actions(status, config, now):
+    """Recheck presence and per-source expiration on every Home Today frame."""
+    rows = _active_rows(status, config, now)
+    preference = status.get("home_action_focus")
+    codes = _focus_codes(rows)
+    if (config.get("home_action_focus_enabled") is True and isinstance(preference, dict)
+            and preference.get("candidates") == codes and preference.get("focus") in codes):
+        choice = preference["focus"]
+        rows.sort(key=lambda row: (_action_code(row) is not None, _action_code(row) != choice))
+    result = []
+    for row in rows:
+        kind, count = row["kind"], row["count"]
+        single, plural, detail = ACTION_LABELS[kind]
+        if kind in MAIL_CATEGORIES:
             detail = _mail_detail(row, count, now, config.get("timezone", "UTC"))
-        elif row["kind"] == "guest_reply":
-            detail = message_action_detail(row.get("action"), row.get("topic"))
-            if not detail:
-                continue
+        elif kind == "guest_reply":
+            detail = _guest_detail(row, config)
         result.append({"label": f"{count} {single if count == 1 else plural}", "detail": detail})
-    return result[:len(ACTION_LABELS)]
+    return result

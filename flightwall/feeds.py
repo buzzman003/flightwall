@@ -1079,7 +1079,7 @@ class FlightFeeds:
                 else:
                     self._set_operating_status(config, selected, {"status": outcome, "source": FLIGHT_SOURCE})
                 return
-            status = normalize_operating_status(matched, selected, now)
+            status = normalize_operating_status(matched, selected, now, previous=self.operating_status)
             if follow_gate:
                 self._gate_checkpoints.save(selected, config.get("airline"), status, now)
             previous_id = self._live_id

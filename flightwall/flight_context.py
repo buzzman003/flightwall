@@ -2,11 +2,15 @@
 from datetime import timedelta
 import re
 
-from .flight_alerts import operating_ident, provider_timeline, stamp, within_tracking_window
+from .flight_alerts import operating_ident, provider_gate, provider_timeline, stamp, within_tracking_window
 from .flight_environment import FETCH_MAX_AGE, SOURCE_MAX_AGE
 from .outlook import local_visits
 from .trip_weather import CACHE_MAX_AGE, METAR_MAX_AGE
 from .vps_leave_plan import owner_leave_plan
+
+
+PHASE_STAGES = {"scheduled": 0, "taxi_out": 1, "airborne": 2, "taxi_in": 3, "at_gate": 4}
+EVENT_STAGES = {"out": 1, "off": 2, "on": 3, "in": 4}
 
 
 def _timestamp(value):
@@ -21,7 +25,7 @@ def _fresh(value, now, seconds):
     return at is not None and 0 <= (now - at).total_seconds() < seconds
 
 
-def _comparison(data, events, actual):
+def _comparison(data, events, actual, phase, now):
     if not isinstance(data, dict):
         return None
     event, basis = data.get("event"), data.get("basis")
@@ -32,10 +36,36 @@ def _comparison(data, events, actual):
         return None
     if basis == "actual" and current != _timestamp(actual.get(events[event])):
         return None
+    if basis == "estimated" and (current <= now or EVENT_STAGES[event] <= PHASE_STAGES[phase]):
+        return None
     result = {"event": event, "basis": basis, "at": current.isoformat()}
     if scheduled:
         result.update(scheduled_at=scheduled.isoformat(), delta_minutes=(current - scheduled).total_seconds() / 60)
     return result
+
+
+def _updates(status, phase, now):
+    """Use only validated changes attached to the fresh, exact provider leg."""
+    changes = status.get("changes")
+    if not isinstance(changes, dict) or phase == "at_gate":
+        return {}
+    updates = {}
+    for field in ("gate_origin", "gate_destination"):
+        change = changes.get(field)
+        if not isinstance(change, dict) or (field == "gate_origin" and phase != "scheduled"):
+            continue
+        before, after = provider_gate(change.get("from")), provider_gate(change.get("to"))
+        if before and after and before != after and after == provider_gate(status.get(field)):
+            updates[field] = {"from": before, "to": after}
+    eta = changes.get("estimated_in")
+    times = status.get("times")
+    if isinstance(eta, dict) and isinstance(times, dict):
+        before, after = _timestamp(eta.get("previous_at")), _timestamp(eta.get("at"))
+        if before and after and after > now and after == _timestamp(times.get("estimated_in")):
+            delta = (after - before).total_seconds() / 60
+            if abs(delta) >= 10:
+                updates["estimated_in"] = {"at": after.isoformat(), "delta_minutes": delta}
+    return updates
 
 
 def _airport_advisories(status, origin, destination, phase, now, scheduled_end):
@@ -148,9 +178,11 @@ def build_flight_context(status, config, now):
     if provider and phase not in {"blocked", "diverted", "tracking_ended"}:
         for key, events in (("departure", {"out": "gate_out", "off": "takeoff"}),
                             ("arrival", {"on": "landing", "in": "gate_in"})):
-            comparison = _comparison(status_row.get(key), events, provider["events"])
+            comparison = _comparison(status_row.get(key), events, provider["events"], phase, now)
             if comparison:
                 provider[key] = comparison
+        if updates := _updates(status_row, phase, now):
+            provider["updates"] = updates
 
     visit = _vps_visit(snapshot, config, flight, start, end, now)
     planned_flight = flight

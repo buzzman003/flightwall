@@ -43,7 +43,7 @@ def _read_index(exchange, now, zone):
         legacy_day = now.astimezone(zone).date() - timedelta(days=1)
         if value["day"] != legacy_day.isoformat():
             raise ValueError("Expired legacy camera event index")
-    elif value["schema"] != 2 or set(value) != fields:
+    elif value["schema"] not in {2, 3} or set(value) != fields:
         raise ValueError("Invalid camera event index")
     if not isinstance(value["events"], list) or len(value["events"]) > MAX_ROWS:
         raise ValueError("Invalid camera event list")
@@ -51,9 +51,12 @@ def _read_index(exchange, now, zone):
     if not -timedelta(seconds=5) <= now - stamp < MAX_AGE:
         raise ValueError("Expired camera event index")
     cutoff = stamp - EVENT_WINDOW
-    rows = {}
+    grouped = value["schema"] == 3
+    event_fields = {"id", "camera", "at", "highlight"} if grouped else {"id", "camera", "at"}
+    rows, representatives = {}, set()
     for row in value["events"]:
-        if not isinstance(row, dict) or set(row) != {"id", "camera", "at"}:
+        if (not isinstance(row, dict) or set(row) != event_fields
+                or grouped and type(row["highlight"]) is not bool):
             raise ValueError("Invalid camera event")
         event_id, name = row["id"], row["camera"]
         time = _utc_stamp(row["at"])
@@ -64,7 +67,11 @@ def _read_index(exchange, now, zone):
                 or legacy_day is not None and time.astimezone(zone).date() != legacy_day):
             raise ValueError("Invalid camera event fields")
         rows[event_id] = (time, name, event_id)
-    return stamp, tuple(sorted(rows.values(), reverse=True))
+        if not grouped or row["highlight"]:
+            representatives.add(event_id)
+    if rows and not representatives:
+        raise ValueError("Camera highlights did not keep any representative clips")
+    return stamp, tuple(sorted(rows.values(), reverse=True)), frozenset(representatives)
 
 
 def _installed_exchange():
@@ -84,8 +91,10 @@ class CameraHighlights:
             self.exchange = _installed_exchange()
         self.player = player if player is not None else HighlightPlayer()
         self.sample = None
+        self._index = None
         self.next_read = float("-inf")
         self.selected = 0
+        self.show_all = self.has_groups = False
         self.pending = None
         self.request_nonce = None
         self.message = ""
@@ -137,36 +146,51 @@ class CameraHighlights:
     def _clear(self):
         self.stop()
         self.clear_thumbnail()
-        self.sample = None
+        self.sample = self._index = None
         self.selected = 0
+        self.show_all = self.has_groups = False
 
     def update(self, tick, now, zone, *, permitted):
         if not permitted or self.exchange is None:
             self._clear()
             self.next_read = float("-inf")
             return False
-        sample = self.sample
         if tick >= self.next_read:
             self.next_read = tick + 2
             try:
                 if not self._allowed_directory():
                     raise ValueError("Camera exchange is unavailable")
-                sample = _read_index(self.exchange, now, zone)
+                self._index = _read_index(self.exchange, now, zone)
             except _BAD_SAMPLE:
                 self._clear()
                 return False
-        if sample is None:
+        if self._index is None:
             return False
-        stamp, rows = sample
+        stamp, _, _ = self._index
         if not -timedelta(seconds=5) <= now - stamp < MAX_AGE:
             self._clear()
             return False
+        self._project_rows(now)
+        return True
+
+    def _project_rows(self, now):
+        stamp, rows, representatives = self._index
         cutoff = now - EVENT_WINDOW
         eligible = tuple(row for row in rows if cutoff < row[0] <= now)
+        self.has_groups = any(row[2] not in representatives for row in eligible)
+        if self.has_groups and not self.show_all:
+            playing_id = self.rows[self.selected][2] if self.rows and self.active else None
+            eligible = tuple(row for row in eligible if row[2] in representatives or row[2] == playing_id)
         if eligible != self.rows:
             self._update_selection(eligible)
         self.sample = stamp, eligible
-        return True
+
+    def toggle_all(self, now):
+        if self._index is not None and self.has_groups:
+            self.stop()
+            self.clear_thumbnail()
+            self.show_all = not self.show_all
+            self._project_rows(now)
 
     def _update_selection(self, rows):
         if not self.rows or self.selected == 0 and not self.active:
@@ -297,6 +321,7 @@ class CameraHighlights:
         active_row = self.rows[self.selected] if self.rows else None
         return {"rows": [(instant.astimezone(zone), name) for instant, name, _ in self.rows[start:start + PAGE_SIZE]],
                 "selected": self.selected - start, "first": start + 1, "count": len(self.rows),
+                "show_all": self.show_all, "has_groups": self.has_groups,
                 "message": self.message, "thumbnail": self._thumb_image is not None,
                 "thumbnail_loading": self._thumb_request is not None,
                 "clip_label": (format_clip_label(active_row, zone) if active_row else "")}
@@ -332,7 +357,9 @@ def draw_highlights(draw, state, now):
         if not data.get("thumbnail"):
             prompt = "LOADING PREVIEW" if data.get("thumbnail_loading") else "NO PREVIEW"
             _text(draw, (384, 123), prompt, MUTED, align="center")
-        _text(draw, (384, 194), "V PLAY CLIP", CYAN, align="center")
+        toggle = " / A GROUP" if data.get("show_all") else " / A ALL"
+        controls = "V PLAY CLIP" + (toggle if data.get("has_groups") else "")
+        _text(draw, (384, 194), controls, CYAN, align="center")
         first, count = data["first"], data["count"]
         _text(draw, (497, 217), f"{first}-{first + len(rows) - 1} / {count}", MUTED, align="right")
         _text(draw, (15, 217), data.get("message") or "UP/DOWN SELECT / PGUP PGDN PAGE",

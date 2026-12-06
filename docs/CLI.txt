@@ -305,6 +305,12 @@ count and the newest counted email's date and time. The photo setting uses
 the existing approved album with Guest mode off, including when both adults
 are Home.
 
+Setup, Connections includes Optional Home Today focus. It uses the saved
+OpenAI key to prioritize anonymous action categories with a fresh Chris Home
+report, up to four requests per UTC day. Urgent booking approvals and reported
+guest issues stay first. Inbox category names, subjects, senders and content
+stay local. Guest message summaries use their separate existing opt-in.
+
 DIAGNOSTICS
 
     "$FW" diagnose

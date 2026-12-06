@@ -40,9 +40,69 @@ def write(path, value):
     path.chmod(0o600)
 
 
-def index(folder, *, at="2026-11-01T06:35:00+00:00", events=None, sampled=NOW):
+def index(folder, *, at="2026-11-01T06:35:00+00:00", events=None, sampled=NOW, schema=2):
     rows = [{"id": ID, "camera": "West Driveway Fixture", "at": at}] if events is None else events
-    write(folder / "index.json", {"schema": 2, "sampled_at": sampled.isoformat(), "events": rows})
+    write(folder / "index.json", {"schema": schema, "sampled_at": sampled.isoformat(), "events": rows})
+
+
+def test_grouped_clips_can_be_reopened_without_retaining_guest_selection(tmp_path):
+    tmp_path.chmod(0o700)
+    earlier = {"id": "b" * 32, "camera": "West Fixture",
+               "at": (NOW - timedelta(minutes=1)).isoformat(), "highlight": False}
+    latest = {"id": ID, "camera": "West Fixture", "at": NOW.isoformat(), "highlight": True}
+    index(tmp_path, events=[earlier, latest], schema=3)
+    deck = CameraHighlights(exchange=tmp_path, player=Player())
+    assert deck.update(0, NOW, ZONE, permitted=True)
+    assert [row[2] for row in deck.rows] == [ID]
+    assert deck.view(ZONE)["has_groups"]
+
+    deck.toggle_all(NOW)
+    assert deck.view(ZONE)["show_all"]
+    assert [row[2] for row in deck.rows] == [ID, earlier["id"]]
+    deck.move(1)
+    deck.thumbnail_frame(0, NOW, visible=True)
+    deck.toggle_playback(0, NOW)
+    assert deck.active and (tmp_path / "request.json").exists()
+
+    deck.toggle_all(NOW)
+    assert not deck.view(ZONE)["show_all"]
+    assert not deck.active and not (tmp_path / "request.json").exists()
+    assert not (tmp_path / THUMB_REQUEST).exists()
+    assert [row[2] for row in deck.rows] == [ID]
+
+    deck.toggle_all(NOW)
+    assert not deck.update(1, NOW, ZONE, permitted=False)
+    assert not deck.rows
+    assert deck.update(1, NOW, ZONE, permitted=True)
+    assert not deck.view(ZONE)["show_all"] and len(deck.rows) == 1
+
+
+def test_refresh_keeps_playing_clip_when_newer_event_takes_its_place(tmp_path):
+    tmp_path.chmod(0o700)
+    first = {"id": ID, "camera": "West Fixture", "at": NOW.isoformat(), "highlight": True}
+    index(tmp_path, events=[first], schema=3)
+    deck = CameraHighlights(exchange=tmp_path, player=Player())
+    assert deck.update(0, NOW, ZONE, permitted=True)
+    deck.toggle_playback(0, NOW)
+
+    later = NOW + timedelta(minutes=1)
+    newest = {"id": "b" * 32, "camera": "West Fixture", "at": later.isoformat(), "highlight": True}
+    index(tmp_path, events=[newest, first | {"highlight": False}], sampled=later, schema=3)
+    assert deck.update(2, later, ZONE, permitted=True)
+    assert deck.active and deck.rows[deck.selected][2] == ID
+
+    deck.stop()
+    assert deck.update(3, later, ZONE, permitted=True)
+    assert [row[2] for row in deck.rows] == [newest["id"]]
+
+
+def test_grouped_index_rejects_invalid_flags_and_missing_representatives(tmp_path):
+    tmp_path.chmod(0o700)
+    row = {"id": ID, "camera": "West Fixture", "at": NOW.isoformat()}
+    deck = CameraHighlights(exchange=tmp_path)
+    for tick, event in ((0, row), (2, row | {"highlight": 1}), (4, row | {"highlight": False})):
+        index(tmp_path, events=[event], schema=3)
+        assert not deck.update(tick, NOW, ZONE, permitted=True)
 
 
 def test_rolling_window_preserves_both_local_clocks_across_dst(tmp_path):

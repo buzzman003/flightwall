@@ -1,3 +1,16 @@
+## 0.4.64 Camera groups, card timing and verified flight changes
+
+The local camera companion publishes the newest clip in each burst of Person
+events on one camera, using a two-minute window. Keep all eligible recordings
+available via A, and accept old indexes while the companion is updated.
+Group by device and event time only. Keep camera media in the local playback
+path. The adjustable guest/calendar hours use monotonic elapsed time in the
+current Flight Wall session. Leave Home Today, news and the existing evening
+preview of actual tomorrow guest movements available after expiration.
+Flight Brief displays verified changes only while the matching provider status
+is fresh. Optional Home Today prioritization sends closed category codes and
+keeps urgent actions first. No mail subjects, contents or identities are sent.
+
 ## 0.4.63 Rolling camera events
 
 Use a rolling 48-hour UTC interval, latest first. Five-row page navigation

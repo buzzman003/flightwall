@@ -409,7 +409,7 @@ def _operating_map_available(status, selected, config, now):
                 and -85 <= latitude <= 85 and -180 <= longitude <= 180)
 
 
-def build_rotation(status, config, now=None):
+def build_rotation(status, config, now=None, *, static_cards_open=True):
     """Build stable, ordered slots for the GUI: key/view/duration_seconds/item.
 
     Individual item slots make independent card expiry and manual selection
@@ -520,9 +520,11 @@ def build_rotation(status, config, now=None):
             and visible_activity(status.get("visit_activity"), now, config.get("timezone", "UTC"))):
         add("visit_activity")
     briefing = home_briefing_sections(status, config, now)
-    if guest_operations_summary(status, config, now, briefing):
+    host_summary = guest_operations_summary(status, config, now, briefing)
+    if host_summary and (static_cards_open or (guest_operations_tomorrow(config, now) and any(
+            row["arrivals"] or row["departures"] for row in host_summary["rows"]))):
         add("guest_summary")
-    for view in ("guest_ops", "guest_staying", "guest_messages"):
+    for view in (("guest_ops", "guest_staying", "guest_messages") if static_cards_open else ()):
         section = briefing.get(view)
         if section is None:
             continue
@@ -536,7 +538,7 @@ def build_rotation(status, config, now=None):
                 add(view, f"{view}:{page}", briefing_page=page)
         else:
             add(view)
-    if "guest_calendar" in briefing:
+    if static_cards_open and "guest_calendar" in briefing:
         count = len(briefing["guest_calendar"]["rows"])
         for page in range(math.ceil(count / GUEST_CALENDAR_PER_PAGE)):
             add("guest_calendar", f"guest_calendar:{page}", seconds=max(duration, 20), briefing_page=page)
@@ -544,9 +546,9 @@ def build_rotation(status, config, now=None):
         count = min(len(briefing["headlines"]["rows"]), MAX_HEADLINES)
         for page in range(math.ceil(count / HEADLINES_PER_PAGE)):
             add("home_headlines", f"home_headlines:{page}", briefing_page=page)
-    if config.get("custody_outlook_enabled", True) and outlook.get("days"):
+    if static_cards_open and config.get("custody_outlook_enabled", True) and outlook.get("days"):
         add("custody_outlook")
-    if snapshot.get("demo") is not True and card_enabled("today_activities", config):
+    if static_cards_open and snapshot.get("demo") is not True and card_enabled("today_activities", config):
         agenda = activity_agenda(outlook, config, now, backend_available=status.get("backend_available", True))
         if agenda is not None:
             pages = max(1, math.ceil(len(agenda["rows"]) / ACTIVITIES_PER_PAGE))

@@ -32,7 +32,7 @@ def card_fixture(**extra):
 
 
 def test_host_pages_stay_together_and_events_follow_all_agenda_pages():
-    config = DEFAULTS | {"demo": False, "timezone": "UTC", "presence_enabled": True,
+    config = DEFAULTS | {"demo": False, "timezone": "America/Chicago", "presence_enabled": True,
                          "home_briefing_enabled": True, "guest_ops_enabled": True,
                          "guest_ops_details_enabled": True, "guest_ops_summary_enabled": True,
                          "kids_filter_enabled": True}
@@ -73,11 +73,26 @@ def test_host_pages_stay_together_and_events_follow_all_agenda_pages():
         assert keys[first_activity:first_activity + 3] == [
             "today_activities:0", "today_activities:1", "home_events"]
 
+    expired = {entry["view"] for entry in build_rotation(status, config, NOW, static_cards_open=False)}
+    assert {"home", "home_headlines", "home_events"} <= expired
+    assert expired.isdisjoint({"guest_summary", "guest_ops", "guest_staying", "guest_messages",
+                               "guest_calendar", "custody_outlook", "today_activities"})
+
     briefing["guest_staying"]["rows"] = []
     status.pop("custody_outlook")
     keys = [entry["key"] for entry in build_rotation(status, config, NOW)]
     assert not any(key.startswith("guest_staying") for key in keys)
     assert "home_events" in keys
+
+    evening = NOW + timedelta(hours=5)
+    status["presence"]["chris"]["last_seen"] = evening.isoformat()
+    briefing["guest_ops"]["synced"] = evening.isoformat()
+    expired_evening = {entry["view"] for entry in build_rotation(status, config, evening, static_cards_open=False)}
+    assert "guest_summary" in expired_evening
+    assert "guest_ops" not in expired_evening
+    briefing["guest_ops"]["rows"] = []
+    assert "guest_summary" not in {
+        entry["view"] for entry in build_rotation(status, config, evening, static_cards_open=False)}
 
 
 class HouseholdPolicyTests(unittest.TestCase):

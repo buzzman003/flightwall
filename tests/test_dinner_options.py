@@ -339,7 +339,7 @@ def test_concurrent_custom_picture_workers_share_the_persisted_attempt_reservati
 @pytest.mark.parametrize("changed,status", [({"demo": True}, "demo"), ({"demo": 0}, "demo"),
     ({"dinner_options_enabled": False}, "off"), ({"personal_enabled": False}, "off"),
     ({"dinner_options_monthly_limit_usd": 0}, "budget_limited"),
-    ({"dinner_options_monthly_limit_usd": 3.01}, "unavailable"),
+    ({"dinner_options_monthly_limit_usd": 5.01}, "unavailable"),
     ({"dinner_options_max_minutes": 44}, "unavailable"),
     ({"dinner_options_servings": True}, "unavailable")])
 def test_disabled_or_invalid_never_calls_provider(setup, changed, status):

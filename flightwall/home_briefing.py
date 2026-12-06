@@ -21,6 +21,7 @@ FRESHNESS = {"headlines": timedelta(hours=3), "events": timedelta(hours=8),
              "guest_messages": timedelta(minutes=20), "guest_calendar": timedelta(minutes=35)}
 HOST_SECTIONS = {"guest_ops", "guest_staying", "guest_messages", "guest_calendar"}
 TV_PERMISSIONS = ("guest_ops_details_enabled", "guest_ops_support_mail_enabled", "guest_ops_summary_enabled",
+                  "guest_message_summaries_enabled", "guest_message_text_ai_enabled",
                   "guest_calendar_enabled", "home_briefing_public_fallback_enabled",
                   "home_briefing_public_fallback_all_day")
 MAX_HOST_ROWS = 128

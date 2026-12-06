@@ -16,10 +16,12 @@ DEFAULT_DATA_DIR = "/userdata/system/configs/flightwall"
 DEFAULT_INSTALL_DIR = "/userdata/roms/ports/.data/flightwall"
 FLIGHTAWARE_MAX_MONTHLY_LIMIT_USD = 15
 FLIGHTAWARE_MAX_NEARBY_MONTHLY_LIMIT_USD = 2
+DINNER_MAX_MONTHLY_LIMIT_USD = 5
 DEFAULTS = {
     **CARD_DEFAULTS,
     "calendar_name": "FC View", "calendar_id": "", "airline": "", "demo": True,
     "timezone": "UTC", "rotation_seconds": 15, "logical_width": 512, "logical_height": 256,
+    "static_card_hours": 0,
     "brightness": 0.7, "glow": 0.0, "dot_gap": 0.22, "led_effect": True, "motion_effects": True,
     "show_deadheads": True, "takeover_hours": 18,
     "sleep_start": "23:00", "sleep_end": "06:00", "sleep_enabled": False,
@@ -39,7 +41,8 @@ DEFAULTS = {
     "dinner_options_enabled": False, "dinner_options_monthly_limit_usd": 0,
     "dinner_options_preferences": "", "dinner_options_servings": 8, "dinner_options_max_minutes": 60,
     "couple_photos_enabled": False, "couple_photos_always_on": False,
-    "home_actions_enabled": False, "home_action_senders": "{}", "home_action_event_terms": "[]",
+    "home_actions_enabled": False, "home_action_focus_enabled": False,
+    "home_action_senders": "{}", "home_action_event_terms": "[]",
     "secondary_calendar_id": "", "secondary_calendar_name": "Buzz Flight Brief",
     "mycrew_calendar_id": "", "mycrew_clock": "",
     "family_calendar_profile": "chris", "family_calendar_id": "", "family_calendar_name": "",
@@ -82,7 +85,7 @@ DEFAULTS = {
     "shopping_stores": "[]",
 }
 REMOTE_SETTINGS = frozenset({
-    "card_seconds",
+    "card_seconds", "static_card_hours",
     *CARD_DEFAULTS, "national_radar_scope", "national_radar_flight_only",
     "airline", "timezone", "rotation_seconds", "brightness", "glow", "dot_gap",
     "led_effect", "motion_effects", "show_deadheads", "takeover_hours", "sleep_start", "sleep_end",
@@ -216,7 +219,8 @@ def validate(key, value):
             raise ValueError("nearby_radius_miles must be between 0.1 and 250, or null")
     elif isinstance(original, (int, float)):
         limits = {
-            "rotation_seconds": (3, 300), "logical_width": (512, 512), "logical_height": (256, 256),
+            "rotation_seconds": (3, 300), "static_card_hours": (0, 8),
+            "logical_width": (512, 512), "logical_height": (256, 256),
             "brightness": (0.05, 1), "glow": (0, 1), "dot_gap": (0, 0.65),
             "takeover_hours": (1, 96), "nearby_radius_nm": (1, 250),
             "flightaware_poll_seconds": (60, 3600), "flightaware_daily_limit": (1, 2000),
@@ -228,7 +232,7 @@ def validate(key, value):
             "flight_focus_seconds": (15, 300), "flight_window_before_minutes": (0, 240),
             "flight_window_after_minutes": (0, 240), "message_preview_chars": (40, 300),
             "health_max_age_hours": (1, 720), "openai_daily_limit": (1, 100),
-            "dinner_options_monthly_limit_usd": (0, 3), "dinner_options_servings": (1, 20),
+            "dinner_options_monthly_limit_usd": (0, DINNER_MAX_MONTHLY_LIMIT_USD), "dinner_options_servings": (1, 20),
             "dinner_options_max_minutes": (45, 60),
             "custody_outlook_days": (10, 10), "flight_preview_days": (1, 14),
             "vps_leave_drive_minutes": (0, 180), "vps_leave_parking_minutes": (0, 60),

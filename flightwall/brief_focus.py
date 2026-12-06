@@ -1,41 +1,37 @@
-"""Optional editorial focus for the flight brief, using only coarse categories."""
+"""Bounded optional prioritization of verified display facts."""
 from __future__ import annotations
 
 import json
 
 from .config import private_json
 from .dinner_options import request_json
+from .home_actions import HOME_FOCUS_CODES, enabled as home_actions_enabled
 from .household_policy import both_adults_away
 
 
-FOCUS_CODES = frozenset({"airport_delay", "arrival_change", "departure_change", "weather", "leave_time"})
+FOCUS_CODES = frozenset({"airport_delay", "arrival_change", "arrival_estimate", "arrival_estimate_change",
+                         "departure_change", "gate_change", "weather", "leave_time"})
 DAILY_LIMIT = 4
 
 
-def _candidates(codes):
-    return tuple(sorted(FOCUS_CODES.intersection(codes)))
-
-
-def _payload(codes):
+def _payload(codes, name, instructions):
     schema = {"type": "object", "additionalProperties": False, "required": ["focus"],
               "properties": {"focus": {"type": "string", "enum": list(codes)}}}
     return {
         "model": "gpt-5-mini", "store": False, "max_output_tokens": 256,
         "reasoning": {"effort": "minimal"},
-        "instructions": ("Choose the one household travel update worth reading first. "
-                         "Prioritize a change to when the family should expect someone home or a confirmed leave time. "
-                         "An airport advisory or a weather observation is context only. "
-                         "Return only one of the supplied categories. Do not produce advice or text."),
+        "instructions": instructions + " Return only one of the supplied categories. Do not produce advice or text.",
         "input": json.dumps({"available_categories": codes}),
-        "text": {"format": {"type": "json_schema", "name": "flight_brief_focus", "strict": True, "schema": schema}},
+        "text": {"format": {"type": "json_schema", "name": name, "strict": True, "schema": schema}},
     }
 
 
 def _parse(response, codes):
-    if response.get("status") != "completed" or response.get("error") or response.get("incomplete_details"):
+    if (not isinstance(response, dict) or response.get("status") != "completed"
+            or response.get("error") or response.get("incomplete_details")):
         return None
     output = response.get("output")
-    if not isinstance(output, list) or len(output) > 4:
+    if not isinstance(output, list) or len(output) > 4 or not all(isinstance(item, dict) for item in output):
         return None
     messages = [item for item in output if isinstance(item, dict) and item.get("type") != "reasoning"]
     if len(messages) != 1 or (messages[0].get("type"), messages[0].get("role")) != ("message", "assistant"):
@@ -53,8 +49,15 @@ def _parse(response, codes):
 
 
 class BriefFocus:
+    category_codes = FOCUS_CODES
+    usage_file = "brief-focus-usage.json"
+    schema_name = "flight_brief_focus"
+    instructions = ("Choose the one household travel update worth reading first. "
+                    "Prioritize a substantial change to when the family should expect someone home, a gate change, "
+                    "or a fresh arrival estimate. Airport advisories and weather observations provide context.")
+
     def __init__(self, data_dir, config_getter, private_lock, read_key, *, presence_getter=None):
-        self.path = data_dir / "brief-focus-usage.json"
+        self.path = data_dir / self.usage_file
         self.config_getter = config_getter
         self.private_lock = private_lock
         self.read_key = read_key
@@ -67,7 +70,13 @@ class BriefFocus:
                 and config.get("guest_mode") is False and config.get("flight_cards_visible") is True)
 
     def selection(self, codes, day):
-        return self._decisions.get((day, _candidates(codes))) if self.enabled() else None
+        return self._decisions.get((day, self._candidates(codes))) if self.enabled() else None
+
+    def _candidates(self, codes):
+        return tuple(sorted(self.category_codes.intersection(codes)))
+
+    def _presence_allows_request(self):
+        return not (self.presence_getter and both_adults_away(self.presence_getter()))
 
     def _reserve(self, day, codes):
         with self.private_lock():
@@ -81,7 +90,7 @@ class BriefFocus:
                     or not isinstance(attempts["day"], str) or attempts["day"] > day
                     or not isinstance(attempts["categories"], list) or len(attempts["categories"]) > DAILY_LIMIT
                     or any(not isinstance(row, list) or not all(isinstance(item, str) for item in row)
-                           or not 2 <= len(row) <= len(FOCUS_CODES) or list(_candidates(row)) != row
+                           or not 2 <= len(row) <= len(self.category_codes) or list(self._candidates(row)) != row
                            for row in attempts["categories"])):
                 return False
             if attempts["day"] < day:
@@ -94,18 +103,36 @@ class BriefFocus:
             return True
 
     def poll(self, codes, day):
-        codes = _candidates(codes)
+        codes = self._candidates(codes)
         if len(codes) < 2 or not self.enabled():
             return
         self._decisions = {key: choice for key, choice in self._decisions.items() if key[0] == day}
         try:
             key = self.read_key()
-            if self.presence_getter and both_adults_away(self.presence_getter()):
+            if not self._presence_allows_request():
                 return
-            if not self._reserve(day, codes) or not self.enabled():
+            if not self._reserve(day, codes) or not self.enabled() or not self._presence_allows_request():
                 return
-            choice = _parse(request_json("/v1/responses", key, _payload(codes)), codes)
+            payload = _payload(codes, self.schema_name, self.instructions)
+            choice = _parse(request_json("/v1/responses", key, payload), codes)
         except (OSError, ValueError, TypeError):
             return  # Local ordering stays available, even on refusal or failure.
-        if choice and self.enabled():
+        if choice and self.enabled() and self._presence_allows_request():
             self._decisions[day, codes] = choice
+
+
+class HomeActionFocus(BriefFocus):
+    category_codes = frozenset(HOME_FOCUS_CODES.values())
+    usage_file = "home-action-focus-usage.json"
+    schema_name = "home_board_focus"
+    instructions = ("Choose the household board item to show first after separately ranked urgent items. "
+                    "An upcoming appointment or guest waiting for an answer can take precedence over pending "
+                    "verification or an opaque inbox counter. Treat inbox counters equally.")
+
+    def enabled(self):
+        config = self.config_getter()
+        return config.get("home_action_focus_enabled") is True and home_actions_enabled(config)
+
+    def _presence_allows_request(self):
+        chris = self.presence_getter().get("chris", {}) if self.presence_getter else {}
+        return chris.get("state") == "home" and chris.get("stale") is False

@@ -17,7 +17,7 @@ from .render import demo_snapshot
 from .updater import UpdateManager
 from .personal import PersonalStore, PersonalError, personal_card_visible
 from .dinner_options import DinnerOptions
-from .brief_focus import BriefFocus
+from .brief_focus import BriefFocus, HomeActionFocus
 from .flight_brief_view import brief_rows
 from .commute import CommuteStore, attach_commute_plan
 from .recipe_mail import RecipeMail, ShoppingMail
@@ -29,7 +29,7 @@ from .household_policy import household_context, filter_personal_items, card_vis
 from .chris_agenda import ChrisAgenda, calendar_enabled as chris_calendar_enabled, permitted as chris_agenda_permitted
 from .visit_activity import permitted as visit_activity_permitted
 from .home_briefing import HomeBriefing, TV_PERMISSIONS, enabled as briefing_enabled, permitted as home_briefing_permitted, voice_summary
-from .home_actions import action_rows, enabled as home_actions_enabled
+from .home_actions import action_rows, enabled as home_actions_enabled, focus_candidates
 from .home_booking_actions import DirectBookingActions
 from .home_action_mail import HomeActionMail
 from .host_checkin import host_checkin_active
@@ -99,6 +99,8 @@ class Runtime:
                                             presence_getter=self.presence.snapshot)
         self.brief_focus = BriefFocus(self.data_dir, self.config.get, self.personal._locked, self.dinner_options._key,
                                       presence_getter=self.presence.snapshot)
+        self.home_action_focus = HomeActionFocus(self.data_dir, self.config.get, self.personal._locked,
+                                                self.dinner_options._key, presence_getter=self.presence.snapshot)
         self.commute = CommuteStore(self.data_dir)
         self.recipe_mail = RecipeMail(data_dir, self.personal._locked, enabled=self._recipe_mail_enabled)
         self.shopping_mail = ShoppingMail(data_dir, self.personal._locked, enabled=self._shopping_mail_enabled)
@@ -240,6 +242,7 @@ class Runtime:
                 live = None
             tv_config = self.config.public() | {name: config.get(name) is True for name in TV_PERMISSIONS}
             tv_config["home_actions_enabled"] = config.get("home_actions_enabled") is True
+            tv_config["home_action_focus_enabled"] = config.get("home_action_focus_enabled") is True
             status = {"version": __version__, "snapshot": snapshot, "config": tv_config,
                     "selected_flight": flight, "on_duty": is_on_duty(flight, config, now),
                     "live": copy.deepcopy(live), "nearby": self.feeds.nearby_for_config(config, now),
@@ -373,6 +376,10 @@ class Runtime:
                 status.get("home_briefing", {}).get("guest_messages"), self.home_action_mail.snapshot(config, now),
                 self.chris_agenda.home_appointments(now),
             )
+            codes = focus_candidates(status | {"backend_available": True}, config, now)
+            focus = self.home_action_focus.selection(codes, now.date().isoformat())
+            if focus:
+                status["home_action_focus"] = {"candidates": codes, "focus": focus}
         status["personal_travel"] = []
         status["personal_tracking"] = []
         if (snapshot.get("demo") is False and config.get("guest_mode") is False
@@ -428,7 +435,7 @@ class Runtime:
         status["setup"] = {"url": setup_url, "title": "Make this wall yours", "body": setup_body}
         if self.brief_focus.enabled():
             rows = brief_rows(status.get("flight_context"), config)
-            status["brief_focus"] = self.brief_focus.selection((row[0] for row in rows), now.date().isoformat())
+            status["brief_focus"] = self.brief_focus.selection((row[0] for row in rows if not row[3]), now.date().isoformat())
         return status
 
     def _vps_arrival(self, snapshot, config, operating, provider, now):
@@ -485,7 +492,9 @@ class Runtime:
         status.pop("visit_activity", None)
         status.pop("home_briefing", None)
         status.pop("home_actions", None)
+        status.pop("home_action_focus", None)
         status["config"].pop("home_actions_enabled", None)
+        status["config"].pop("home_action_focus_enabled", None)
         status.pop("host_checkin_until", None)
         status.pop("public_briefing_fallback_until", None)
         status.pop("guest_ops_focus", None)
@@ -519,6 +528,8 @@ class Runtime:
                                    "option_count": len(ideas.get("options", []))}
         status.pop("flight_context", None)
         status.pop("brief_focus", None)
+        for name in ("gate_origin", "gate_destination", "changes"):
+            status["operating_status"].pop(name, None)
         return status
 
     def setup_get(self):
@@ -909,12 +920,18 @@ class Runtime:
     def _run_brief_focus(self):
         while not self.stop_event.is_set():
             try:
-                if self.brief_focus.enabled():
+                if self.brief_focus.enabled() or self.home_action_focus.enabled():
                     now = datetime.now(timezone.utc)
                     status = self.display_status(now)
-                    rows = brief_rows(status.get("flight_context"), self.config.get())
+                    config = self.config.get()
+                    day = now.date().isoformat()
+                    rows = brief_rows(status.get("flight_context"), config)
                     if not self.stop_event.is_set():
-                        self.brief_focus.poll((row[0] for row in rows), now.date().isoformat())
+                        self.brief_focus.poll((row[0] for row in rows if not row[3]), day)
+                    if not self.stop_event.is_set():
+                        codes = focus_candidates(status | {"backend_available": True}, config, now)
+                        if any(not code.startswith("inbox_") for code in codes):
+                            self.home_action_focus.poll(codes, day)
             except Exception:
                 pass  # The optional model never blocks the board or logs response content.
             self.stop_event.wait(60)

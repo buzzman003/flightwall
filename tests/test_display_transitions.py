@@ -394,6 +394,26 @@ def test_camera_keyboard_page_keys_move_five_rows_at_a_time(monkeypatch, tmp_pat
     assert [len(state["camera_highlights"]["rows"]) for state in shots.states[1:]] == [5, 5, 2, 5]
 
 
+def test_a_toggles_grouped_and_all_camera_clips(monkeypatch, tmp_path):
+    import json
+    from flightwall.camera_highlights import CameraHighlights
+
+    pygame = pytest.importorskip("pygame")
+    tmp_path.chmod(0o700)
+    rows = [{"id": f"{i:032x}", "camera": "Fictional camera", "highlight": highlight,
+             "at": (NOW - timedelta(minutes=i)).isoformat()} for i, highlight in enumerate((True, False, True))]
+    index = tmp_path / "index.json"
+    index.write_text(json.dumps({"schema": 3, "sampled_at": NOW.isoformat(), "events": rows}))
+    index.chmod(0o600)
+    monkeypatch.setattr(display, "CameraHighlights", lambda _: CameraHighlights(exchange=tmp_path))
+    shots = gui(monkeypatch, [[], [key(pygame, pygame.K_LEFT)], [key(pygame, pygame.K_a)],
+                              [key(pygame, pygame.K_a)]])
+    views = [state["camera_highlights"] for state in shots.states[1:]]
+    assert [view["count"] for view in views] == [2, 3, 2]
+    assert [view["show_all"] for view in views] == [False, True, False]
+    assert all(view["has_groups"] for view in views)
+
+
 def test_private_echo_overlay_joins_local_timers_and_hides_immediately_in_guest_mode(monkeypatch, tmp_path):
     import json
 
