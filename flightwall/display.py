@@ -35,7 +35,7 @@ from .couple_photos import (LocalPhotoDeck, VIEW as COUPLE_PHOTOS,
 from .echo_timers import EchoTimers
 from .echo_alerts import EchoAlerts
 from .echo_shopping import EchoShopping
-from .camera_highlights import CameraHighlights, VIDEO_BOX, VIEW as CAMERA_HIGHLIGHTS
+from .camera_highlights import CameraHighlights, THUMB_BOX, VIDEO_BOX, VIEW as CAMERA_HIGHLIGHTS
 from .tv_options import GROUPS, draw_options, next_value
 
 
@@ -832,13 +832,13 @@ def attach_dinner_photos(frame, state, config, screen_size, now):
     """Place bounded meal photography after the LED composition."""
     from PIL import ImageOps
     from .household_policy import dinner_options_visible
-    from .render import _dinner_kids_allowed, _selected_personal
+    from .render import _dinner_kids_allowed, _dinner_option_photo_box, _selected_personal
     photos = []
     view = state.get("view")
     if view == "dinner_options" and dinner_options_visible(state, config, now):
         options = sorted(state["dinner_options"]["options"], key=lambda row: row["number"])
         for index, option in enumerate(options[:4]):
-            photos.append(((22 + index * 124, 113, 100, 61), decode_artwork(option.get("image_data"))))
+            photos.append((_dinner_option_photo_box(index), decode_artwork(option.get("image_data"))))
     elif view == "personal" and card_enabled(view, config, state.get("selected_personal_item")):
         item = _selected_personal(state, now, config)
         if (item and item.get("kind") == "dinner" and item.get("dinner_pending") is not True
@@ -976,11 +976,12 @@ def _present_frame(frame, config, size):
         if image.size != (width, height):
             image = image.resize((width, height), Image.Resampling.LANCZOS)
         output.paste(image, (x, y))
-    video = _presentation_layer(frame, viewport, "camera_highlight_video")
-    if video:
-        image, (x, y, width, height) = video
-        video_tile = ImageOps.pad(image, (width, height), method=Image.Resampling.BILINEAR, color=(0, 0, 0))
-        output.paste(video_tile, (x, y))
+    camera_media = (_presentation_layer(frame, viewport, "camera_highlight_video")
+                    or _presentation_layer(frame, viewport, "camera_highlight_thumbnail"))
+    if camera_media:
+        image, (x, y, width, height) = camera_media
+        media_tile = ImageOps.pad(image, (width, height), method=Image.Resampling.BILINEAR, color=(0, 0, 0))
+        output.paste(media_tile, (x, y))
     overlays = list(frame.info.get("timer_tiles", [])[:5])
     if "echo_alert" in frame.info:
         overlays.append(frame.info["echo_alert"])
@@ -1348,6 +1349,7 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
                 show_couple_photo = False
             camera_card_active = entry["view"] == CAMERA_HIGHLIGHTS
             video = highlights.video_frame(now) if camera_card_active and camera_controls else None
+            thumbnail = highlights.thumbnail_frame(now, wall_now, visible=camera_card_active and photos_permitted and not error)
             state = entry_render_state(current_status, config, entry, wall_now)
             if camera_card_active:
                 state["camera_highlights"] = highlights.view(zone) | {"playing": video is not None}
@@ -1377,6 +1379,8 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
             frame = render_frame(state, config)
             if video is not None:
                 frame.info["camera_highlight_video"] = (VIDEO_BOX, video)
+            elif thumbnail is not None:
+                frame.info["camera_highlight_thumbnail"] = (THUMB_BOX, thumbnail)
             agenda_shown_ids = tuple(frame.info.pop("agenda_shown_ids", ()))
             try:
                 focused = bool(pygame.display.get_active() and pygame.key.get_focused())
@@ -1483,6 +1487,7 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
                            (12 if screen.gl or animated_radar or logo_sweep else 8 if weather_motion else 4))
     finally:
         highlights.stop()
+        highlights.clear_thumbnail()
         if max_frames is None and activity_view != "other":
             report_display_activity(connection, "other")
         pygame.quit()

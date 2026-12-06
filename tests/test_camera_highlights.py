@@ -1,11 +1,12 @@
 """Private date, playback and presentation checks with fictional footage."""
 from datetime import datetime, timedelta, timezone
 import json
+import os
 from zoneinfo import ZoneInfo
 
 from PIL import Image, ImageChops
 
-from flightwall.camera_highlights import CameraHighlights, VIDEO_BOX
+from flightwall.camera_highlights import CameraHighlights, THUMB_BOX, THUMB_REQUEST, VIDEO_BOX
 from flightwall.display import _present_frame
 from flightwall.render import render_frame
 
@@ -89,6 +90,56 @@ def test_expired_request_never_plays_late(tmp_path):
     assert deck.video_frame(70) is None
     write(tmp_path / "playback.json", {"schema": 1, "id": ID, "nonce": request["nonce"], "status": "ready"})
     assert deck.video_frame(71) is None and not player.active
+
+
+def test_only_fresh_selected_thumbnail_loads_and_private_mode_cancels(tmp_path):
+    tmp_path.chmod(0o700)
+    other = "b" * 32
+    index(tmp_path, events=[
+        {"id": ID, "camera": "West Fixture", "at": "2026-11-01T07:35:00+00:00"},
+        {"id": other, "camera": "East Fixture", "at": "2026-11-01T06:35:00+00:00"},
+    ])
+    deck = CameraHighlights(exchange=tmp_path)
+    assert deck.update(0, NOW, ZONE, permitted=True)
+    request = tmp_path / THUMB_REQUEST
+    assert deck.thumbnail_frame(0, NOW, visible=False) is None and not request.exists()
+    assert deck.thumbnail_frame(0, NOW, visible=True) is None
+    assert json.loads(request.read_text()) == {"schema": 1, "id": ID, "requested_at": NOW.isoformat()}
+
+    preview = tmp_path / f"thumb-{ID}.jpg"
+    fixture = Image.new("RGB", (320, 180), "red")
+    fixture.save(preview)
+    preview.chmod(0o600)
+    old = NOW.timestamp() - 10
+    os.utime(preview, (old, old))
+    assert deck.thumbnail_frame(.5, NOW, visible=True) is None
+    Image.new("RGB", (641, 180), "red").save(preview)
+    fresh = NOW.timestamp() + 1
+    os.utime(preview, (fresh, fresh))
+    assert deck.thumbnail_frame(1, NOW, visible=True) is None
+    fixture.save(preview)
+    os.utime(preview, (fresh, fresh))
+    assert deck.thumbnail_frame(1.5, NOW, visible=True).size == fixture.size
+    assert not request.exists()
+
+    deck.move(1)
+    assert deck.thumbnail_frame(2, NOW, visible=True) is None
+    assert json.loads(request.read_text())["id"] == other
+    assert not deck.update(2, NOW, ZONE, permitted=False)
+    assert not request.exists() and deck.thumbnail_frame(2, NOW, visible=False) is None
+
+
+def test_thumbnail_presentation_changes_only_the_preview_box():
+    data = {"date": "SUN 11/01", "rows": [(NOW - timedelta(days=1), "West Fixture")],
+            "selected": 0, "first": 1, "count": 1, "thumbnail": True}
+    state = {"view": "camera_highlights", "now": NOW.isoformat(), "camera_highlights": data}
+    board = render_frame(state, {}, (512, 256))
+    config = {"led_effect": False, "brightness": 1}
+    plain = _present_frame(board, config, board.size)
+    board.info["camera_highlight_thumbnail"] = THUMB_BOX, Image.new("RGB", (320, 180), (255, 30, 20))
+    composite = _present_frame(board, config, board.size)
+    left, top, width, height = THUMB_BOX
+    assert ImageChops.difference(plain, composite).getbbox() == (left, top, left + width, top + height)
 
 
 def test_video_only_changes_the_highlights_media_box_and_preserves_aspect():

@@ -703,6 +703,10 @@ def _personal(draw, state, config, now, item, image=None):
         _text(draw, (496, 209), "VIA " + source, MUTED, align="right", max_width=165)
 
 
+def _dinner_option_photo_box(index):
+    return 22 + index * 122, 90, 104, 53
+
+
 def _dinner_options(draw, image, state, config, now):
     """Four numbered ideas; warm context after lunch, without alerts or sound."""
     from .display import decode_artwork
@@ -711,26 +715,25 @@ def _dinner_options(draw, image, state, config, now):
     background = (27, 16, 12) if choosing else BG
     panel = (40, 24, 17) if choosing else PANEL
     image.paste(background, (0, 0, 512, 256))
-    _header(draw, state, now, "WHAT'S FOR DINNER?")
-    _text(draw, (497, 40), local.strftime("%a %d %b"), AMBER, align="right", max_width=170)
-    _text(draw, (15, 64), "CHOOSE TONIGHT" if choosing else "FOUR EASY DINNER IDEAS",
-          AMBER if choosing else CYAN, 2, max_width=480)
+    _header(draw, state, now, "WHAT'S FOR DINNER?", page_scale=2, page_color=AMBER if choosing else CYAN)
+    _text(draw, (497, 44), local.strftime("%a %d %b"), AMBER, align="right", max_width=170)
     options = sorted(state["dinner_options"]["options"], key=lambda row: row["number"])
     for index, option in enumerate(options):
-        x = 15 + index * 124
-        draw.rectangle((x, 84, x + 114, 221), fill=panel, outline=LINE)
-        _text(draw, (x + 8, 90), str(option["number"]), AMBER, 2)
-        _text(draw, (x + 106, 94), f"{option['minutes']} MIN", MUTED, align="right", max_width=77)
+        photo_x, photo_y, photo_width, photo_height = _dinner_option_photo_box(index)
+        x = photo_x - 7
+        draw.rectangle((x, 61, x + 116, 228), fill=panel, outline=LINE)
+        _text(draw, (x + 8, 68), str(option["number"]), AMBER, 2)
+        _text(draw, (x + 109, 72), f"{option['minutes']} MIN", MUTED, align="right", max_width=77)
         picture = decode_artwork(option.get("image_data"))
         if picture is not None:
             from PIL import ImageOps
-            picture = ImageOps.fit(picture, (100, 61), method=Image.Resampling.LANCZOS)
-            image.paste(picture, (x + 7, 113))
+            picture = ImageOps.fit(picture, (photo_width, photo_height), method=Image.Resampling.LANCZOS)
+            image.paste(picture, (photo_x, photo_y))
         else:
-            draw.rectangle((x + 7, 113, x + 106, 173), fill=BG)
-            _text(draw, (x + 57, 139), "PHOTO", MUTED, align="center", max_width=90)
-            _text(draw, (x + 57, 151), "UNAVAILABLE", MUTED, align="center", max_width=90)
-        _draw_title(draw, option["title"], (x + 7, 181), 100, 33, scales=(1,), color=WHITE)
+            draw.rectangle((photo_x, photo_y, photo_x + photo_width - 1, photo_y + photo_height - 1), fill=BG)
+            _text(draw, (photo_x + photo_width // 2, 105), "PHOTO", MUTED, align="center", max_width=90)
+            _text(draw, (photo_x + photo_width // 2, 117), "UNAVAILABLE", MUTED, align="center", max_width=90)
+        _paragraph(draw, option["title"], (x + 5, 151), 108, lines=8, gap=3)
     draw.line((14, 232, 498, 232), fill=LINE)
 
 

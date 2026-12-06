@@ -1,5 +1,6 @@
 """Local-only yesterday view and on-demand HomeBase clip requests."""
 from datetime import timedelta
+import io
 import os
 from pathlib import Path
 import re
@@ -7,8 +8,10 @@ import secrets
 import stat
 import unicodedata
 
+from PIL import Image
+
 from .config import private_json
-from .echo_timers import _private, _utc_stamp, read_private_exchange
+from .echo_timers import _private, _utc_stamp, read_private_exchange, read_private_exchange_bytes
 from .highlight_player import EXCHANGE, HighlightPlayer
 
 
@@ -18,8 +21,13 @@ MAX_ROWS = 100
 MAX_AGE = timedelta(minutes=15)
 REQUEST_TIMEOUT = 65
 VIDEO_BOX = (23, 59, 466, 163)
+THUMB_BOX = (277, 67, 214, 121)
+THUMB_REQUEST = "thumbnail-request.json"
+THUMB_TIMEOUT = 22
+THUMB_BYTES = 256 * 1024
 _ID = re.compile(r"[0-9a-f]{32}")
 _BAD_SAMPLE = (OSError, ValueError, OverflowError, RecursionError)
+_BAD_IMAGE = _BAD_SAMPLE + (Image.DecompressionBombError, Image.DecompressionBombWarning)
 
 
 def _read_index(exchange, now, zone):
@@ -60,6 +68,8 @@ class CameraHighlights:
         self.pending = None
         self.request_nonce = None
         self.message = ""
+        self._thumb_event = self._thumb_image = self._thumb_request = self._thumb_deadline = None
+        self._thumb_poll = 0
 
     @property
     def active(self):
@@ -88,8 +98,24 @@ class CameraHighlights:
         self.player.close()
         self.message = ""
 
+    def _discard_thumb_request(self):
+        request, self._thumb_request = self._thumb_request, None
+        if request is None:
+            return
+        try:
+            if read_private_exchange(self.exchange, THUMB_REQUEST, 2048) == request:
+                (self.exchange / THUMB_REQUEST).unlink(missing_ok=True)
+        except _BAD_SAMPLE:
+            pass
+
+    def clear_thumbnail(self):
+        self._discard_thumb_request()
+        self._thumb_event = self._thumb_image = self._thumb_deadline = None
+        self._thumb_poll = 0
+
     def _clear(self):
         self.stop()
+        self.clear_thumbnail()
         self.sample = None
         self.selected = 0
 
@@ -178,6 +204,46 @@ class CameraHighlights:
             self.message = ""
         return image
 
+    def thumbnail_frame(self, tick, now, *, visible):
+        if not visible or not self.rows:
+            self.clear_thumbnail()
+            return None
+        instant, _, event_id = self.rows[self.selected]
+        if (event_id, instant) != self._thumb_event:
+            self.clear_thumbnail()
+            self._thumb_event = (event_id, instant)
+        if self._thumb_image is not None:
+            return self._thumb_image
+        if self._thumb_deadline is None and not self.active:
+            self._thumb_deadline = tick + THUMB_TIMEOUT
+            try:
+                if not self._allowed_directory():
+                    raise ValueError("Camera exchange is unavailable")
+                request = {"schema": 1, "id": event_id, "requested_at": now.isoformat()}
+                private_json(self.exchange / THUMB_REQUEST, request)
+                self._thumb_request = request
+            except _BAD_SAMPLE:
+                return None
+        if self._thumb_request is None:
+            return None
+        if tick >= self._thumb_deadline:
+            self._discard_thumb_request()
+        elif tick >= self._thumb_poll:
+            self._thumb_poll = tick + .5
+            try:
+                request_ns = round(_utc_stamp(self._thumb_request["requested_at"]).timestamp() * 1_000_000) * 1000
+                raw = read_private_exchange_bytes(self.exchange, f"thumb-{event_id}.jpg", THUMB_BYTES,
+                                                  modified_since_ns=request_ns)
+                with Image.open(io.BytesIO(raw), formats=("JPEG",)) as picture:
+                    if not (1 <= picture.width <= 640 and 1 <= picture.height <= 360):
+                        return None
+                    self._thumb_image = picture.convert("RGB")
+                    self._thumb_image.info.clear()
+            except _BAD_IMAGE:
+                return None
+            self._discard_thumb_request()
+        return self._thumb_image
+
     def view(self, zone):
         day = self.sample[0] if self.sample is not None else None
         start = self.selected // 5 * 5
@@ -185,7 +251,8 @@ class CameraHighlights:
         return {"date": day.strftime("%a %m/%d") if day else "",
                 "rows": [(instant.astimezone(zone), name) for instant, name, _ in self.rows[start:start + 5]],
                 "selected": self.selected - start, "first": start + 1, "count": len(self.rows),
-                "message": self.message,
+                "message": self.message, "thumbnail": self._thumb_image is not None,
+                "thumbnail_loading": self._thumb_request is not None,
                 "clip_label": (format_clip_label(active_row, zone) if active_row else "")}
 
 
@@ -196,7 +263,7 @@ def format_clip_label(row, zone):
 
 
 def draw_highlights(draw, state, now):
-    from .render import AMBER, CYAN, LINE, MUTED, PANEL, WHITE, _header, _text
+    from .render import AMBER, CYAN, LINE, MUTED, PANEL, WHITE, _header, _text, _width
     from .time_format import format_time
 
     data = state.get("camera_highlights", {})
@@ -212,11 +279,17 @@ def draw_highlights(draw, state, now):
         for index, (clock, name) in enumerate(rows):
             y = 61 + index * 30
             selected = index == data["selected"]
-            draw.rectangle((15, y, 496, y + 26), fill=PANEL, outline=CYAN if selected else LINE)
-            _text(draw, (29, y + 7), format_time(clock, include_zone=True), CYAN, 2, max_width=143)
-            _text(draw, (176, y + 7), name, WHITE, 2, max_width=303)
+            draw.rectangle((15, y, 263, y + 26), fill=PANEL, outline=CYAN if selected else LINE)
+            scale = 2 if _width(name, 2) <= 233 else 1
+            _text(draw, (23, y + (3 if scale == 2 else 6)), name, WHITE, scale, max_width=233)
+            _text(draw, (23, y + 18), format_time(clock, include_zone=True), CYAN, max_width=230)
+        draw.rectangle((271, 61, 496, 207), fill=PANEL, outline=LINE)
+        if not data.get("thumbnail"):
+            prompt = "LOADING PREVIEW" if data.get("thumbnail_loading") else "NO PREVIEW"
+            _text(draw, (384, 123), prompt, MUTED, align="center")
+        _text(draw, (384, 194), "V PLAY CLIP", CYAN, align="center")
         first, count = data["first"], data["count"]
         _text(draw, (497, 217), f"{first}-{first + len(rows) - 1} / {count}", MUTED, align="right")
-        _text(draw, (15, 217), data.get("message") or "UP/DOWN SELECT / V PLAY OR STOP",
+        _text(draw, (15, 217), data.get("message") or "UP/DOWN SELECT",
               AMBER if data.get("message") else MUTED, max_width=400)
     draw.line((14, 231, 497, 231), fill=LINE)

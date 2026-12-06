@@ -24,7 +24,8 @@ def test_food_photos_bypass_led_gaps_and_recheck_expiry_and_kids_home():
     display.attach_dinner_photos(image, state, config, (1536, 768), NOW)
     assert len(image.info['meal_patches']) == 4
     shown = display._present_frame(image, config, (1536, 768))
-    x, y = 22 * 3 + 30, 113 * 3 + 30
+    photo_x, photo_y, _, _ = render._dinner_option_photo_box(0)
+    x, y = photo_x * 3 + 30, photo_y * 3 + 30
     assert {shown.getpixel((x + dx, y + dy)) for dx in range(9) for dy in range(9)} == {(90, 20, 15)}
     for change, instant in (({'kids': state['kids'] | {'state': 'away'}}, NOW),
                              ({}, NOW + timedelta(minutes=31)),
@@ -87,15 +88,40 @@ def test_four_numbered_columns_paste_only_current_sanitized_picture_pixels():
     before = deepcopy(state)
     image, labels = frame(state, config)
     for index, color in enumerate(COLORS):
-        x = 15 + index * 124
-        assert image.getpixel((x + 40, 135)) == color
+        x, y, width, height = render._dinner_option_photo_box(index)
+        assert image.getpixel((x + width // 2, y + height // 2)) == color
         assert str(index + 1) in labels
         assert f"FICTIONAL MEAL {index + 1}" in labels
         assert f"{10 + index * 5} MIN" in labels
-    assert "FOUR EASY DINNER IDEAS" in labels
+    assert "WHAT'S FOR DINNER?" in labels and "FOUR EASY DINNER IDEAS" not in labels
     assert image.size == (512, 256) and image.mode == "RGB" and image.info == {}
     assert state == before
     assert "dinner_options" not in display.ANIMATED_VIEWS
+
+
+def test_long_meal_names_fit_below_all_four_photos_without_truncation():
+    state, config = fixture()
+    titles = [
+        "Caramelized cauliflower and chickpeas over lemon tahini rice with toasted cumin",
+        "Chicken tikka masala with garlic naan and tangy cucumber yogurt over basmati",
+        "Pan-seared salmon with chili-lime corn and creamy avocado cilantro quinoa salad",
+        "Delicious farmhouse casserole alongside squash and marmalade vegetables",
+    ]
+    for option, title in zip(state["dinner_options"]["options"], titles):
+        option["title"] = title
+
+    with patch.object(render, "_text", wraps=render._text) as text:
+        image = render.render_frame(state, config)
+
+    for index, title in enumerate(titles):
+        x, y, width, height = render._dinner_option_photo_box(index)
+        assert image.getpixel((x + width // 2, y + height // 2)) == COLORS[index]
+        calls = [call for call in text.call_args_list
+                 if call.args[1][0] == x - 2 and y + height < call.args[1][1] < 228]
+        assert len(calls) > 2
+        assert " ".join(call.args[2] for call in calls) == title.upper()
+        assert all(render._width(call.args[2]) <= call.kwargs["max_width"] for call in calls)
+        assert calls[-1].args[1][1] + 6 < 228
 
 
 def test_lunch_boundary_only_warms_background_without_an_alert():
@@ -106,7 +132,8 @@ def test_lunch_boundary_only_warms_background_without_an_alert():
     after, changed = frame(state, config, after_time)
     assert before.getpixel((0, 100)) == render.BG
     assert after.getpixel((0, 100)) == (27, 16, 12)
-    assert "CHOOSE TONIGHT" in changed and "FOUR EASY DINNER IDEAS" in labels
+    assert "WHAT'S FOR DINNER?" in changed and "WHAT'S FOR DINNER?" in labels
+    assert "CHOOSE TONIGHT" not in changed and "FOUR EASY DINNER IDEAS" not in labels
     assert not any("ALERT" in label or "WARNING" in label or "OVERDUE" in label for label in changed)
 
 

@@ -321,6 +321,7 @@ def test_timer_and_ticker_are_live_layers_outside_the_card_reveal(monkeypatch):
 
 def test_v_plays_the_selected_camera_clip_and_guest_clears_it(monkeypatch, tmp_path):
     import json
+    import os
     from flightwall.camera_highlights import CameraHighlights
 
     pygame = pytest.importorskip("pygame")
@@ -331,6 +332,11 @@ def test_v_plays_the_selected_camera_clip_and_guest_clears_it(monkeypatch, tmp_p
     index = tmp_path / "index.json"
     index.write_text(json.dumps({"schema": 1, "day": day, "sampled_at": NOW.isoformat(), "events": rows}))
     index.chmod(0o600)
+    for event, color in zip(rows, ("red", "blue")):
+        picture = tmp_path / f"thumb-{event['id']}.jpg"
+        Image.new("RGB", (320, 180), color).save(picture)
+        picture.chmod(0o600)
+        os.utime(picture, (NOW.timestamp() + 1, NOW.timestamp() + 1))
 
     class Player:
         status = "idle"
@@ -361,8 +367,12 @@ def test_v_plays_the_selected_camera_clip_and_guest_clears_it(monkeypatch, tmp_p
     shots = gui(monkeypatch, [[], [key(pygame, pygame.K_LEFT)], [key(pygame, pygame.K_DOWN)],
                               [key(pygame, pygame.K_v)], [key(pygame, pygame.K_g)]])
     assert requests == ["b" * 32]
+    previews = [shots.frames[n].info["camera_highlight_thumbnail"][1].getpixel((50, 50)) for n in (1, 2)]
+    assert previews[0][0] > 240 and previews[1][2] > 240
     assert "camera_highlight_video" in shots.frames[3].info
+    assert "camera_highlight_thumbnail" not in shots.frames[3].info
     assert "camera_highlight_video" not in shots.frames[4].info
+    assert "camera_highlight_thumbnail" not in shots.frames[4].info
     assert shots.states[4]["view"] != "camera_highlights"
     assert not (tmp_path / "request.json").exists()
 

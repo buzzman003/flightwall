@@ -1,3 +1,13 @@
+0.4.62 DINNER TITLES AND CAMERA PREVIEWS
+
+Check the four-option card with long dish names at 1080p and the native LED
+layout. On Batocera, use a listed Person event and verify its thumbnail and V
+playback through the frozen application. For the reported decoder regression,
+the same archive clip failed when given the app's bundled library search path
+and decoded two frames with the system path. Check selection changes and
+Guest mode for immediate removal of the previous preview. If the station has
+no usable thumbnail or frame, the event list and V controls remain available.
+
 0.4.61 CAMERA HIGHLIGHTS
 
 Test yesterday boundaries through DST, exact camera-specific Person matching,

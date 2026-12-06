@@ -1,3 +1,11 @@
+## 0.4.62 Dinner titles and camera previews
+
+Keep dish numbers, images, and full readable titles aligned in the four-column
+dinner layout. Camera thumbnails are local and bound to the currently selected
+confirmed Person event. Remove private images from the display when eligibility
+changes. Run the Batocera video decoder with the host library path and continue
+to limit playback to a single private file descriptor.
+
 ## 0.4.61 Camera highlights
 
 The native GUI reads bounded, fresh snapshots for yesterday in the configured

@@ -8,6 +8,7 @@ from contextlib import suppress
 from dataclasses import dataclass
 from datetime import datetime, time, timedelta, timezone
 from hashlib import blake2s
+from io import BytesIO
 import json
 import logging
 import os
@@ -25,6 +26,7 @@ UTC = timezone.utc
 LOG = logging.getLogger(__name__)
 TOKEN = re.compile("[0-9a-f]{32}")
 CLIP = re.compile(r"clip-[0-9a-f]{32}\.mp4")
+THUMB = re.compile(r"thumb-[0-9a-f]{32}\.jpg")
 PERSON_KINDS = {"PERSON", "IDENTITY_PERSON", "STRANGER_PERSON"}
 MAX_CAMERA = 4
 MAX_EVENTS = 48
@@ -35,6 +37,10 @@ ARCHIVE_DAYS = 4
 ARCHIVE_REFRESH = 180
 PLAY_TIMEOUT = 38
 CLIP_TTL = 150
+THUMB_LIMIT = 256 * 1024
+THUMB_PREFIX_LIMIT = 8 * 1024 * 1024
+THUMB_SIZE = (640, 360)
+THUMB_CACHE_SIZE = 8
 REQUEST_AGE = timedelta(seconds=25)
 INDEX_AGE = timedelta(minutes=15)
 
@@ -98,6 +104,7 @@ class _SeenClip:
     at: datetime
     station: object
     row: object
+    trigger_offset: float
 
 
 def _match(camera, camera_name, row, day, zone, tags):
@@ -125,7 +132,8 @@ def _match(camera, camera_name, row, day, zone, tags):
             and stamp.astimezone(zone).date() == day
             and start - timedelta(seconds=20) <= stamp <= end + timedelta(seconds=20)
         ):
-            return _SeenClip(keys[0], camera_name, stamp.astimezone(UTC), station, row)
+            return _SeenClip(keys[0], camera_name, stamp.astimezone(UTC), station, row,
+                             (stamp - start).total_seconds())
     return None
 
 
@@ -156,6 +164,28 @@ class _Request:
         )
 
 
+@dataclass(frozen=True)
+class _ThumbnailRequest:
+    id: str
+    requested_at: datetime
+
+    @classmethod
+    def fresh(cls, data, now):
+        request = cls.parse(data)
+        if request and now - REQUEST_AGE <= request.requested_at <= now + timedelta(seconds=5):
+            return request
+        return None
+
+    @classmethod
+    def parse(cls, data):
+        if (not isinstance(data, dict) or set(data) != {"schema", "id", "requested_at"}
+                or type(data["schema"]) is not int or data["schema"] != 1
+                or not isinstance(data["id"], str) or not TOKEN.fullmatch(data["id"])):
+            return None
+        stamp = _moment(data["requested_at"])
+        return cls(data["id"], stamp) if stamp is not None else None
+
+
 class _Exchange:
     """File protocol inside the resident pilot's private config bind."""
 
@@ -166,6 +196,7 @@ class _Exchange:
         self.root.mkdir(mode=0o700, exist_ok=True)
         self._check()
         self.clear_media()
+        self.clear_thumbnails()
         self.remove("index.json")
 
     def _check(self):
@@ -231,10 +262,32 @@ class _Exchange:
         if not expired_only:
             self.remove("playback.json")
 
-    def request(self):
+    def request(self, name="request.json"):
         with suppress(OSError):
-            return self.read("request.json", 2048)
+            return self.read(name, 2048)
         return None
+
+    def clear_thumbnails(self):
+        self._check()
+        for path in self.root.iterdir():
+            if THUMB.fullmatch(path.name) or (path.name.startswith(".highlights-thumb-") and not path.is_dir()):
+                path.unlink(missing_ok=True)
+
+    def publish_thumbnail(self, request, data):
+        if not 0 < len(data) <= THUMB_LIMIT:
+            return
+        if request != _ThumbnailRequest.parse(self.request("thumbnail-request.json")):
+            return
+        with tempfile.NamedTemporaryFile(mode="wb", dir=self.root, prefix=".highlights-thumb-",
+                                         delete=False) as handle:
+            path = Path(handle.name)
+            try:
+                handle.write(data)
+                handle.close()
+                if request == _ThumbnailRequest.parse(self.request("thumbnail-request.json")):
+                    os.replace(path, self.root / f"thumb-{request.id}.jpg")
+            finally:
+                path.unlink(missing_ok=True)
 
     def publish_media(self, target, request):
         if not request.matches(self.request()):
@@ -250,6 +303,36 @@ class _Exchange:
             self.write("playback.json", request.reply(status))
         else:
             self.remove(f"clip-{request.nonce}.mp4")
+
+
+class _PreviewUnavailable(Exception):
+    """The selected recording did not yield a usable preview."""
+
+
+class _SampleReady(Exception):
+    """Stop a thumbnail's archive transfer at its private prefix-size cap."""
+
+
+async def _extract_frame(hass, source, output, position):
+    from custom_components.eufy_home_security.snapshots import ffmpeg_command
+
+    process = await asyncio.create_subprocess_exec(
+        *ffmpeg_command(hass), "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
+        "-protocol_whitelist", "file", "-f", "mpegts", "-threads", "2", "-i", str(source),
+        "-map", "0:v:0", "-an", "-sn", "-dn", "-ss", f"{position:.2f}", "-frames:v", "1",
+        "-vf", "scale=640:360:force_original_aspect_ratio=decrease", "-q:v", "3", "-f", "image2",
+        "-update", "1", str(output),
+        stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.DEVNULL,
+        stderr=asyncio.subprocess.DEVNULL,
+    )
+    try:
+        if await process.wait() != 0:
+            raise _PreviewUnavailable("The video frame could not be extracted")
+    finally:
+        if process.returncode is None:
+            with suppress(ProcessLookupError):
+                process.kill()
+            await process.wait()
 
 
 async def _stage_media(hass, exchange, request, selected, zone):
@@ -282,7 +365,7 @@ async def _stage_media(hass, exchange, request, selected, zone):
             clip = await selected.station.async_download_recording(selected.row, write, wait=False)
             await run_io(ts.close)
             if not clip.complete or not clip.video_frames or not 0 < clip.duration_s <= MAX_DURATION:
-                raise ValueError("Archive transfer did not produce a complete short clip")
+                raise _PreviewUnavailable("Archive transfer did not produce a complete short clip")
             await _async_remux(ffmpeg_command(hass), source, target, codec=clip.codec)
             if datetime.now(UTC).astimezone(zone).date() - timedelta(days=1) != selected.at.astimezone(zone).date():
                 raise ValueError("The requested clip is no longer in the yesterday window")
@@ -291,6 +374,84 @@ async def _stage_media(hass, exchange, request, selected, zone):
         await run_io(ts.close)
         await run_io(source.unlink, True)
         await run_io(target.unlink, True)
+
+
+def _jpeg_thumbnail(data):
+    from PIL import Image
+
+    if not 0 < len(data) <= 8 * 1024 * 1024:
+        raise ValueError("Unexpected eufy thumbnail size")
+    with Image.open(BytesIO(data), formats=("JPEG",)) as image:
+        if not 0 < image.width * image.height <= 4096 * 4096:
+            raise ValueError("Unexpected eufy thumbnail dimensions")
+        image.thumbnail(THUMB_SIZE, Image.Resampling.LANCZOS)
+        with BytesIO() as output:
+            image.convert("RGB").save(output, "JPEG", quality=80)
+            result = output.getvalue()
+    if not 0 < len(result) <= THUMB_LIMIT:
+        raise ValueError("Camera thumbnail output exceeded its private bound")
+    return result
+
+
+async def _capture_thumbnail(hass, exchange, selected):
+    """Fetch the exact event's still, or use video around its trigger time."""
+    from eufy_home_security.events import is_station_still_path
+    from eufy_home_security.exceptions import EufySecurityError
+
+    run_io = hass.async_add_executor_job
+    still_path = selected.row.thumb_path
+    if is_station_still_path(still_path):
+        with suppress(EufySecurityError, TimeoutError, OSError, ValueError):
+            async with asyncio.timeout(6):
+                still = await selected.station.async_fetch_still(still_path, timeout=5)
+                if still.is_image:
+                    return await run_io(_jpeg_thumbnail, still.data)
+
+    await run_io(exchange._check)
+
+    def open_sample():
+        return tempfile.NamedTemporaryFile(mode="w+b", suffix=".ts", prefix=".highlights-thumb-",
+                                           dir=exchange.root, delete=False)
+
+    handle = await run_io(open_sample)
+    source = Path(handle.name)
+    target = source.with_suffix(".jpg")
+    transferred = 0
+
+    async def write(chunk):
+        nonlocal transferred
+        piece = chunk[:THUMB_PREFIX_LIMIT - transferred]
+        transferred += len(piece)
+        await run_io(handle.write, piece)
+        if transferred == THUMB_PREFIX_LIMIT:
+            raise _SampleReady()
+
+    def read_frame():
+        with target.open("rb") as image:
+            return _jpeg_thumbnail(image.read(THUMB_LIMIT + 1))
+
+    try:
+        with suppress(EufySecurityError, TimeoutError, _SampleReady):
+            async with asyncio.timeout(9):
+                await selected.station.async_play_recording(selected.row, write, wait=False, realtime=False)
+        await run_io(handle.close)
+        if not transferred:
+            raise _PreviewUnavailable("No video for the selected thumbnail")
+        offset = min(5.0, max(0.5, selected.trigger_offset + 0.5))
+        for position in (offset, 0.0):
+            try:
+                await run_io(target.unlink, True)
+                async with asyncio.timeout(2):
+                    await _extract_frame(hass, source, target, position)
+                    return await run_io(read_frame)
+            except (_PreviewUnavailable, OSError, ValueError, TimeoutError):
+                continue
+        raise _PreviewUnavailable("No representative frame for the selected thumbnail")
+    finally:
+        await run_io(handle.close)
+        await run_io(source.unlink, True)
+        await run_io(target.unlink, True)
+
 
 class _Broker:
     def __init__(self, hass, exchange, zone):
@@ -305,6 +466,7 @@ class _Broker:
         self.sampled = None
         self.day = None
         self.seen = OrderedDict()
+        self.thumbnail_cache = OrderedDict()
 
     def _discover(self):
         from custom_components.eufy_home_security.station_recordings import RecordingError, _camera
@@ -387,28 +549,50 @@ class _Broker:
         self.selected = {clip.id: clip for clip in clips}
         return True
 
-    async def _play(self, request, now, day):
-        run_io = self.hass.async_add_executor_job
-        status = "unavailable"
-        staging = False
-        await run_io(self.exchange.clear_media)
-        selected = self.selected.get(request.id)
+    def _selected_clip(self, event_id, now, day):
+        selected = self.selected.get(event_id)
         if (
             selected and self.sampled and now - self.sampled <= INDEX_AGE
             and selected.at.astimezone(self.zone).date() == day
         ):
+            return selected
+        return None
+
+    async def _play(self, request, now, day):
+        run_io = self.hass.async_add_executor_job
+        status = "unavailable"
+        await run_io(self.exchange.clear_media)
+        if selected := self._selected_clip(request.id, now, day):
             # Only a current request from the display starts this transfer.
             try:
-                staging = True
                 await _stage_media(self.hass, self.exchange, request, selected, self.zone)
                 status = "ready"
             except Exception as error:
-                LOG.debug("Camera highlight playback unavailable (%s)", type(error).__name__)
+                LOG.warning("Camera highlight playback unavailable (%s)", type(error).__name__)
         try:
             await run_io(self.exchange.respond, request, status)
         finally:
-            if staging and status != "ready":
+            if selected is not None and status != "ready":
                 await run_io(self.exchange.remove, f"clip-{request.nonce}.mp4")
+
+    async def _thumbnail(self, request, now, day):
+        selected = self._selected_clip(request.id, now, day)
+        if selected is None:
+            return
+        key = (selected.id, selected.at)
+        try:
+            picture = self.thumbnail_cache.get(key)
+            if picture is None:
+                async with asyncio.timeout(20):
+                    picture = await _capture_thumbnail(self.hass, self.exchange, selected)
+                self.thumbnail_cache[key] = picture
+            self.thumbnail_cache.move_to_end(key)
+            while len(self.thumbnail_cache) > THUMB_CACHE_SIZE:
+                self.thumbnail_cache.popitem(last=False)
+            if day == datetime.now(UTC).astimezone(self.zone).date() - timedelta(days=1):
+                await self.hass.async_add_executor_job(self.exchange.publish_thumbnail, request, picture)
+        except Exception as error:
+            LOG.debug("Camera highlight thumbnail unavailable (%s)", type(error).__name__)
 
     async def _save_tags(self, now):
         kept = _keep_tags(self.tags, now, self.zone)
@@ -426,6 +610,7 @@ class _Broker:
     async def run(self):
         run_io = self.hass.async_add_executor_job
         refresh = player = playback_request = None
+        thumbnail = thumbnail_request = None
         try:
             await run_io(self.exchange.prepare)
             stored = await run_io(self.exchange.read, "person-tags.json", 262144)
@@ -450,6 +635,7 @@ class _Broker:
                     next_discovery = tick + 15
                 if day != self.day:
                     self.selected.clear()
+                    self.thumbnail_cache.clear()
                     await run_io(self.exchange.remove, "index.json")
                     self.day = day
                     next_scan = 0.0
@@ -476,20 +662,36 @@ class _Broker:
                         self.seen[request.nonce] = None
                         if len(self.seen) > 128:
                             self.seen.popitem(last=False)
+                        if thumbnail is not None:
+                            thumbnail.cancel()
+                            await asyncio.gather(thumbnail, return_exceptions=True)
+                            thumbnail = None
                         player = asyncio.create_task(self._play(request, now, day))
                         playback_request = request
+                raw_thumbnail = await run_io(self.exchange.request, "thumbnail-request.json")
+                selection = _ThumbnailRequest.parse(raw_thumbnail) if playback_request is None else None
+                if thumbnail_request != selection:
+                    if thumbnail is not None:
+                        thumbnail.cancel()
+                        await asyncio.gather(thumbnail, return_exceptions=True)
+                        thumbnail = None
+                    await run_io(self.exchange.clear_thumbnails)
+                    thumbnail_request = selection
+                    if selection and _ThumbnailRequest.fresh(raw_thumbnail, now):
+                        thumbnail = asyncio.create_task(self._thumbnail(selection, now, day))
                 await self._save_tags(now)
                 await asyncio.sleep(1)
         finally:
             for _, unsubscribe in self.subscriptions.values():
                 unsubscribe()
-            for task in (refresh, player):
+            for task in (refresh, player, thumbnail):
                 if task is not None:
                     task.cancel()
                     await asyncio.gather(task, return_exceptions=True)
             with suppress(OSError):
                 await self._save_tags(datetime.now(UTC))
                 await run_io(self.exchange.clear_media)
+                await run_io(self.exchange.clear_thumbnails)
                 await run_io(self.exchange.remove, "index.json")
 
 

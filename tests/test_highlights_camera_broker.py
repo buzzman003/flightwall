@@ -1,12 +1,15 @@
 """Exact eufy archive joins and the private highlights file exchange."""
 
+from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
+from io import BytesIO
 import os
 import re
 import sys
 from types import SimpleNamespace as Value
 from zoneinfo import ZoneInfo
 
+from PIL import Image
 import pytest
 
 from integrations.home_assistant.custom_components import flightwall_highlights as highlights
@@ -82,6 +85,120 @@ def test_playback_request_requires_fresh_day_bound_id_and_nonce():
         assert highlights._Request.fresh(base | invalid, NOW) is None
 
 
+def test_thumbnail_request_requires_exact_fresh_event_id_and_timestamp():
+    payload = {"schema": 1, "id": "a" * 32, "requested_at": NOW.isoformat()}
+    assert highlights._ThumbnailRequest.fresh(payload, NOW) == highlights._ThumbnailRequest("a" * 32, NOW)
+    for invalid in (
+        {"schema": True}, {"id": "../clip.jpg"}, {"requested_at": (NOW - timedelta(minutes=1)).isoformat()},
+        {"requested_at": NOW.replace(tzinfo=None).isoformat()}, {"nonce": "b" * 32},
+    ):
+        assert highlights._ThumbnailRequest.fresh(payload | invalid, NOW) is None
+
+
+def test_thumbnail_cache_reuses_only_the_requested_verified_event(monkeypatch):
+    now = datetime.now(timezone.utc)
+    yesterday = now.astimezone(ZONE).date() - timedelta(days=1)
+    clip_at = datetime(yesterday.year, yesterday.month, yesterday.day, 12, tzinfo=ZONE)
+    captures, published = [], []
+    event_id = "a" * 32
+
+    async def executor(func, *args):
+        return func(*args)
+
+    async def capture(_hass, _exchange, selected):
+        captures.append(selected.at)
+        return b"verified jpeg bytes"
+
+    @asynccontextmanager
+    async def timeout(_seconds):
+        yield
+
+    monkeypatch.setattr(highlights, "_capture_thumbnail", capture)
+    monkeypatch.setattr(highlights.asyncio, "timeout", timeout)
+    exchange = Value(publish_thumbnail=lambda request, data: published.append((request, data)))
+    broker = highlights._Broker(Value(async_add_executor_job=executor), exchange, ZONE)
+    broker.selected[event_id] = Value(id=event_id, at=clip_at)
+    broker.sampled = now
+
+    async def test():
+        await broker._thumbnail(highlights._ThumbnailRequest("b" * 32, now), now, yesterday)
+        assert not captures and not published
+        first = highlights._ThumbnailRequest(event_id, now)
+        second = highlights._ThumbnailRequest(event_id, now + timedelta(seconds=1))
+        await broker._thumbnail(first, now, yesterday)
+        await broker._thumbnail(second, now, yesterday)
+        assert captures == [clip_at]
+        assert [request for request, _ in published] == [first, second]
+        broker.sampled = now - timedelta(minutes=20)
+        await broker._thumbnail(first, now, yesterday)
+        assert len(published) == 2
+
+    # Stub collaborators finish immediately without a Windows loopback socket.
+    with pytest.raises(StopIteration):
+        test().send(None)
+
+
+def test_thumbnail_is_resized_and_stripped_of_camera_metadata():
+    with BytesIO() as source:
+        Image.new("RGB", (1600, 900), (15, 60, 90)).save(source, "JPEG", exif=b"Exif\x00\x00sensitive")
+        jpeg = highlights._jpeg_thumbnail(source.getvalue())
+    assert len(jpeg) <= highlights.THUMB_LIMIT
+    with Image.open(BytesIO(jpeg)) as decoded:
+        assert decoded.size == (640, 360)
+        assert "exif" not in decoded.info
+
+
+def test_thumbnail_prefers_archive_still_and_extracts_near_trigger_when_missing(monkeypatch, tmp_path):
+    class EufyError(Exception):
+        pass
+
+    @asynccontextmanager
+    async def timeout(_seconds):
+        yield
+
+    with BytesIO() as source:
+        Image.new("RGB", (320, 180), "blue").save(source, "JPEG")
+        original = source.getvalue()
+    requested = []
+
+    async def executor(func, *args):
+        return func(*args)
+
+    async def still(path, **_limits):
+        requested.append(path)
+        return Value(is_image=True, data=original)
+
+    async def replay(row, write, *, wait, realtime):
+        assert row is selected.row and not wait and not realtime
+        requested.append("archive")
+        await write(b"verified video prefix")
+
+    async def extract(_hass, source, target, position):
+        assert source.read_bytes() == b"verified video prefix"
+        requested.append(position)
+        target.write_bytes(original)
+
+    monkeypatch.setitem(sys.modules, "eufy_home_security.events",
+                       Value(is_station_still_path=lambda path: path == "/zx/event.jpg"))
+    monkeypatch.setitem(sys.modules, "eufy_home_security.exceptions", Value(EufySecurityError=EufyError))
+    monkeypatch.setattr(highlights.asyncio, "timeout", timeout)
+    monkeypatch.setattr(highlights, "_extract_frame", extract)
+    hass = Value(async_add_executor_job=executor)
+    exchange = Value(root=tmp_path, _check=lambda: None)
+    selected = Value(station=Value(async_fetch_still=still, async_play_recording=replay),
+                     row=Value(thumb_path="/zx/event.jpg"), trigger_offset=2)
+
+    async def test():
+        assert await highlights._capture_thumbnail(hass, exchange, selected)
+        selected.row.thumb_path = None
+        assert await highlights._capture_thumbnail(hass, exchange, selected)
+
+    with pytest.raises(StopIteration):
+        test().send(None)
+    assert requested == ["/zx/event.jpg", "archive", 2.5]
+    assert list(tmp_path.iterdir()) == []
+
+
 def test_broker_stages_only_an_explicit_request_for_known_yesterday_clip(monkeypatch):
     staged, replies = [], []
     request = highlights._Request("a" * 32, "b" * 32)
@@ -150,3 +267,25 @@ def test_exchange_privacy_and_expired_clip_cleanup(tmp_path):
     exchange.clear_media(expired_only=True)
     assert not clip.exists()
     assert not (exchange.root / "playback.json").exists()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Broker runs in Linux Home Assistant")
+def test_thumbnail_exchange_rechecks_selection_before_private_publication(tmp_path):
+    exchange = highlights._Exchange(tmp_path / "exchange")
+    exchange.prepare()
+    name = "thumbnail-request.json"
+    request = highlights._ThumbnailRequest("a" * 32, NOW)
+    file = exchange.root / f"thumb-{request.id}.jpg"
+    raw = {"schema": 1, "id": request.id, "requested_at": NOW.isoformat()}
+    exchange.write(name, raw | {"requested_at": (NOW + timedelta(seconds=1)).isoformat()})
+    exchange.publish_thumbnail(request, b"stale")
+    assert not file.exists()
+    exchange.write(name, raw)
+    exchange.publish_thumbnail(request, b"x" * (highlights.THUMB_LIMIT + 1))
+    assert not file.exists()
+    exchange.publish_thumbnail(request, b"private jpeg")
+    assert file.read_bytes() == b"private jpeg"
+    assert file.stat().st_mode & 0o777 == 0o600
+    exchange.remove(name)
+    exchange.clear_thumbnails()
+    assert not file.exists()

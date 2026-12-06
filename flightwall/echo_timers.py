@@ -37,7 +37,7 @@ def _private(info):
     return os.name != "posix" or (info.st_uid == os.geteuid() and not info.st_mode & 0o077)
 
 
-def read_private_exchange(directory, filename, max_bytes):
+def read_private_exchange_bytes(directory, filename, max_bytes, *, modified_since_ns=None):
     """Read one bounded root-private regular file from the local HA mount."""
     directory_info = directory.lstat()
     if not stat.S_ISDIR(directory_info.st_mode) or not _private(directory_info):
@@ -59,11 +59,17 @@ def read_private_exchange(directory, filename, max_bytes):
     with os.fdopen(descriptor, "rb") as stream:
         info = os.fstat(stream.fileno())
         if (not stat.S_ISREG(info.st_mode) or not _private(info)
-                or info.st_nlink != 1 or not 0 < info.st_size <= max_bytes):
+                or info.st_nlink != 1 or not 0 < info.st_size <= max_bytes
+                or modified_since_ns is not None and info.st_mtime_ns < modified_since_ns):
             raise ValueError("Echo timer snapshot is not a private bounded file")
         raw = stream.read(max_bytes + 1)
         if len(raw) != info.st_size or os.fstat(stream.fileno()).st_mtime_ns != info.st_mtime_ns:
             raise ValueError("Echo timer snapshot changed during read")
+    return raw
+
+
+def read_private_exchange(directory, filename, max_bytes):
+    raw = read_private_exchange_bytes(directory, filename, max_bytes)
     return json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_fields)
 
 

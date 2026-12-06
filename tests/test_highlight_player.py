@@ -19,6 +19,28 @@ def test_ffmpeg_can_read_only_the_opened_descriptor_and_produces_bounded_muted_f
     assert "-an" in args and args[-1] == "pipe:1"
 
 
+@pytest.mark.parametrize("original", (None, "/host/lib"))
+def test_frozen_player_passes_system_library_path_to_ffmpeg(monkeypatch, original):
+    monkeypatch.setattr(highlight_player.sys, "frozen", True, raising=False)
+    monkeypatch.setenv("LD_LIBRARY_PATH", "/app/_internal")
+    if original is None:
+        monkeypatch.delenv("LD_LIBRARY_PATH_ORIG", raising=False)
+    else:
+        monkeypatch.setenv("LD_LIBRARY_PATH_ORIG", original)
+    received = []
+
+    def start(_args, *, env, **_kwargs):
+        received.append(env)
+        raise OSError("Synthetic decoder failure")
+
+    monkeypatch.setattr(highlight_player.subprocess, "Popen", start)
+    with open(os.devnull, "rb") as source:
+        highlight_player._play(highlight_player._Job(), os.dup(source.fileno()))
+    assert len(received) == 1 and received[0].get("LD_LIBRARY_PATH") == original
+    assert "LD_LIBRARY_PATH_ORIG" not in received[0]
+    assert os.environ["LD_LIBRARY_PATH"] == "/app/_internal"
+
+
 def test_player_hides_frames_immediately_and_signals_its_worker(monkeypatch):
     painting = threading.Event()
     stopped = threading.Event()

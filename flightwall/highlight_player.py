@@ -71,6 +71,19 @@ def _decoder_args(fd):
             "-vf", filters, "-pix_fmt", "rgb24", "-threads", "1", "-f", "rawvideo", "pipe:1"]
 
 
+def _decoder_env():
+    if not getattr(sys, "frozen", False):
+        return None
+    # The system decoder needs Batocera's libraries, outside the frozen bundle.
+    env = os.environ.copy()
+    original = env.pop("LD_LIBRARY_PATH_ORIG", None)
+    if original is None:
+        env.pop("LD_LIBRARY_PATH", None)
+    else:
+        env["LD_LIBRARY_PATH"] = original
+    return env
+
+
 @dataclass
 class _Job:
     stop: threading.Event = field(default_factory=threading.Event)
@@ -85,7 +98,7 @@ def _play(job, fd):
     try:
         if job.stop.is_set():
             return
-        process = subprocess.Popen(_decoder_args(fd), pass_fds=(fd,),
+        process = subprocess.Popen(_decoder_args(fd), pass_fds=(fd,), env=_decoder_env(),
                                    stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
         frames = 0
         next_frame_at = time.monotonic()

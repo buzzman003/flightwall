@@ -1,3 +1,9 @@
+FLIGHT WALL 0.4.62 — DINNER TITLES AND CAMERA PREVIEWS
+
+What's for Dinner uses taller text areas for all four dish names. On the
+camera card, select an event with Up or Down to preview a thumbnail. Press V
+to play that clip. Batocera's decoder starts with the system library path.
+
 FLIGHT WALL 0.4.61 — CAMERA HIGHLIGHTS
 
 An optional private Home Assistant companion lists yesterday's confirmed eufy
