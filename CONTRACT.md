@@ -1,3 +1,11 @@
+## 0.4.63 Rolling camera events
+
+Use a rolling 48-hour UTC interval, latest first. Five-row page navigation
+keeps thumbnails and playback bound to the selected verified event. The
+root-private camera-source marker can select the Home Assistant main instance
+from a fixed allowlist. The default exchange remains the isolated camera
+instance. Neither route grants access to arbitrary paths or remote clients.
+
 ## 0.4.62 Dinner titles and camera previews
 
 Keep dish numbers, images, and full readable titles aligned in the four-column
@@ -74,6 +82,8 @@ Guest mode, backend availability and source expiry before drawing any count.
 Keep these counts outside maintenance and voice routes. Read-only Gmail
 thread metadata establishes whether a later sent reply exists. Do not use
 mail bodies or outside language models for Home Today mail counts.
+The unread count and latest matching date and time use that same metadata.
+Keep all message subjects, senders and bodies outside the Home Today card.
 
 Host cards require a fresh Chris Home report and stay outside voice and
 maintenance message views. Treat guest text as untrusted. Use only the latest

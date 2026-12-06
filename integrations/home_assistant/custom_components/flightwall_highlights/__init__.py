@@ -6,7 +6,7 @@ import asyncio
 from collections import OrderedDict
 from contextlib import suppress
 from dataclasses import dataclass
-from datetime import datetime, time, timedelta, timezone
+from datetime import datetime, timedelta, timezone
 from hashlib import blake2s
 from io import BytesIO
 import json
@@ -29,12 +29,14 @@ CLIP = re.compile(r"clip-[0-9a-f]{32}\.mp4")
 THUMB = re.compile(r"thumb-[0-9a-f]{32}\.jpg")
 PERSON_KINDS = {"PERSON", "IDENTITY_PERSON", "STRANGER_PERSON"}
 MAX_CAMERA = 4
-MAX_EVENTS = 48
+MAX_EVENTS = 100
 MAX_TAGS = 3072
 MAX_DURATION = 120
 MAX_BYTES = 96 * 1024 * 1024
-ARCHIVE_DAYS = 4
-ARCHIVE_REFRESH = 180
+# The SDK bounds dates by the container's clock. Leave room for a timezone
+# difference and a short DST day, then cut the index by elapsed time below.
+ARCHIVE_DAYS = 5
+ARCHIVE_REFRESH = 60
 PLAY_TIMEOUT = 38
 CLIP_TTL = 150
 THUMB_LIMIT = 256 * 1024
@@ -43,6 +45,8 @@ THUMB_SIZE = (640, 360)
 THUMB_CACHE_SIZE = 8
 REQUEST_AGE = timedelta(seconds=25)
 INDEX_AGE = timedelta(minutes=15)
+HIGHLIGHT_WINDOW = timedelta(hours=48)
+RECORDING_SETTLE = timedelta(seconds=30)
 
 
 def _moment(value):
@@ -72,15 +76,18 @@ def _name(value):
     return " ".join(clean.split())[:48].strip() or "Camera"
 
 
-def _keep_tags(tags, now, zone):
-    oldest = now.astimezone(zone).date() - timedelta(days=1)
+def _in_window(at, now):
+    return now - HIGHLIGHT_WINDOW < at <= now
+
+
+def _keep_tags(tags, now):
     return OrderedDict(
         (key, stamp) for key, stamp in tags.items()
-        if stamp.astimezone(zone).date() >= oldest and stamp <= now + timedelta(minutes=1)
+        if now - HIGHLIGHT_WINDOW < stamp <= now + timedelta(minutes=1)
     )
 
 
-def _person_evidence(event, camera_pairs, now, zone):
+def _person_evidence(event, camera_pairs, now):
     """Keep an authenticated person detection and its exact archive references."""
     pair = (event.station_sn, event.device_sn)
     if (
@@ -94,7 +101,7 @@ def _person_evidence(event, camera_pairs, now, zone):
         when = datetime.fromtimestamp(event.event_time_ms / 1000, UTC)
     except (OverflowError, OSError, ValueError):
         return {}
-    return _keep_tags(dict.fromkeys(_keys(*pair, event.record_id, event.video_path), when), now, zone)
+    return _keep_tags(dict.fromkeys(_keys(*pair, event.record_id, event.video_path), when), now)
 
 
 @dataclass(frozen=True)
@@ -107,7 +114,7 @@ class _SeenClip:
     trigger_offset: float
 
 
-def _match(camera, camera_name, row, day, zone, tags):
+def _match(camera, camera_name, row, now, zone, tags):
     station = camera.station
     if (
         row.device_sn != camera.device_sn
@@ -115,23 +122,21 @@ def _match(camera, camera_name, row, day, zone, tags):
         or not row.video_path
     ):
         return None
-    near = datetime.combine(day, time(12), tzinfo=zone)
-    start, end = row.times_near(near, zone)
-    if start is None or end is None:
-        return None
-    start, end = start.astimezone(UTC), end.astimezone(UTC)
-    if not 0 < (end - start).total_seconds() <= MAX_DURATION:
-        return None
     if row.size_bytes is not None and row.size_bytes > MAX_BYTES:
         return None
     keys = tuple(_keys(station.serial, camera.device_sn, row.record_id, row.video_path))
     for key in keys:
         stamp = tags.get(key)
-        if (
-            stamp is not None
-            and stamp.astimezone(zone).date() == day
-            and start - timedelta(seconds=20) <= stamp <= end + timedelta(seconds=20)
-        ):
+        if stamp is None or not _in_window(stamp, now):
+            continue
+        # A verified detection resolves otherwise ambiguous fall-back times.
+        start, end = row.times_near(stamp, zone)
+        if start is None or end is None:
+            continue
+        start, end = start.astimezone(UTC), end.astimezone(UTC)
+        if (0 < (end - start).total_seconds() <= MAX_DURATION
+                and end <= now - RECORDING_SETTLE
+                and start - timedelta(seconds=20) <= stamp <= end + timedelta(seconds=20)):
             return _SeenClip(keys[0], camera_name, stamp.astimezone(UTC), station, row,
                              (stamp - start).total_seconds())
     return None
@@ -335,7 +340,7 @@ async def _extract_frame(hass, source, output, position):
             await process.wait()
 
 
-async def _stage_media(hass, exchange, request, selected, zone):
+async def _stage_media(hass, exchange, request, selected):
     """Transfer one archive clip and copy its streams into a bounded MP4."""
     from custom_components.eufy_home_security.history import _async_remux
     from custom_components.eufy_home_security.snapshots import ffmpeg_command
@@ -367,8 +372,8 @@ async def _stage_media(hass, exchange, request, selected, zone):
             if not clip.complete or not clip.video_frames or not 0 < clip.duration_s <= MAX_DURATION:
                 raise _PreviewUnavailable("Archive transfer did not produce a complete short clip")
             await _async_remux(ffmpeg_command(hass), source, target, codec=clip.codec)
-            if datetime.now(UTC).astimezone(zone).date() - timedelta(days=1) != selected.at.astimezone(zone).date():
-                raise ValueError("The requested clip is no longer in the yesterday window")
+            if not _in_window(selected.at, datetime.now(UTC)):
+                raise ValueError("The requested clip is outside the highlight window")
             await run_io(exchange.publish_media, target, request)
     finally:
         await run_io(ts.close)
@@ -464,7 +469,6 @@ class _Broker:
         self.cameras = {}
         self.selected = {}
         self.sampled = None
-        self.day = None
         self.seen = OrderedDict()
         self.thumbnail_cache = OrderedDict()
 
@@ -505,7 +509,7 @@ class _Broker:
                 self.subscriptions[entry_id] = (client, client.subscribe(receive))
 
     def _receive(self, event):
-        evidence = _person_evidence(event, self.cameras, datetime.now(UTC), self.zone)
+        evidence = _person_evidence(event, self.cameras, datetime.now(UTC))
         for key, stamp in evidence.items():
             if key not in self.tags or stamp > self.tags[key]:
                 self.tags[key] = stamp
@@ -514,34 +518,34 @@ class _Broker:
         while len(self.tags) > MAX_TAGS:
             self.tags.popitem(last=False)
 
-    async def _refresh(self, day):
+    async def _refresh(self, now):
         from custom_components.eufy_home_security.station_recordings import RecordingError
 
+        day = now.astimezone(self.zone).date()
         verified, success = {}, False
         for camera, label in tuple(self.cameras.values()):
             cursor = None
             with suppress(RecordingError, TimeoutError):
                 async with asyncio.timeout(14):
-                    for _ in range(3):
-                        # The SDK's days window starts from the container clock, which
-                        # can already be tomorrow in the wall's local time zone.
+                    for _ in range(4):
                         page = await camera.recordings.async_page(
                             camera, days=ARCHIVE_DAYS, limit=60, before=cursor, day=day,
                         )
                         success = True
                         for row in page.rows:
-                            result = _match(camera, label, row, day, self.zone, self.tags)
-                            if result is not None:
+                            result = _match(camera, label, row, now, self.zone, self.tags)
+                            if result is not None and (result.id not in verified or verified[result.id].at < result.at):
                                 verified[result.id] = result
                         if not page.more or not page.next or page.next == cursor:
                             break
                         cursor = page.next
         now = datetime.now(UTC)
-        if not success or day != now.astimezone(self.zone).date() - timedelta(days=1):
+        if not success:
             return False
-        clips = sorted(verified.values(), key=lambda clip: (clip.at, clip.id), reverse=True)[:MAX_EVENTS]
+        clips = sorted((clip for clip in verified.values() if _in_window(clip.at, now)),
+                       key=lambda clip: (clip.at, clip.id), reverse=True)[:MAX_EVENTS]
         payload = {
-            "schema": 1, "day": day.isoformat(), "sampled_at": now.isoformat(),
+            "schema": 2, "sampled_at": now.isoformat(),
             "events": [{"id": clip.id, "camera": clip.camera, "at": clip.at.isoformat()} for clip in clips],
         }
         await self.hass.async_add_executor_job(self.exchange.write, "index.json", payload)
@@ -549,23 +553,23 @@ class _Broker:
         self.selected = {clip.id: clip for clip in clips}
         return True
 
-    def _selected_clip(self, event_id, now, day):
+    def _selected_clip(self, event_id, now):
         selected = self.selected.get(event_id)
         if (
-            selected and self.sampled and now - self.sampled <= INDEX_AGE
-            and selected.at.astimezone(self.zone).date() == day
+            selected and self.sampled and timedelta(0) <= now - self.sampled < INDEX_AGE
+            and _in_window(selected.at, now)
         ):
             return selected
         return None
 
-    async def _play(self, request, now, day):
+    async def _play(self, request, now):
         run_io = self.hass.async_add_executor_job
         status = "unavailable"
         await run_io(self.exchange.clear_media)
-        if selected := self._selected_clip(request.id, now, day):
+        if selected := self._selected_clip(request.id, now):
             # Only a current request from the display starts this transfer.
             try:
-                await _stage_media(self.hass, self.exchange, request, selected, self.zone)
+                await _stage_media(self.hass, self.exchange, request, selected)
                 status = "ready"
             except Exception as error:
                 LOG.warning("Camera highlight playback unavailable (%s)", type(error).__name__)
@@ -575,8 +579,8 @@ class _Broker:
             if selected is not None and status != "ready":
                 await run_io(self.exchange.remove, f"clip-{request.nonce}.mp4")
 
-    async def _thumbnail(self, request, now, day):
-        selected = self._selected_clip(request.id, now, day)
+    async def _thumbnail(self, request, now):
+        selected = self._selected_clip(request.id, now)
         if selected is None:
             return
         key = (selected.id, selected.at)
@@ -589,13 +593,13 @@ class _Broker:
             self.thumbnail_cache.move_to_end(key)
             while len(self.thumbnail_cache) > THUMB_CACHE_SIZE:
                 self.thumbnail_cache.popitem(last=False)
-            if day == datetime.now(UTC).astimezone(self.zone).date() - timedelta(days=1):
+            if _in_window(selected.at, datetime.now(UTC)):
                 await self.hass.async_add_executor_job(self.exchange.publish_thumbnail, request, picture)
         except Exception as error:
             LOG.debug("Camera highlight thumbnail unavailable (%s)", type(error).__name__)
 
     async def _save_tags(self, now):
-        kept = _keep_tags(self.tags, now, self.zone)
+        kept = _keep_tags(self.tags, now)
         if not self.dirty and self.tags == kept:
             return
         self.tags = kept
@@ -619,13 +623,12 @@ class _Broker:
                     (key, stamp) for key, raw in tuple(stored.items())[-MAX_TAGS:]
                     if TOKEN.fullmatch(key) and (stamp := _moment(raw)) is not None
                 )
-                self.tags = _keep_tags(tags, datetime.now(UTC), self.zone)
+                self.tags = _keep_tags(tags, datetime.now(UTC))
                 self.dirty = len(tags) != len(self.tags)
             loop = asyncio.get_running_loop()
             next_scan = next_discovery = 0.0
             while True:
                 now = datetime.now(UTC)
-                day = now.astimezone(self.zone).date() - timedelta(days=1)
                 tick = loop.time()
                 if tick >= next_discovery:
                     previous = self.cameras.keys()
@@ -633,17 +636,14 @@ class _Broker:
                     if self.cameras.keys() != previous:
                         next_scan = 0.0
                     next_discovery = tick + 15
-                if day != self.day:
-                    self.selected.clear()
-                    self.thumbnail_cache.clear()
-                    await run_io(self.exchange.remove, "index.json")
-                    self.day = day
-                    next_scan = 0.0
+                for key in tuple(self.thumbnail_cache):
+                    if not _in_window(key[1], now):
+                        del self.thumbnail_cache[key]
                 if refresh is not None and refresh.done():
                     next_scan = tick + (ARCHIVE_REFRESH if refresh.result() else 30)
                     refresh = None
                 if refresh is None and tick >= next_scan and self.cameras:
-                    refresh = asyncio.create_task(self._refresh(day))
+                    refresh = asyncio.create_task(self._refresh(now))
                 raw = await run_io(self.exchange.request)
                 if playback_request is not None and not playback_request.matches(raw):
                     if player is not None:
@@ -666,7 +666,7 @@ class _Broker:
                             thumbnail.cancel()
                             await asyncio.gather(thumbnail, return_exceptions=True)
                             thumbnail = None
-                        player = asyncio.create_task(self._play(request, now, day))
+                        player = asyncio.create_task(self._play(request, now))
                         playback_request = request
                 raw_thumbnail = await run_io(self.exchange.request, "thumbnail-request.json")
                 selection = _ThumbnailRequest.parse(raw_thumbnail) if playback_request is None else None
@@ -678,7 +678,7 @@ class _Broker:
                     await run_io(self.exchange.clear_thumbnails)
                     thumbnail_request = selection
                     if selection and _ThumbnailRequest.fresh(raw_thumbnail, now):
-                        thumbnail = asyncio.create_task(self._thumbnail(selection, now, day))
+                        thumbnail = asyncio.create_task(self._thumbnail(selection, now))
                 await self._save_tags(now)
                 await asyncio.sleep(1)
         finally:

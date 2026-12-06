@@ -81,10 +81,11 @@ def test_unavailable_decoder_and_invalid_clip_report_safe_states(monkeypatch):
 
 
 @pytest.mark.skipif(not hasattr(os, "O_NOFOLLOW"), reason="Linux file-descriptor containment")
-def test_only_one_private_regular_clip_in_the_exchange_can_be_opened(monkeypatch, tmp_path):
+@pytest.mark.parametrize("exchange_name", ("EXCHANGE", "MAIN_EXCHANGE"))
+def test_only_one_private_regular_clip_in_the_exchange_can_be_opened(monkeypatch, tmp_path, exchange_name):
     exchange = tmp_path.resolve() / "exchange"
     exchange.mkdir(mode=0o700)
-    monkeypatch.setattr(highlight_player, "EXCHANGE", exchange)
+    monkeypatch.setattr(highlight_player, exchange_name, exchange)
     clip = exchange / ("clip-" + "a" * 32 + ".mp4")
     clip.write_bytes(b"synthetic fixture")
     clip.chmod(0o600)

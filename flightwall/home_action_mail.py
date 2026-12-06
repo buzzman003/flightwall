@@ -63,7 +63,7 @@ def _sender(message):
         return None
 
 
-def _category_if_open(thread, rules, start, now):
+def _open_thread(thread, rules, start, now):
     messages = thread.get("messages")
     if not isinstance(messages, list) or not 1 <= len(messages) <= MAX_THREAD_MESSAGES:
         raise MessageError("Gmail did not return complete Home Today thread metadata.")
@@ -88,14 +88,14 @@ def _category_if_open(thread, rules, start, now):
         else:
             category = rules.get(_sender(message))
             if category and (latest_inbound is None or received >= latest_inbound[0]):
-                latest_inbound = received, category
+                latest_inbound = received, category, "UNREAD" in labels
     if latest_inbound is not None and (latest_sent is None or latest_sent < latest_inbound[0]):
-        return latest_inbound[1]
+        return latest_inbound
     return None
 
 
 class HomeActionMail:
-    """Keep only grant-bound counts in memory, using Gmail read-only metadata."""
+    """Keep only grant-bound total and unread counts from Gmail read-only metadata."""
 
     def __init__(self, data_dir):
         self.client = GmailClient(Path(data_dir) / "accounts" / "chris")
@@ -131,9 +131,9 @@ class HomeActionMail:
                     and timedelta(0) <= now - self._attempt[1] < POLL_INTERVAL):
                 return
             self._attempt = binding, now
-            counts = self._fetch(rules, now)
+            counts, unread_counts, newest = self._fetch(rules, now)
             if binding == self._binding(rules):
-                self._result = binding, now, counts
+                self._result = binding, now, counts, unread_counts, newest
         except (OSError, ValueError, TypeError, KeyError, AttributeError, OverflowError):
             # A transient failure does not extend a prior count's validity.
             pass
@@ -151,25 +151,32 @@ class HomeActionMail:
             raise MessageError("Gmail returned an invalid Home Today thread list.")
         seen = set()
         counts = dict.fromkeys(CATEGORIES, 0)
+        unread_counts = dict.fromkeys(CATEGORIES, 0)
+        newest = {}
         for summary in summaries[:MAX_THREADS]:
             identifier = summary.get("id") if isinstance(summary, dict) else None
             if not isinstance(identifier, str) or not _THREAD_ID.fullmatch(identifier) or identifier in seen:
                 continue
             seen.add(identifier)
-            category = _category_if_open(self.client.api("/threads/" + identifier, _THREAD_METADATA), rules, start, now)
-            if category:
+            state = _open_thread(self.client.api("/threads/" + identifier, _THREAD_METADATA), rules, start, now)
+            if state:
+                received, category, unread = state
                 counts[category] += 1
-        return counts
+                unread_counts[category] += unread
+                newest[category] = max(newest.get(category, received), received)
+        return counts, unread_counts, newest
 
     def snapshot(self, config, now):
         saved = self._result
         if not saved:
             return {}
         try:
-            binding, observed, counts = saved
+            binding, observed, counts, unread_counts, newest = saved
             rules = self._rules(config)
             if rules and timedelta(0) <= now - observed < SNAPSHOT_TTL and binding == self._binding(rules):
-                return {"counts": dict(counts), "expires_at": _iso(observed + SNAPSHOT_TTL)}
+                return {"counts": dict(counts), "unread_counts": dict(unread_counts),
+                        "newest": {category: _iso(stamp) for category, stamp in newest.items()},
+                        "expires_at": _iso(observed + SNAPSHOT_TTL)}
         except (OSError, ValueError, TypeError, KeyError, AttributeError, OverflowError):
             pass
         return {}

@@ -24,7 +24,9 @@ def _state(now=NOW):
         {"date": after, "kind": "arrival", "listing": "Other Listing", "guest": "Tomorrow Guest"},
     ]
     messages = [{"date": today.isoformat(), "kind": "pending", "guest": "Private Guest", "platform": "Private Platform",
-                 "thread": "Confidential content"}]
+                 "thread": "Confidential content", "message_brief": {"topic": "parking", "action": "reply"}},
+                {"date": today.isoformat(), "kind": "pending", "message_brief": {"topic": "checked_out", "action": "notice"}},
+                {"date": today.isoformat(), "kind": "pending"}]
     return {"guest_ops": shared | {"rows": movement}, "guest_messages": shared | {"rows": messages}}
 
 

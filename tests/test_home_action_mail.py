@@ -53,6 +53,9 @@ def test_open_threads_count_read_and_unread_matches_clear_after_reply(tmp_path):
     mail = mail_fixture(tmp_path, threads)
     mail.refresh(CONFIG, NOW)
     assert mail.snapshot(CONFIG, NOW) == {"counts": {"legal": 1, "military": 2, "medical": 1},
+                                          "unread_counts": {"legal": 0, "military": 1, "medical": 0},
+                                          "newest": {"legal": "2026-12-01T17:54:00Z", "military": "2026-12-01T17:59:00Z",
+                                                     "medical": "2026-12-01T17:59:00Z"},
                                           "expires_at": "2026-12-01T18:15:00Z"}
     assert not any(tmp_path.iterdir())
     listing, *details = mail.client.api.call_args_list

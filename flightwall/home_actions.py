@@ -2,14 +2,17 @@
 import json
 import re
 from datetime import timedelta
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from .feeds import parse_time
+from .guest_message_brief import actionable_message_brief, message_action_detail
+from .time_format import format_time
 
 
 MAIL_CATEGORIES = ("legal", "military", "medical")
 ACTION_LABELS = {
     "booking_review": ("DIRECT BOOKING TO REVIEW", "DIRECT BOOKINGS TO REVIEW", "OPEN HOSPITABLE"),
-    "guest_reply": ("GUEST MESSAGE TO REVIEW", "GUEST MESSAGES TO REVIEW", "OPEN HOSPITABLE"),
+    "guest_reply": ("GUEST MESSAGE TO REVIEW", "GUEST MESSAGES TO REVIEW", ""),
     "booking_verification": ("DIRECT BOOKING REQUEST", "DIRECT BOOKING REQUESTS", "AWAITING GUEST VERIFICATION"),
     "appointment": ("PRIORITY APPOINTMENT", "PRIORITY APPOINTMENTS", "NEXT 6 HOURS"),
     "legal": ("LEGAL EMAIL TO REVIEW", "LEGAL EMAILS TO REVIEW", ""),
@@ -64,26 +67,51 @@ def action_rows(booking, guest_messages, mail, appointments):
     """Keep only closed categories, bounded counts and source expirations."""
     rows = {}
 
-    def collect(kind, count, expiry):
+    def collect(kind, count, expiry, **details):
         if type(count) is int and 0 < count <= 100 and isinstance(expiry, str):
-            rows[kind] = {"kind": kind, "count": count, "expires_at": expiry}
+            rows[kind] = {"kind": kind, "count": count, "expires_at": expiry, **details}
 
     if booking:
         collect("booking_review", booking.get("review_count"), booking.get("expires_at"))
         collect("booking_verification", booking.get("verification_count"), booking.get("expires_at"))
     if guest_messages:
         try:
-            guest_reply_count = sum(row.get("kind") == "pending" for row in guest_messages["rows"])
-            collect("guest_reply", guest_reply_count,
-                    (parse_time(guest_messages["synced"]) + timedelta(minutes=20)).isoformat())
+            briefs = [brief for row in guest_messages["rows"] if (brief := actionable_message_brief(row))]
+            if briefs:
+                lead = next((brief for brief in briefs if brief["action"] == "investigate"), briefs[0])
+                collect("guest_reply", len(briefs),
+                        (parse_time(guest_messages["synced"]) + timedelta(minutes=20)).isoformat(),
+                        action=lead["action"], topic=lead.get("topic"))
         except (TypeError, ValueError, KeyError, OverflowError):
             pass
     if mail and isinstance(mail.get("counts"), dict):
+        unread = mail.get("unread_counts")
+        unread = unread if isinstance(unread, dict) else {}
+        newest = mail.get("newest")
+        newest = newest if isinstance(newest, dict) else {}
         for category in MAIL_CATEGORIES:
-            collect(category, mail["counts"].get(category), mail.get("expires_at"))
+            collect(category, mail["counts"].get(category), mail.get("expires_at"),
+                    unread=unread.get(category), newest=newest.get(category))
     if appointments:
         collect("appointment", *appointments)
     return [rows[kind] for kind in ACTION_LABELS if kind in rows]
+
+
+def _mail_detail(row, count, now, timezone_name):
+    unread = row.get("unread")
+    if type(unread) is not int or not 0 <= unread <= count:
+        return ""
+    read = count - unread
+    try:
+        observed = parse_time(row.get("newest"))
+        if timedelta(0) <= now - observed <= timedelta(days=7):
+            stamp = observed.astimezone(ZoneInfo(timezone_name))
+            age_label = f"{stamp:%b} {stamp.day} {format_time(stamp)}".upper()
+            return f"{unread} UNREAD / LAST {age_label}" if unread else f"READ, NO REPLY / LAST {age_label}"
+    except (TypeError, ValueError, OverflowError, ZoneInfoNotFoundError):
+        pass
+    return " / ".join(part for part in (f"{unread} UNREAD" if unread else "",
+                                         f"{read} READ, NO REPLY" if read else "") if part)
 
 
 def visible_actions(status, config, now):
@@ -114,5 +142,11 @@ def visible_actions(status, config, now):
         except (TypeError, ValueError, OverflowError):
             continue
         single, plural, detail = ACTION_LABELS[row["kind"]]
+        if row["kind"] in MAIL_CATEGORIES:
+            detail = _mail_detail(row, count, now, config.get("timezone", "UTC"))
+        elif row["kind"] == "guest_reply":
+            detail = message_action_detail(row.get("action"), row.get("topic"))
+            if not detail:
+                continue
         result.append({"label": f"{count} {single if count == 1 else plural}", "detail": detail})
     return result[:len(ACTION_LABELS)]

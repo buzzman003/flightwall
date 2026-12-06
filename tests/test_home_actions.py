@@ -13,8 +13,14 @@ CONFIG = DEFAULTS | {"demo": False, "presence_enabled": True, "home_actions_enab
 def fixture():
     expiry = (NOW + timedelta(minutes=2)).isoformat()
     actions = action_rows({"review_count": 1, "verification_count": 1, "expires_at": expiry},
-                          {"synced": NOW.isoformat(), "rows": [{"kind": "pending", "guest": "Private name"}]},
-                          {"counts": {"legal": 2}, "expires_at": expiry}, None)
+                          {"synced": NOW.isoformat(), "rows": [
+                              {"kind": "pending", "guest": "Private name",
+                               "message_brief": {"topic": "parking", "action": "reply"}},
+                              {"kind": "pending", "message_brief": {"topic": "checked_out", "action": "notice"}},
+                              {"kind": "pending"},
+                          ]}, {"counts": {"legal": 2}, "unread_counts": {"legal": 1},
+                               "newest": {"legal": (NOW - timedelta(minutes=10)).isoformat()},
+                               "expires_at": expiry}, None)
     return {"backend_available": True, "snapshot": {"demo": False}, "home_actions": actions,
             "presence": {"chris": {"state": "home", "stale": False, "last_seen": NOW.isoformat()}}}
 
@@ -26,6 +32,7 @@ def test_home_actions_revalidate_only_closed_labels_on_home_and_in_card_transiti
     rows = entry_render_state(status, CONFIG, slot, NOW)["home_actions"]
     assert [row["label"] for row in rows] == ["1 DIRECT BOOKING TO REVIEW", "1 GUEST MESSAGE TO REVIEW",
                                                "1 DIRECT BOOKING REQUEST", "2 LEGAL EMAILS TO REVIEW"]
+    assert rows[1]["detail"] == "REPLY: PARKING" and rows[3]["detail"] == "1 UNREAD / LAST DEC 1 5:50 PM"
     assert "Private" not in json.dumps(rows) and "Untrusted" not in json.dumps(rows)
     assert "home_actions" not in entry_render_state(status, CONFIG, {"view": "nearby"}, NOW)
     assert visible_actions(status, CONFIG | {"guest_mode": True}, NOW) == []
@@ -36,6 +43,8 @@ def test_home_actions_revalidate_only_closed_labels_on_home_and_in_card_transiti
     expiry = NOW + timedelta(minutes=2)
     assert visible_actions(status, CONFIG, expiry) == [rows[1]]
     assert transition_signature(status, CONFIG, [slot], True, NOW) != transition_signature(status, CONFIG, [slot], True, expiry)
+    local = CONFIG | {"timezone": "America/Chicago"}
+    assert visible_actions(status, local, NOW)[3]["detail"] == "1 UNREAD / LAST DEC 1 11:50 AM"
 
 
 def test_home_appointments_filters_to_selected_timed_entries_within_six_hours():

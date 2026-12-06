@@ -233,7 +233,10 @@ read-only Gmail grant and requests sender and authentication headers. Guest
 Operations never needs a mailbox password or permission to send messages.
 Guest-message reminders check up to eight accepted reservation threads with
 activity in the past seven days. A more recent guest message can flag a thread
-for review. This check cannot determine the unread state of the entire inbox.
+for review. Clear acknowledgments and cancellation notices drop out before
+any optional AI request. The Home Today and Host Brief action counts include
+only a question or issue identified by a validated summary. The inbox may
+contain other threads outside this check.
 
 To add message topics and suggested next actions to the private TV card:
 
@@ -297,8 +300,10 @@ The senders and calendar terms are private local choices. Events come from
 the connected owner's primary calendar through the enabled Owner Agenda.
 Gmail needs its existing read-only connection. Direct booking and guest
 counts use enabled Hospitable guest operations. Private counts require a
-fresh Home report and Guest mode off. The photo setting uses the existing
-approved album with Guest mode off, including when both adults are Home.
+fresh Home report and Guest mode off. Gmail action details show the unread
+count and the newest counted email's date and time. The photo setting uses
+the existing approved album with Guest mode off, including when both adults
+are Home.
 
 DIAGNOSTICS
 

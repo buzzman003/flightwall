@@ -1,3 +1,12 @@
+FLIGHT WALL 0.4.63 — RECENT CAMERA EVENTS AND HOME TODAY
+
+Camera Highlights shows the most recent Person recordings from the last 48
+hours. Up and Down select a clip, Page Up and Page Down jump five at a time,
+and V plays the selected clip. A local setup can share one Home Assistant
+instance for the Echo and camera integrations.
+Home Today gives the unread count and newest matching email time. Guest
+acknowledgments and cancellation notices are filtered out of reply counts.
+
 FLIGHT WALL 0.4.62 — DINNER TITLES AND CAMERA PREVIEWS
 
 What's for Dinner uses taller text areas for all four dish names. On the

@@ -8,6 +8,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from .config import private_json
 from .dinner_options import request_json
+from .guest_message_brief import actionable_message_brief
 from .home_briefing import permitted, visible_sections
 
 
@@ -56,7 +57,7 @@ def _project(sections, now, timezone_name):
             fact = {kind: rows[0][kind] for kind in ("arrivals", "departures")}
         if offset == 0 and "guest_messages" in sections:
             messages = sections["guest_messages"]["rows"]
-            fact["pending_messages"] = sum(row["kind"] == "pending" for row in messages)
+            fact["pending_messages"] = sum(actionable_message_brief(row) is not None for row in messages)
             fact["support_followups"] = sum(row["kind"] == "support" for row in messages)
         facts[label] = fact
     return today, facts, turnover_listings

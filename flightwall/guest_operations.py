@@ -379,7 +379,7 @@ def _latest_guest_message(opener, token, identity, listed_at, now, message_summa
             raise GuestOperationsError("Hospitable message direction or date could not be verified.")
         if side not in latest or created > latest[side]:
             latest[side] = created
-            if side == "guest" and (message_summary is not None or message_text_summary is not None):
+            if side == "guest":
                 latest_body = message.get("body")
         elif side == "guest" and created == latest[side] and message.get("body") != latest_body:
             latest_body = None
@@ -390,16 +390,18 @@ def _latest_guest_message(opener, token, identity, listed_at, now, message_summa
     if guest is None or (host is not None and guest <= host):
         return None
     brief = None
-    if (message_summary is not None or message_text_summary is not None) and latest_body:
-        from .guest_message_brief import message_brief, message_facts
+    if latest_body:
+        from .guest_message_brief import message_brief, message_facts, message_resolution
 
+        if message_resolution(latest_body):
+            return None
         if message_text_summary is not None:
             brief = message_brief(message_text_summary(latest_body, private_labels))
         if brief is None:
             facts = message_facts(latest_body)
             if facts:
                 # Text requests already had their chance to use the budget.
-                selected = message_summary(facts) if message_text_summary is None else facts[0]
+                selected = message_summary(facts) if message_text_summary is None and message_summary is not None else facts[0]
                 brief = message_brief(selected)
     return guest, brief
 

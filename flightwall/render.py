@@ -1308,10 +1308,9 @@ def _home(draw, state, config, now):
 
     if actions:
         top = 105 if weather else 65
-        _text(draw, (253, top + 2), "NEEDS ATTENTION", CYAN)
         rows = actions + [(item["title"], item_clock(item)) for item in items[:2]]
         for index, (label, detail) in enumerate(rows[:4]):
-            y = top + 12 + index * 25
+            y = top + index * 26
             draw.rectangle((245, y, 497, y + 23), fill=PANEL, outline=LINE)
             draw.rectangle((255, y + 6, 258, y + 9), fill=AMBER if index < len(actions) else CYAN)
             _draw_title(draw, label, (267, y + 3), 223, 11 if detail else 17, scales=(2, 1))
@@ -1319,7 +1318,7 @@ def _home(draw, state, config, now):
                 _text(draw, (267, y + 14), detail, MUTED, max_width=223)
         remaining = len(actions) + len(items) - 4
         if remaining > 0:
-            _text(draw, (497, top + 115), f"+{remaining} MORE", MUTED, align="right")
+            _text(draw, (497, top + 106), f"+{remaining} MORE", MUTED, align="right")
         return
     if not items:
         _text(draw, (369, 139 if weather else 108), "YOUR HOME BOARD", MUTED, 2, align="center", max_width=238)

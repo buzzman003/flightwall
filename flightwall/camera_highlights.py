@@ -1,4 +1,4 @@
-"""Local-only yesterday view and on-demand HomeBase clip requests."""
+"""Local-only rolling camera highlights and on-demand HomeBase clip requests."""
 from datetime import timedelta
 import io
 import os
@@ -12,13 +12,15 @@ from PIL import Image
 
 from .config import private_json
 from .echo_timers import _private, _utc_stamp, read_private_exchange, read_private_exchange_bytes
-from .highlight_player import EXCHANGE, HighlightPlayer
+from .highlight_player import EXCHANGE, HA_BASE, MAIN_EXCHANGE, HighlightPlayer
 
 
 VIEW = "camera_highlights"
 DATA_DIR = Path("/userdata/system/configs/flightwall")
 MAX_ROWS = 100
 MAX_AGE = timedelta(minutes=15)
+EVENT_WINDOW = timedelta(hours=48)
+PAGE_SIZE = 5
 REQUEST_TIMEOUT = 65
 VIDEO_BOX = (23, 59, 466, 163)
 THUMB_BOX = (277, 67, 214, 121)
@@ -31,16 +33,24 @@ _BAD_IMAGE = _BAD_SAMPLE + (Image.DecompressionBombError, Image.DecompressionBom
 
 
 def _read_index(exchange, now, zone):
-    yesterday = now.astimezone(zone).date() - timedelta(days=1)
     value = read_private_exchange(exchange, "index.json", 64 * 1024)
-    if (not isinstance(value, dict) or set(value) != {"schema", "day", "sampled_at", "events"}
-            or type(value["schema"]) is not int or value["schema"] != 1
-            or value["day"] != yesterday.isoformat() or not isinstance(value["events"], list)
-            or len(value["events"]) > MAX_ROWS):
+    if not isinstance(value, dict) or type(value.get("schema")) is not int:
         raise ValueError("Invalid camera event index")
+    fields = {"schema", "sampled_at", "events"}
+    legacy_day = None
+    if value["schema"] == 1 and set(value) == fields | {"day"}:
+        # A running bridge can still be on the previous release during activation.
+        legacy_day = now.astimezone(zone).date() - timedelta(days=1)
+        if value["day"] != legacy_day.isoformat():
+            raise ValueError("Expired legacy camera event index")
+    elif value["schema"] != 2 or set(value) != fields:
+        raise ValueError("Invalid camera event index")
+    if not isinstance(value["events"], list) or len(value["events"]) > MAX_ROWS:
+        raise ValueError("Invalid camera event list")
     stamp = _utc_stamp(value["sampled_at"])
     if not -timedelta(seconds=5) <= now - stamp < MAX_AGE:
         raise ValueError("Expired camera event index")
+    cutoff = stamp - EVENT_WINDOW
     rows = {}
     for row in value["events"]:
         if not isinstance(row, dict) or set(row) != {"id", "camera", "at"}:
@@ -50,17 +60,28 @@ def _read_index(exchange, now, zone):
         if (not isinstance(event_id, str) or not _ID.fullmatch(event_id) or event_id in rows
                 or not isinstance(name, str) or not 0 < len(name) <= 80 or name != " ".join(name.split())
                 or any(unicodedata.category(char).startswith("C") for char in name)
-                or time.astimezone(zone).date() != yesterday):
+                or not cutoff < time <= stamp
+                or legacy_day is not None and time.astimezone(zone).date() != legacy_day):
             raise ValueError("Invalid camera event fields")
         rows[event_id] = (time, name, event_id)
-    return yesterday, stamp, tuple(sorted(rows.values(), reverse=True))
+    return stamp, tuple(sorted(rows.values(), reverse=True))
+
+
+def _installed_exchange():
+    try:
+        option = read_private_exchange(HA_BASE, "camera-source.json", 128)
+        if isinstance(option, dict) and type(option.get("schema")) is int and option == {"schema": 1, "instance": "main"}:
+            return MAIN_EXCHANGE
+    except _BAD_SAMPLE:
+        pass
+    return EXCHANGE
 
 
 class CameraHighlights:
     def __init__(self, data_dir=None, *, exchange=None, player=None):
         self.exchange = exchange
         if exchange is None and isinstance(data_dir, (str, os.PathLike)) and Path(data_dir) == DATA_DIR:
-            self.exchange = EXCHANGE
+            self.exchange = _installed_exchange()
         self.player = player if player is not None else HighlightPlayer()
         self.sample = None
         self.next_read = float("-inf")
@@ -124,33 +145,58 @@ class CameraHighlights:
             self._clear()
             self.next_read = float("-inf")
             return False
+        sample = self.sample
         if tick >= self.next_read:
             self.next_read = tick + 2
             try:
                 if not self._allowed_directory():
                     raise ValueError("Camera exchange is unavailable")
                 sample = _read_index(self.exchange, now, zone)
-                if self.sample is None or sample[2] != self.sample[2]:
-                    old_id = self.rows[self.selected][2] if self.rows else None
-                    self.selected = next((i for i, row in enumerate(sample[2]) if row[2] == old_id), 0)
-                    if old_id is not None and not any(row[2] == old_id for row in sample[2]):
-                        self.stop()
-                self.sample = sample
             except _BAD_SAMPLE:
                 self._clear()
-        if self.sample is not None:
-            day, stamp, _ = self.sample
-            if day != now.astimezone(zone).date() - timedelta(days=1) or now - stamp >= MAX_AGE:
-                self._clear()
-        return self.sample is not None
+                return False
+        if sample is None:
+            return False
+        stamp, rows = sample
+        if not -timedelta(seconds=5) <= now - stamp < MAX_AGE:
+            self._clear()
+            return False
+        cutoff = now - EVENT_WINDOW
+        eligible = tuple(row for row in rows if cutoff < row[0] <= now)
+        if eligible != self.rows:
+            self._update_selection(eligible)
+        self.sample = stamp, eligible
+        return True
+
+    def _update_selection(self, rows):
+        if not self.rows or self.selected == 0 and not self.active:
+            if self.rows[:1] != rows[:1]:
+                self.message = ""
+            self.selected = 0
+            return
+        selected_id = self.rows[self.selected][2]
+        position = next((index for index, row in enumerate(rows) if row[2] == selected_id), None)
+        if position is None:
+            self.stop()
+        self.selected = position if position is not None else 0
 
     @property
     def rows(self):
-        return self.sample[2] if self.sample is not None else ()
+        return self.sample[1] if self.sample is not None else ()
 
     def move(self, direction):
         if self.rows and not self.active:
             self.selected = (self.selected + direction) % len(self.rows)
+            self.message = ""
+
+    def move_page(self, direction):
+        if not self.rows or self.active:
+            return
+        page, offset = divmod(self.selected, PAGE_SIZE)
+        last_page = (len(self.rows) - 1) // PAGE_SIZE
+        target = min(max(0, page + direction), last_page)
+        if target != page:
+            self.selected = min(target * PAGE_SIZE + offset, len(self.rows) - 1)
             self.message = ""
 
     def toggle_playback(self, tick, now):
@@ -198,9 +244,11 @@ class CameraHighlights:
         image = self.player.frame()
         if self.player.status in {"failed", "unavailable"}:
             self._discard_request()
+            self.player.close()
             self.message = "CLIP UNAVAILABLE"
         elif self.player.status == "finished":
             self._discard_request()
+            self.player.close()
             self.message = ""
         return image
 
@@ -245,11 +293,9 @@ class CameraHighlights:
         return self._thumb_image
 
     def view(self, zone):
-        day = self.sample[0] if self.sample is not None else None
-        start = self.selected // 5 * 5
+        start = self.selected // PAGE_SIZE * PAGE_SIZE
         active_row = self.rows[self.selected] if self.rows else None
-        return {"date": day.strftime("%a %m/%d") if day else "",
-                "rows": [(instant.astimezone(zone), name) for instant, name, _ in self.rows[start:start + 5]],
+        return {"rows": [(instant.astimezone(zone), name) for instant, name, _ in self.rows[start:start + PAGE_SIZE]],
                 "selected": self.selected - start, "first": start + 1, "count": len(self.rows),
                 "message": self.message, "thumbnail": self._thumb_image is not None,
                 "thumbnail_loading": self._thumb_request is not None,
@@ -259,7 +305,7 @@ class CameraHighlights:
 def format_clip_label(row, zone):
     from .time_format import format_time
     clock, camera, _ = row
-    return f"{format_time(clock.astimezone(zone), include_zone=True)} / {camera}"
+    return f"{format_time(clock.astimezone(zone), date_format='%a %m/%d', include_zone=True)} / {camera}"
 
 
 def draw_highlights(draw, state, now):
@@ -268,8 +314,7 @@ def draw_highlights(draw, state, now):
 
     data = state.get("camera_highlights", {})
     rows = data.get("rows", ())
-    _header(draw, state, now, "YESTERDAY'S CAMERA HIGHLIGHTS")
-    _text(draw, (497, 40), data.get("date", ""), MUTED, align="right")
+    _header(draw, state, now, "CAMERA HIGHLIGHTS / LAST 48 HOURS")
     if data.get("playing"):
         _text(draw, (15, 234), "V STOP / " + data.get("clip_label", ""), CYAN, max_width=280)
         return
@@ -282,7 +327,7 @@ def draw_highlights(draw, state, now):
             draw.rectangle((15, y, 263, y + 26), fill=PANEL, outline=CYAN if selected else LINE)
             scale = 2 if _width(name, 2) <= 233 else 1
             _text(draw, (23, y + (3 if scale == 2 else 6)), name, WHITE, scale, max_width=233)
-            _text(draw, (23, y + 18), format_time(clock, include_zone=True), CYAN, max_width=230)
+            _text(draw, (23, y + 18), format_time(clock, date_format="%a %m/%d", include_zone=True), CYAN, max_width=230)
         draw.rectangle((271, 61, 496, 207), fill=PANEL, outline=LINE)
         if not data.get("thumbnail"):
             prompt = "LOADING PREVIEW" if data.get("thumbnail_loading") else "NO PREVIEW"
@@ -290,6 +335,6 @@ def draw_highlights(draw, state, now):
         _text(draw, (384, 194), "V PLAY CLIP", CYAN, align="center")
         first, count = data["first"], data["count"]
         _text(draw, (497, 217), f"{first}-{first + len(rows) - 1} / {count}", MUTED, align="right")
-        _text(draw, (15, 217), data.get("message") or "UP/DOWN SELECT",
+        _text(draw, (15, 217), data.get("message") or "UP/DOWN SELECT / PGUP PGDN PAGE",
               AMBER if data.get("message") else MUTED, max_width=400)
     draw.line((14, 231, 497, 231), fill=LINE)

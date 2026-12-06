@@ -14,12 +14,14 @@ import time
 from PIL import Image
 
 
-EXCHANGE = Path("/userdata/system/flightwall-home-assistant/eufy-pilot/flightwall-highlights")
+HA_BASE = Path("/userdata/system/flightwall-home-assistant")
+EXCHANGE = HA_BASE / "eufy-pilot" / "flightwall-highlights"
+MAIN_EXCHANGE = HA_BASE / "config" / "flightwall-highlights"
 DECODER = Path("/usr/bin/ffmpeg")
 CLIP_NAME = re.compile(r"clip-[a-f0-9]{32}\.mp4")
 MAX_CLIP_BYTES = 96 * 1024 * 1024
 FRAME_SIZE = (640, 360)
-FPS = 12
+FPS = 15
 PLAY_SECONDS = 45
 FRAME_BYTES = FRAME_SIZE[0] * FRAME_SIZE[1] * 3
 
@@ -29,9 +31,10 @@ def _private(info, mode):
 
 
 def _open_clip(path):
-    if path.parent != EXCHANGE or not CLIP_NAME.fullmatch(path.name) or EXCHANGE.resolve(strict=True) != EXCHANGE:
+    exchange = path.parent
+    if exchange not in (EXCHANGE, MAIN_EXCHANGE) or not CLIP_NAME.fullmatch(path.name) or exchange.resolve(strict=True) != exchange:
         raise ValueError("Unexpected camera clip path")
-    directory = os.open(EXCHANGE, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    directory = os.open(exchange, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
         if not _private(os.fstat(directory), 0o700):
             raise ValueError("Camera clip directory is not private")
@@ -127,7 +130,8 @@ def _play(job, fd):
                         outcome = "finished"
                         job.stop.wait(1 / FPS)
                         break
-                    next_frame_at = max(next_frame_at, time.monotonic()) + 1 / FPS
+                    now = time.monotonic()
+                    next_frame_at = max(next_frame_at + 1 / FPS, now)
     except (OSError, ValueError, subprocess.SubprocessError):
         pass
     finally:

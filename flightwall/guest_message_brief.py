@@ -29,17 +29,31 @@ _PROBLEM = re.compile(r"\b(?:leak(?:s|ing)?|broken|clogged|flood(?:ed|ing)?|miss
 _NEGATED_PROBLEM = re.compile(r"\b(?:no|not|never)\s+(?:a\s+)?(?:longer\s+)?(?:leak(?:s|ing)?|broken|clogged|missing|blocked)\b")
 _CHECK_TIME = re.compile(r"\b(?:we|i)\s+(?:will|plan to|expect to|are(?: going to)?)\b|\bi am\b|\b(?:we'll|i'll|we're)\b")
 _CHECKED_OUT = re.compile(r"\b(?:we|i)(?: have|'ve)? (?:already )?(?:checked out|left the (?:house|property|unit))\b")
-_ACK = r"(?:great|perfect|okay|ok|sounds good|got it|understood|will do|that works(?: for (?:me|us))?)"
+_ACK = r"(?:great|perfect|okay|ok|sounds good|got it|understood|will do|no problem|no worries|that works(?: for (?:me|us))?)"
 _THANKS_FOR = (
     r"(?:(?:the|your) (?:update|info(?:rmation)?|help|(?:quick )?(?:reply|response))"
-    r"|letting (?:me|us) know|getting back to (?:me|us)|confirming|following up)"
+    r"|letting (?:me|us) know|getting back to (?:me|us)|confirming|following up|the heads[ -]up)"
 )
+_SIGNOFF = r"(?:you too|enjoy (?:the season|your (?:day|weekend))|have a (?:good|great|nice|wonderful|lovely) (?:day|night|evening|weekend))"
 _THANKS = re.compile(
-    rf"(?:(?:hi|hello|hey)[!., ]+)?(?:{_ACK}[!., ]+)?"
+    rf"(?:(?:hi|hello|hey)[!., ]+)?(?:{_ACK}(?:[!., ]+| and ))?"
     rf"(?:thank(?: you|s)(?: (?:so much|very much|again))?(?: for {_THANKS_FOR})?"
     rf"|(?:(?:i|we) )?(?:really )?appreciate (?:it|that|{_THANKS_FOR})|{_ACK})"
-    r"(?:[!., ]+(?:you too|have a (?:good|great|nice|wonderful|lovely) (?:day|night|evening|weekend)))?"
+    rf"(?:[!., ]+{_SIGNOFF})?"
     r"[!., ]*"
+)
+_ACKNOWLEDGED_UPDATE = re.compile(
+    rf"(?:^|[?!.;]\s+)(?:no problem|no worries)(?: and |[!., ]+)"
+    rf"thanks? for (?:the heads[ -]up|the update|letting (?:me|us) know)"
+    rf"(?:[!., ]+{_SIGNOFF})?[!., ]*$"
+)
+_DIRECT_REQUEST = re.compile(
+    r"\b(?:please|(?:can|could|may|would|should|will|do) (?:i|we|you)|(?:i|we) need|let (?:me|us) know)\b"
+)
+_CANCELLED = re.compile(
+    r"(?:(?:i|we)(?: have|'ve)? (?:already )?cancell?ed (?:the|my|our) (?:reservation|booking)"
+    r"|(?:the|my|our) (?:reservation|booking) (?:is|was|has been) cancell?ed)"
+    r"(?:[!., ]+(?:thanks?|thank you)(?: for (?:the update|letting (?:me|us) know))?)?[!., ]*"
 )
 _LINK_OR_EMAIL = re.compile(r"(?i)\b(?:https?://|www\.)\S+|\b[^\s@]+@[^\s@]+")
 _PRIVATE_LINK = re.compile(
@@ -116,13 +130,32 @@ def _minutes(text):
     return next(iter(found)) if len(found) == 1 else None
 
 
+def message_resolution(body):
+    """Recognize a closed conversation from the latest verified guest text."""
+    if not isinstance(body, str) or not 0 < len(body) <= MAX_BODY_LENGTH:
+        return None
+    value = unicodedata.normalize("NFKC", unescape(body)).casefold().replace("’", "'")
+    value = " ".join(re.sub(r"<[^>]{1,512}>", " ", value).split())
+    if _CANCELLED.fullmatch(value):
+        return "cancellation"
+    if _THANKS.fullmatch(value):
+        return "thanks"
+    resolved = _ACKNOWLEDGED_UPDATE.search(value)
+    if resolved:
+        earlier = value[:resolved.start()]
+        if (not _DIRECT_REQUEST.search(earlier) and not _PROBLEM.search(_NEGATED_PROBLEM.sub("", earlier))
+                and not any(matcher.search(earlier) for matcher in _MATCHERS.values())):
+            return "thanks"
+    return None
+
+
 def message_facts(body):
     """Extract fixed facts locally from bounded plain text."""
     if not isinstance(body, str) or not 0 < len(body) <= MAX_BODY_LENGTH:
         return ()
-    body = unicodedata.normalize("NFKC", body).casefold().replace("’", "'")
-    if _THANKS.fullmatch(" ".join(body.split())):
+    if message_resolution(body) == "thanks":
         return ({"topic": "thanks", "action": "notice"},)
+    body = unicodedata.normalize("NFKC", body).casefold().replace("’", "'")
     body = _LINK_OR_EMAIL.sub(" ", body)
     body = re.sub(r"\b([ap])\s*\.\s*m\.?", r"\1m", body)
     facts = []
@@ -246,6 +279,22 @@ def message_brief_lines(value):
     else:
         summary = f"GUEST MESSAGE ABOUT {_LABELS[topic]}" + clock
     return summary.upper(), _ACTION_LABELS[action]
+
+
+def actionable_message_brief(row):
+    """Keep unknown or informational latest messages off action counters."""
+    brief = message_brief(row.get("message_brief")) if isinstance(row, dict) and row.get("kind") == "pending" else None
+    return brief if brief is not None and brief["action"] in {"reply", "investigate"} else None
+
+
+def message_action_detail(action, topic):
+    """Use closed, nonidentifying action words on the shared Home Today card."""
+    label = _LABELS.get(topic) if isinstance(topic, str) else None
+    if action == "investigate":
+        return f"CHECK: {label.upper()}" if label else "CHECK REPORTED ISSUE"
+    if action == "reply":
+        return f"REPLY: {label.upper()}" if label else "REPLY IN HOSPITABLE"
+    return ""
 
 
 def _response_text(response, limit):

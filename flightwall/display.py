@@ -1287,7 +1287,8 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
                         settings_row = (settings_row + (1 if event.key == pygame.K_DOWN else -1)) % len(settings_rows)
                     elif settings_open and event.key in {pygame.K_LEFT, pygame.K_RIGHT, pygame.K_RETURN}:
                         change_setting(-1 if event.key == pygame.K_LEFT else 1)
-                    elif camera_card_active and not (settings_open or help_open) and event.key in {pygame.K_UP, pygame.K_DOWN, pygame.K_v}:
+                    elif (camera_card_active and not (settings_open or help_open)
+                          and event.key in {pygame.K_UP, pygame.K_DOWN, pygame.K_PAGEUP, pygame.K_PAGEDOWN, pygame.K_v}):
                         camera_actions.append(event.key)
                     elif event.key in {pygame.K_LEFT, pygame.K_RIGHT}:
                         (cursor.advance if event.key == pygame.K_RIGHT else cursor.retreat)(entries, time.monotonic())
@@ -1336,7 +1337,10 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
                     if action == pygame.K_v:
                         highlights.toggle_playback(now, wall_now)
                     else:
-                        highlights.move(1 if action == pygame.K_DOWN else -1)
+                        if action in {pygame.K_PAGEUP, pygame.K_PAGEDOWN}:
+                            highlights.move_page(1 if action == pygame.K_PAGEDOWN else -1)
+                        else:
+                            highlights.move(1 if action == pygame.K_DOWN else -1)
                         if automatic:
                             cursor.hold_until = now + 45
             else:
@@ -1411,7 +1415,7 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
                         "LEFT/RIGHT BACK/NEXT / TAB NEXT", "SPACE PAUSE / P HOLD 45 SEC",
                         "S SETTINGS / L LED EFFECT ON-OFF", "G HIDE MESSAGES & PRIVATE CARDS",
                         "R REFRESH CALENDAR / ESC EXIT", "GAMEPAD: D-PAD/STICK BACK/NEXT",
-                        "A NEXT / B SETTINGS / SELECT EXIT", "CAMERA / UP/DOWN SELECT / V PLAY-STOP",
+                        "A NEXT / B SETTINGS / SELECT EXIT", "CAMERA / PGUP PGDN PAGE / V PLAY-STOP",
                     )):
                         _text(draw, (52, 66 + 20 * i), line, WHITE if i < 6 else MUTED)
             if error:
@@ -1480,7 +1484,9 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
             animated_radar = (state.get("view") == "national_radar"
                               and card_enabled("national_radar", config)
                               and isinstance(state.get("national_radar", {}).get("animation"), dict))
-            if video is not None or current_names and not state["shopping_ticker_paged"]:
+            if video is not None:
+                clock.tick(30)
+            elif current_names and not state["shopping_ticker_paged"]:
                 clock.tick(30 if screen.gl else 24)
             else:
                 clock.tick((30 if screen.gl else 12) if transitioning else

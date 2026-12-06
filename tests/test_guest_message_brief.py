@@ -6,7 +6,7 @@ from unittest.mock import Mock, patch
 import pytest
 
 from flightwall.guest_message_brief import (
-    MAX_DAILY_REQUESTS, GuestMessageSummaries, message_brief, message_brief_lines, message_facts,
+    MAX_DAILY_REQUESTS, GuestMessageSummaries, message_brief, message_brief_lines, message_facts, message_resolution,
 )
 from flightwall.guest_operations import _latest_guest_message, _message_private_labels
 
@@ -51,6 +51,7 @@ def test_unclear_and_unsafe_projections_remain_generic():
     "We really appreciate your quick response.",
     "Thanks for following up. Have a nice evening!",
     "Sounds good!",
+    "No problem and thanks for the heads up. Enjoy the season.",
 ])
 def test_gratitude_and_standard_acknowledgments_are_fyi(body):
     assert message_facts(body) == ({"topic": "thanks", "action": "notice"},)
@@ -63,6 +64,36 @@ def test_gratitude_and_standard_acknowledgments_are_fyi(body):
 ])
 def test_gratitude_does_not_mask_substantive_or_unclear_content(body):
     assert not any(fact["topic"] == "thanks" for fact in message_facts(body))
+
+
+@pytest.mark.parametrize(("body", "resolved"), [
+    ("I was wondering how things are going. Has the appraiser been by? "
+     "No problem and thanks for the heads-up. Enjoy the season.", "thanks"),
+    ("We canceled our reservation. Thank you.", "cancellation"),
+    ("The reservation has been cancelled.", "cancellation"),
+    ("I canceled my booking. Can you confirm the refund?", None),
+    ("Where can we park? No problem and thanks for the heads-up.", None),
+    ("The pool is leaking. No problem and thanks for the heads-up.", None),
+])
+def test_only_resolved_guest_messages_close_locally(body, resolved):
+    assert message_resolution(body) == resolved
+
+
+def test_provider_drops_closed_latest_thread_before_optional_ai():
+    identity = "00000000-0000-4000-8000-000000000008"
+    prior = "2026-11-29T16:30:00+00:00"
+    latest = "2026-11-29T17:20:00+00:00"
+    response = {"data": [
+        {"reservation_id": identity, "sender_type": "guest", "created_at": prior, "body": "Can I check out late?"},
+        {"reservation_id": identity, "sender_type": "guest", "created_at": latest,
+         "body": "No problem and thanks for the heads-up. Enjoy the season."},
+    ]}
+    topic_summary, text_summary = Mock(), Mock()
+    with patch("flightwall.guest_operations._get_page", return_value=response):
+        assert _latest_guest_message(None, "fixture", identity, datetime.fromisoformat(latest), NOW,
+                                     topic_summary, text_summary) is None
+    topic_summary.assert_not_called()
+    text_summary.assert_not_called()
 
 
 def _response(topic):

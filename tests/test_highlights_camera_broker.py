@@ -21,19 +21,19 @@ CLIP_AT = NOW - timedelta(days=1)
 CAMERA = Value(station=Value(serial="Station"), device_sn="Driveway")
 
 
-def _event(name="PERSON", authenticated=True, serial="Driveway", record_id=57, path="/archive/example"):
+def _event(name="PERSON", authenticated=True, serial="Driveway", record_id=57, path="/archive/example", at=CLIP_AT):
     return Value(
         station_sn="Station", device_sn=serial, record_id=record_id,
         detection=Value(name=name), authenticated=authenticated,
-        event_time_ms=int(CLIP_AT.timestamp() * 1000), video_path=path,
+        event_time_ms=int(at.timestamp() * 1000), video_path=path,
         person_name="private upstream name",
     )
 
 
-def _row(start=CLIP_AT - timedelta(seconds=3), serial="Driveway"):
+def _row(start=CLIP_AT - timedelta(seconds=3), serial="Driveway", record_id=57, path="/archive/example"):
     return Value(
-        station_sn="Station", device_sn=serial, record_id=57,
-        video_path="/archive/example", size_bytes=2400,
+        station_sn="Station", device_sn=serial, record_id=record_id,
+        video_path=path, size_bytes=2400,
         times_near=lambda near, zone: (start, start + timedelta(seconds=12)),
         msg_type=1,
     )
@@ -41,37 +41,100 @@ def _row(start=CLIP_AT - timedelta(seconds=3), serial="Driveway"):
 
 def test_only_verified_person_detection_can_label_same_camera_record():
     pairs = {("Station", "Driveway"), ("Station", "Porch")}
-    day = CLIP_AT.astimezone(ZONE).date()
 
     for event in (_event("MOTION"), _event(authenticated=False), _event(serial="Porch")):
-        evidence = highlights._person_evidence(event, pairs, NOW, ZONE)
-        assert highlights._match(CAMERA, "Driveway", _row(), day, ZONE, evidence) is None
+        evidence = highlights._person_evidence(event, pairs, NOW)
+        assert highlights._match(CAMERA, "Driveway", _row(), NOW, ZONE, evidence) is None
 
-    evidence = highlights._person_evidence(_event("IDENTITY_PERSON"), pairs, NOW, ZONE)
+    evidence = highlights._person_evidence(_event("IDENTITY_PERSON"), pairs, NOW)
     assert len(evidence) == 2
     assert all(re.fullmatch("[0-9a-f]{32}", key) for key in evidence)
-    matched = highlights._match(CAMERA, "Driveway", _row(), day, ZONE, evidence)
+    matched = highlights._match(CAMERA, "Driveway", _row(), NOW, ZONE, evidence)
     assert (matched.camera, matched.at) == ("Driveway", CLIP_AT)
-    assert highlights._match(CAMERA, "Driveway", _row(serial="Porch"), day, ZONE, evidence) is None
-    assert highlights._match(CAMERA, "Driveway", _row(CLIP_AT + timedelta(hours=1)), day, ZONE, evidence) is None
-    assert highlights._match(CAMERA, "Driveway", _row(), day + timedelta(days=1), ZONE, evidence) is None
+    assert highlights._match(CAMERA, "Driveway", _row(serial="Porch"), NOW, ZONE, evidence) is None
+    assert highlights._match(CAMERA, "Driveway", _row(CLIP_AT + timedelta(hours=1)), NOW, ZONE, evidence) is None
+    assert highlights._match(CAMERA, "Driveway", _row(), CLIP_AT + timedelta(hours=48), ZONE, evidence) is None
 
     # Some pushes only name the exact recording path.
-    no_id = highlights._person_evidence(_event("PERSON", record_id=None), pairs, NOW, ZONE)
-    assert highlights._match(CAMERA, "Driveway", _row(), day, ZONE, no_id).id == matched.id
+    no_id = highlights._person_evidence(_event("PERSON", record_id=None), pairs, NOW)
+    assert highlights._match(CAMERA, "Driveway", _row(), NOW, ZONE, no_id).id == matched.id
 
 
-def test_sliding_retention_drops_older_person_metadata():
-    first_mobile_midnight = datetime(2026, 12, 5, 6, tzinfo=timezone.utc)
+def test_sliding_retention_uses_elapsed_hours_even_when_local_clock_changes():
+    now = datetime(2026, 11, 1, 10, tzinfo=timezone.utc)
+    floor = now - timedelta(hours=48)
     tags = {
-        "old": first_mobile_midnight - timedelta(days=1, seconds=1),
-        "yesterday": first_mobile_midnight - timedelta(days=1),
-        "today": first_mobile_midnight,
+        "old": floor - timedelta(seconds=1),
+        "exactly_expired": floor,
+        "recent": floor + timedelta(seconds=1),
+        "today": now,
+        "future": now + timedelta(minutes=2),
     }
-    assert list(highlights._keep_tags(tags, NOW, ZONE)) == ["yesterday", "today"]
+    assert list(highlights._keep_tags(tags, now)) == ["recent", "today"]
 
 
-def test_playback_request_requires_fresh_day_bound_id_and_nonce():
+def test_recent_recording_must_be_settled_before_it_is_listed():
+    start = NOW - timedelta(seconds=41)
+    row = _row(start)
+    person = NOW - timedelta(seconds=37)
+    evidence = highlights._person_evidence(_event(at=person), {("Station", "Driveway")}, NOW)
+
+    def times_near(near, zone):
+        assert (near, zone) == (person, ZONE)
+        return start, start + timedelta(seconds=12)
+
+    row.times_near = times_near
+    assert highlights._match(CAMERA, "Driveway", row, NOW, ZONE, evidence) is None
+    assert highlights._match(CAMERA, "Driveway", row, NOW + timedelta(seconds=1), ZONE, evidence).at == person
+
+
+def test_archive_scan_includes_today_and_sorts_latest_forty_eight_hours(monkeypatch):
+    future = NOW + timedelta(seconds=15)
+    latest = NOW - timedelta(minutes=4)
+    oldest = NOW - timedelta(hours=48) + timedelta(seconds=1)
+    expired = NOW - timedelta(hours=48)
+    moments = [oldest, expired, future, latest]
+    pages, snapshots = [], []
+    tags = {}
+    rows = []
+    for record_id, at in enumerate(moments, 1):
+        path = f"/archive/{record_id}"
+        event = _event(record_id=record_id, path=path, at=at)
+        tags.update(highlights._person_evidence(event, {("Station", "Driveway")}, NOW))
+        rows.append(_row(at - timedelta(seconds=3), record_id=record_id, path=path))
+
+    @asynccontextmanager
+    async def timeout(_seconds):
+        yield
+
+    async def executor(func, *args):
+        return func(*args)
+
+    async def page(_camera, **kwargs):
+        pages.append(kwargs)
+        return Value(rows=rows, more=False, next=None)
+
+    monkeypatch.setitem(sys.modules, "custom_components.eufy_home_security.station_recordings",
+                        Value(RecordingError=ValueError))
+    monkeypatch.setattr(highlights, "datetime", Value(now=lambda _zone: NOW))
+    monkeypatch.setattr(highlights.asyncio, "timeout", timeout)
+    broker = highlights._Broker(Value(async_add_executor_job=executor),
+                                Value(write=lambda name, response: snapshots.append((name, response))), ZONE)
+    broker.cameras = {"camera": (Value(device_sn="Driveway", station=CAMERA.station,
+                                     recordings=Value(async_page=page)), "Driveway")}
+    broker.tags = tags
+
+    with pytest.raises(StopIteration) as result:
+        broker._refresh(NOW).send(None)
+    assert result.value.value is True
+    assert pages[0]["day"] == NOW.astimezone(ZONE).date()
+    name, snapshot = snapshots[0]
+    assert name == "index.json"
+    assert set(snapshot) == {"schema", "sampled_at", "events"} and snapshot["schema"] == 2
+    assert [row["at"] for row in snapshot["events"]] == [latest.isoformat(), oldest.isoformat()]
+
+
+def test_playback_request_requires_fresh_id_and_nonce():
     base = {"schema": 1, "id": "a" * 32, "nonce": "b" * 32, "requested_at": NOW.isoformat()}
     request = highlights._Request.fresh(base, NOW)
     assert request.reply("ready") == {k: v for k, v in base.items() if k != "requested_at"} | {"status": "ready"}
@@ -97,8 +160,7 @@ def test_thumbnail_request_requires_exact_fresh_event_id_and_timestamp():
 
 def test_thumbnail_cache_reuses_only_the_requested_verified_event(monkeypatch):
     now = datetime.now(timezone.utc)
-    yesterday = now.astimezone(ZONE).date() - timedelta(days=1)
-    clip_at = datetime(yesterday.year, yesterday.month, yesterday.day, 12, tzinfo=ZONE)
+    clip_at = now - timedelta(minutes=2)
     captures, published = [], []
     event_id = "a" * 32
 
@@ -121,16 +183,16 @@ def test_thumbnail_cache_reuses_only_the_requested_verified_event(monkeypatch):
     broker.sampled = now
 
     async def test():
-        await broker._thumbnail(highlights._ThumbnailRequest("b" * 32, now), now, yesterday)
+        await broker._thumbnail(highlights._ThumbnailRequest("b" * 32, now), now)
         assert not captures and not published
         first = highlights._ThumbnailRequest(event_id, now)
         second = highlights._ThumbnailRequest(event_id, now + timedelta(seconds=1))
-        await broker._thumbnail(first, now, yesterday)
-        await broker._thumbnail(second, now, yesterday)
+        await broker._thumbnail(first, now)
+        await broker._thumbnail(second, now)
         assert captures == [clip_at]
         assert [request for request, _ in published] == [first, second]
         broker.sampled = now - timedelta(minutes=20)
-        await broker._thumbnail(first, now, yesterday)
+        await broker._thumbnail(first, now)
         assert len(published) == 2
 
     # Stub collaborators finish immediately without a Windows loopback socket.
@@ -199,7 +261,7 @@ def test_thumbnail_prefers_archive_still_and_extracts_near_trigger_when_missing(
     assert list(tmp_path.iterdir()) == []
 
 
-def test_broker_stages_only_an_explicit_request_for_known_yesterday_clip(monkeypatch):
+def test_broker_stages_only_an_explicit_request_for_a_known_clip_in_window(monkeypatch):
     staged, replies = [], []
     request = highlights._Request("a" * 32, "b" * 32)
     exchange = Value(
@@ -211,17 +273,16 @@ def test_broker_stages_only_an_explicit_request_for_known_yesterday_clip(monkeyp
     async def executor(func, *args):
         return func(*args)
 
-    async def stage(_hass, _exchange, submitted, selected, _zone):
+    async def stage(_hass, _exchange, submitted, selected):
         staged.append((submitted, selected))
 
     monkeypatch.setattr(highlights, "_stage_media", stage)
     broker = highlights._Broker(Value(async_add_executor_job=executor), exchange, ZONE)
-    yesterday = CLIP_AT.astimezone(ZONE).date()
 
     def play():
         # Both collaborators are immediate stubs and need no event loop or socket.
         with pytest.raises(StopIteration):
-            broker._play(request, NOW, yesterday).send(None)
+            broker._play(request, NOW).send(None)
 
     play()
     assert not staged and replies[-1] == request.reply("unavailable")
@@ -233,6 +294,11 @@ def test_broker_stages_only_an_explicit_request_for_known_yesterday_clip(monkeyp
     assert not staged and replies[-1] == request.reply("unavailable")
 
     broker.sampled = NOW
+    broker.selected[request.id] = Value(at=NOW - timedelta(hours=48))
+    play()
+    assert not staged and replies[-1] == request.reply("unavailable")
+
+    broker.selected[request.id] = chosen
     play()
     assert staged == [(request, chosen)]
     assert replies[-1] == request.reply("ready")

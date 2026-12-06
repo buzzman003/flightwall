@@ -1,3 +1,12 @@
+0.4.63 ROLLING CAMERA EVENTS AND HOME TODAY
+
+Test the first and last rows of the rolling window, daylight-saving changes,
+new arrival ordering, partial last pages, and changing pages during playback.
+On migration, verify the existing Echo feeds and a real thumbnail and clip
+through the single Home Assistant instance before leaving the pilot stopped.
+Verify that acknowledgments do not add to the Home Today guest reply count and
+that mail action detail does not expose private correspondence.
+
 0.4.62 DINNER TITLES AND CAMERA PREVIEWS
 
 Check the four-option card with long dish names at 1080p and the native LED

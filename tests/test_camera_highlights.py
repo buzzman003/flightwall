@@ -40,12 +40,12 @@ def write(path, value):
     path.chmod(0o600)
 
 
-def index(folder, *, at="2026-11-01T06:35:00+00:00", events=None):
+def index(folder, *, at="2026-11-01T06:35:00+00:00", events=None, sampled=NOW):
     rows = [{"id": ID, "camera": "West Driveway Fixture", "at": at}] if events is None else events
-    write(folder / "index.json", {"schema": 1, "day": "2026-11-01", "sampled_at": NOW.isoformat(), "events": rows})
+    write(folder / "index.json", {"schema": 2, "sampled_at": sampled.isoformat(), "events": rows})
 
 
-def test_two_local_clocks_across_dst_and_day_rollover(tmp_path):
+def test_rolling_window_preserves_both_local_clocks_across_dst(tmp_path):
     tmp_path.chmod(0o700)
     index(tmp_path, events=[
         {"id": ID, "camera": "West Fixture", "at": "2026-11-01T06:35:00+00:00"},
@@ -56,8 +56,65 @@ def test_two_local_clocks_across_dst_and_day_rollover(tmp_path):
     rows = deck.view(ZONE)["rows"]
     assert [date.strftime("%H:%M %Z") for date, _ in rows] == ["01:35 CST", "01:35 CDT"]
     assert not deck.update(1, NOW + timedelta(days=1), ZONE, permitted=True)
-    index(tmp_path, at="2026-11-01T02:00:00+00:00")
+    index(tmp_path, at=(NOW + timedelta(seconds=1)).isoformat())
     assert not deck.update(3, NOW, ZONE, permitted=True)
+
+
+def test_index_shows_today_and_ages_out_old_clips_between_refreshes(tmp_path):
+    tmp_path.chmod(0o700)
+    boundary = NOW - timedelta(hours=48) + timedelta(seconds=1)
+    rows = [{"id": "b" * 32, "camera": "Older", "at": boundary.isoformat()},
+            {"id": ID, "camera": "Latest", "at": NOW.isoformat()}]
+    index(tmp_path, events=rows)
+    player = Player()
+    deck = CameraHighlights(exchange=tmp_path, player=player)
+    assert deck.update(0, NOW, ZONE, permitted=True)
+    assert [name for _, name, _ in deck.rows] == ["Latest", "Older"]
+    deck.move(1)
+    deck.toggle_playback(0, NOW)
+    assert deck.active
+    assert deck.update(1, NOW + timedelta(seconds=1), ZONE, permitted=True)
+    assert [name for _, name, _ in deck.rows] == ["Latest"]
+    assert deck.selected == 0 and not deck.active and not (tmp_path / "request.json").exists()
+
+
+def test_page_navigation_preserves_row_offset_and_stays_inside_short_final_page(tmp_path):
+    tmp_path.chmod(0o700)
+    rows = [{"id": f"{i:032x}", "camera": f"Fixture {i}", "at": (NOW - timedelta(minutes=i)).isoformat()}
+            for i in range(12)]
+    index(tmp_path, events=rows)
+    deck = CameraHighlights(exchange=tmp_path)
+    assert deck.update(0, NOW, ZONE, permitted=True)
+    deck.move(1)
+    deck.move_page(1)
+    assert (deck.selected, deck.view(ZONE)["first"]) == (6, 6)
+    deck.move_page(1)
+    deck.move_page(1)
+    assert (deck.selected, deck.view(ZONE)["first"], len(deck.view(ZONE)["rows"])) == (11, 11, 2)
+    deck.move_page(-1)
+    assert deck.selected == 6
+    deck.move_page(-1)
+    deck.move_page(-1)
+    assert deck.selected == 1
+
+
+def test_latest_row_advances_but_other_selection_survives_a_new_event(tmp_path):
+    tmp_path.chmod(0o700)
+    rows = [{"id": f"{i:032x}", "camera": f"Fixture {i}", "at": (NOW + timedelta(minutes=i)).isoformat()}
+            for i in range(3)]
+    deck = CameraHighlights(exchange=tmp_path)
+    index(tmp_path, events=rows[:1])
+    assert deck.update(0, NOW, ZONE, permitted=True)
+    second = NOW + timedelta(minutes=1)
+    index(tmp_path, events=rows[:2], sampled=second)
+    assert deck.update(2, second, ZONE, permitted=True)
+    assert deck.rows[deck.selected][2] == rows[1]["id"]
+    deck.move(1)
+    third = NOW + timedelta(minutes=2)
+    index(tmp_path, events=rows, sampled=third)
+    assert deck.update(4, third, ZONE, permitted=True)
+    assert deck.rows[0][2] == rows[-1]["id"]
+    assert deck.rows[deck.selected][2] == rows[0]["id"]
 
 
 def test_only_fresh_matching_reply_plays_and_guest_cancels(tmp_path):
@@ -130,7 +187,7 @@ def test_only_fresh_selected_thumbnail_loads_and_private_mode_cancels(tmp_path):
 
 
 def test_thumbnail_presentation_changes_only_the_preview_box():
-    data = {"date": "SUN 11/01", "rows": [(NOW - timedelta(days=1), "West Fixture")],
+    data = {"rows": [(NOW - timedelta(days=1), "West Fixture")],
             "selected": 0, "first": 1, "count": 1, "thumbnail": True}
     state = {"view": "camera_highlights", "now": NOW.isoformat(), "camera_highlights": data}
     board = render_frame(state, {}, (512, 256))
@@ -144,7 +201,7 @@ def test_thumbnail_presentation_changes_only_the_preview_box():
 
 def test_video_only_changes_the_highlights_media_box_and_preserves_aspect():
     state = {"view": "camera_highlights", "now": NOW.isoformat(),
-             "camera_highlights": {"date": "SUN 11/01", "playing": True}}
+             "camera_highlights": {"playing": True}}
     frame = render_frame(state, {}, (512, 256))
     config = {"led_effect": False, "brightness": 1}
     plain = _present_frame(frame, config, (1280, 720))

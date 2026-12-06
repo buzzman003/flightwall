@@ -38,9 +38,9 @@ def test_home_weather_strip_and_actions_keep_the_local_clock():
     assert {"HOME / TODAY", "2:00 PM", "TUESDAY", "01 DEC 2026", "CST"} <= set(labels)
     assert {"VPS OBS 1:30 PM", "64F / SCATTERED CLOUDS",
             "HI 70F / LO 49F / RAIN POSSIBLE"} <= set(labels)
-    assert {"NEEDS ATTENTION", "DIRECT BOOKING TO REVIEW", "EXPIRES BY 4:00 PM",
+    assert {"DIRECT BOOKING TO REVIEW", "EXPIRES BY 4:00 PM",
             "LEGAL REPLY DUE"} <= set(labels)
-    assert "IS CLEAR" not in labels
+    assert "IS CLEAR" not in labels and "NEEDS ATTENTION" not in labels
 
 
 def test_old_observation_falls_back_to_forecast_without_a_current_temperature():

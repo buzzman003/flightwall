@@ -326,11 +326,10 @@ def test_v_plays_the_selected_camera_clip_and_guest_clears_it(monkeypatch, tmp_p
 
     pygame = pytest.importorskip("pygame")
     tmp_path.chmod(0o700)
-    rows = [{"id": "a" * 32, "camera": "Fictional West", "at": (NOW - timedelta(days=1)).isoformat()},
+    rows = [{"id": "a" * 32, "camera": "Fictional West", "at": NOW.isoformat()},
             {"id": "b" * 32, "camera": "Fictional East", "at": (NOW - timedelta(days=1, minutes=4)).isoformat()}]
-    day = (NOW - timedelta(days=1)).date().isoformat()
     index = tmp_path / "index.json"
-    index.write_text(json.dumps({"schema": 1, "day": day, "sampled_at": NOW.isoformat(), "events": rows}))
+    index.write_text(json.dumps({"schema": 2, "sampled_at": NOW.isoformat(), "events": rows}))
     index.chmod(0o600)
     for event, color in zip(rows, ("red", "blue")):
         picture = tmp_path / f"thumb-{event['id']}.jpg"
@@ -375,6 +374,24 @@ def test_v_plays_the_selected_camera_clip_and_guest_clears_it(monkeypatch, tmp_p
     assert "camera_highlight_thumbnail" not in shots.frames[4].info
     assert shots.states[4]["view"] != "camera_highlights"
     assert not (tmp_path / "request.json").exists()
+
+
+def test_camera_keyboard_page_keys_move_five_rows_at_a_time(monkeypatch, tmp_path):
+    import json
+    from flightwall.camera_highlights import CameraHighlights
+
+    pygame = pytest.importorskip("pygame")
+    tmp_path.chmod(0o700)
+    rows = [{"id": f"{i:032x}", "camera": f"Fictional {i}", "at": (NOW - timedelta(minutes=i)).isoformat()}
+            for i in range(12)]
+    index = tmp_path / "index.json"
+    index.write_text(json.dumps({"schema": 2, "sampled_at": NOW.isoformat(), "events": rows}))
+    index.chmod(0o600)
+    monkeypatch.setattr(display, "CameraHighlights", lambda _: CameraHighlights(exchange=tmp_path))
+    shots = gui(monkeypatch, [[], [key(pygame, pygame.K_LEFT)], [key(pygame, pygame.K_PAGEDOWN)],
+                              [key(pygame, pygame.K_PAGEDOWN)], [key(pygame, pygame.K_PAGEUP)]])
+    assert [state["camera_highlights"]["first"] for state in shots.states[1:]] == [1, 6, 11, 6]
+    assert [len(state["camera_highlights"]["rows"]) for state in shots.states[1:]] == [5, 5, 2, 5]
 
 
 def test_private_echo_overlay_joins_local_timers_and_hides_immediately_in_guest_mode(monkeypatch, tmp_path):
