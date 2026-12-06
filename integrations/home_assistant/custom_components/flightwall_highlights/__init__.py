@@ -1,0 +1,512 @@
+"""Private exchange for Flight Wall's saved eufy person clips."""
+
+from __future__ import annotations
+
+import asyncio
+from collections import OrderedDict
+from contextlib import suppress
+from dataclasses import dataclass
+from datetime import datetime, time, timedelta, timezone
+from hashlib import blake2s
+import json
+import logging
+import os
+from pathlib import Path
+import re
+import stat
+import tempfile
+from unicodedata import category
+from zoneinfo import ZoneInfo
+
+
+DOMAIN = "flightwall_highlights"
+EUFY_DOMAIN = "eufy_home_security"
+UTC = timezone.utc
+LOG = logging.getLogger(__name__)
+TOKEN = re.compile("[0-9a-f]{32}")
+CLIP = re.compile(r"clip-[0-9a-f]{32}\.mp4")
+PERSON_KINDS = {"PERSON", "IDENTITY_PERSON", "STRANGER_PERSON"}
+MAX_CAMERA = 4
+MAX_EVENTS = 48
+MAX_TAGS = 3072
+MAX_DURATION = 120
+MAX_BYTES = 96 * 1024 * 1024
+ARCHIVE_DAYS = 4
+ARCHIVE_REFRESH = 180
+PLAY_TIMEOUT = 38
+CLIP_TTL = 150
+REQUEST_AGE = timedelta(seconds=25)
+INDEX_AGE = timedelta(minutes=15)
+
+
+def _moment(value):
+    if not isinstance(value, str) or len(value) > 40:
+        return None
+    with suppress(ValueError, OverflowError):
+        parsed = datetime.fromisoformat(value)
+        if parsed.tzinfo is not None:
+            return parsed.astimezone(UTC)
+    return None
+
+
+def _event_id(station_serial, camera_serial, key_type, key):
+    identity = json.dumps([station_serial, camera_serial, key_type, key]).encode()
+    return blake2s(identity, digest_size=16).hexdigest()
+
+
+def _keys(station, device, record_id, path):
+    if type(record_id) is int and record_id > 0:
+        yield _event_id(station, device, "record", record_id)
+    if isinstance(path, str) and 0 < len(path) <= 4096:
+        yield _event_id(station, device, "path", path)
+
+
+def _name(value):
+    clean = "".join(char if category(char)[0] != "C" else " " for char in value)
+    return " ".join(clean.split())[:48].strip() or "Camera"
+
+
+def _keep_tags(tags, now, zone):
+    oldest = now.astimezone(zone).date() - timedelta(days=1)
+    return OrderedDict(
+        (key, stamp) for key, stamp in tags.items()
+        if stamp.astimezone(zone).date() >= oldest and stamp <= now + timedelta(minutes=1)
+    )
+
+
+def _person_evidence(event, camera_pairs, now, zone):
+    """Keep an authenticated person detection and its exact archive references."""
+    pair = (event.station_sn, event.device_sn)
+    if (
+        pair not in camera_pairs
+        or not event.authenticated
+        or getattr(event.detection, "name", None) not in PERSON_KINDS
+        or type(event.event_time_ms) is not int
+    ):
+        return {}
+    try:
+        when = datetime.fromtimestamp(event.event_time_ms / 1000, UTC)
+    except (OverflowError, OSError, ValueError):
+        return {}
+    return _keep_tags(dict.fromkeys(_keys(*pair, event.record_id, event.video_path), when), now, zone)
+
+
+@dataclass(frozen=True)
+class _SeenClip:
+    id: str
+    camera: str
+    at: datetime
+    station: object
+    row: object
+
+
+def _match(camera, camera_name, row, day, zone, tags):
+    station = camera.station
+    if (
+        row.device_sn != camera.device_sn
+        or row.station_sn not in (None, station.serial)
+        or not row.video_path
+    ):
+        return None
+    near = datetime.combine(day, time(12), tzinfo=zone)
+    start, end = row.times_near(near, zone)
+    if start is None or end is None:
+        return None
+    start, end = start.astimezone(UTC), end.astimezone(UTC)
+    if not 0 < (end - start).total_seconds() <= MAX_DURATION:
+        return None
+    if row.size_bytes is not None and row.size_bytes > MAX_BYTES:
+        return None
+    keys = tuple(_keys(station.serial, camera.device_sn, row.record_id, row.video_path))
+    for key in keys:
+        stamp = tags.get(key)
+        if (
+            stamp is not None
+            and stamp.astimezone(zone).date() == day
+            and start - timedelta(seconds=20) <= stamp <= end + timedelta(seconds=20)
+        ):
+            return _SeenClip(keys[0], camera_name, stamp.astimezone(UTC), station, row)
+    return None
+
+
+@dataclass(frozen=True)
+class _Request:
+    id: str
+    nonce: str
+
+    @classmethod
+    def fresh(cls, data, now):
+        if not isinstance(data, dict) or type(data.get("schema")) is not int or data["schema"] != 1:
+            return None
+        clip_id, nonce = data.get("id"), data.get("nonce")
+        if any(not isinstance(value, str) or TOKEN.fullmatch(value) is None for value in (clip_id, nonce)):
+            return None
+        stamp = _moment(data.get("requested_at"))
+        if stamp is None or not now - REQUEST_AGE <= stamp <= now + timedelta(seconds=5):
+            return None
+        return cls(clip_id, nonce)
+
+    def reply(self, status):
+        return {"schema": 1, "id": self.id, "nonce": self.nonce, "status": status}
+
+    def matches(self, data):
+        return (
+            isinstance(data, dict) and data.get("schema") == 1
+            and self.id == data.get("id") and self.nonce == data.get("nonce")
+        )
+
+
+class _Exchange:
+    """File protocol inside the resident pilot's private config bind."""
+
+    def __init__(self, root):
+        self.root = root
+
+    def prepare(self):
+        self.root.mkdir(mode=0o700, exist_ok=True)
+        self._check()
+        self.clear_media()
+        self.remove("index.json")
+
+    def _check(self):
+        metadata = self.root.lstat()
+        if (
+            not stat.S_ISDIR(metadata.st_mode)
+            or metadata.st_uid != os.geteuid()
+            or stat.S_IMODE(metadata.st_mode) != 0o700
+        ):
+            raise OSError("Camera highlights exchange requires a private local directory")
+
+    def read(self, name, limit):
+        self._check()
+        try:
+            source = os.open(self.root / name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        except FileNotFoundError:
+            return None
+        with os.fdopen(source, "rb") as handle:
+            meta = os.fstat(handle.fileno())
+            if (
+                not stat.S_ISREG(meta.st_mode)
+                or meta.st_uid != os.geteuid()
+                or meta.st_mode & 0o077
+                or meta.st_nlink != 1
+                or not 0 < meta.st_size <= limit
+            ):
+                return None
+            raw = handle.read(limit + 1)
+        if len(raw) <= limit:
+            with suppress(ValueError, UnicodeError, RecursionError):
+                return json.loads(raw)
+        return None
+
+    def write(self, name, data):
+        self._check()
+        with tempfile.NamedTemporaryFile(mode="w", dir=self.root, prefix=".highlights-json-",
+                                         encoding="utf-8", delete=False) as handle:
+            path = Path(handle.name)
+            try:
+                json.dump(data, handle, ensure_ascii=True, separators=(",", ":"))
+                handle.flush()
+                handle.close()
+                os.replace(path, self.root / name)
+            finally:
+                path.unlink(missing_ok=True)
+
+    def remove(self, name):
+        self._check()
+        (self.root / name).unlink(missing_ok=True)
+
+    def clear_media(self, expired_only=False):
+        self._check()
+        cutoff = datetime.now(UTC).timestamp() - CLIP_TTL
+        for path in self.root.iterdir():
+            if CLIP.fullmatch(path.name) and (not expired_only or path.lstat().st_mtime <= cutoff):
+                path.unlink(missing_ok=True)
+                self.remove("playback.json")
+            elif not expired_only and (
+                path.name.startswith(".highlights-work-")
+                or path.name.startswith(".highlights-json-")
+            ) and not path.is_dir():
+                path.unlink(missing_ok=True)
+        if not expired_only:
+            self.remove("playback.json")
+
+    def request(self):
+        with suppress(OSError):
+            return self.read("request.json", 2048)
+        return None
+
+    def publish_media(self, target, request):
+        if not request.matches(self.request()):
+            raise ValueError("Camera clip request ended")
+        stored = target.lstat()
+        if not stat.S_ISREG(stored.st_mode) or not 0 < stored.st_size <= MAX_BYTES:
+            raise ValueError("Camera clip output is invalid")
+        os.chmod(target, 0o600)
+        os.replace(target, self.root / f"clip-{request.nonce}.mp4")
+
+    def respond(self, request, status):
+        if request.matches(self.request()):
+            self.write("playback.json", request.reply(status))
+        else:
+            self.remove(f"clip-{request.nonce}.mp4")
+
+
+async def _stage_media(hass, exchange, request, selected, zone):
+    """Transfer one archive clip and copy its streams into a bounded MP4."""
+    from custom_components.eufy_home_security.history import _async_remux
+    from custom_components.eufy_home_security.snapshots import ffmpeg_command
+
+    run_io = hass.async_add_executor_job
+    await run_io(exchange._check)
+
+    def open_source():
+        return tempfile.NamedTemporaryFile(
+            mode="w+b", suffix=".ts", prefix=".highlights-work-", dir=exchange.root, delete=False,
+        )
+
+    ts = await run_io(open_source)
+    source = Path(ts.name)
+    target = source.with_suffix(".mp4")
+    transferred = 0
+
+    async def write(chunk):
+        nonlocal transferred
+        transferred += len(chunk)
+        if transferred > MAX_BYTES:
+            raise ValueError("Camera clip exceeds its size limit")
+        await run_io(ts.write, chunk)
+
+    try:
+        async with asyncio.timeout(PLAY_TIMEOUT):
+            clip = await selected.station.async_download_recording(selected.row, write, wait=False)
+            await run_io(ts.close)
+            if not clip.complete or not clip.video_frames or not 0 < clip.duration_s <= MAX_DURATION:
+                raise ValueError("Archive transfer did not produce a complete short clip")
+            await _async_remux(ffmpeg_command(hass), source, target, codec=clip.codec)
+            if datetime.now(UTC).astimezone(zone).date() - timedelta(days=1) != selected.at.astimezone(zone).date():
+                raise ValueError("The requested clip is no longer in the yesterday window")
+            await run_io(exchange.publish_media, target, request)
+    finally:
+        await run_io(ts.close)
+        await run_io(source.unlink, True)
+        await run_io(target.unlink, True)
+
+class _Broker:
+    def __init__(self, hass, exchange, zone):
+        self.hass = hass
+        self.exchange = exchange
+        self.zone = zone
+        self.tags = OrderedDict()
+        self.dirty = False
+        self.subscriptions = {}
+        self.cameras = {}
+        self.selected = {}
+        self.sampled = None
+        self.day = None
+        self.seen = OrderedDict()
+
+    def _discover(self):
+        from custom_components.eufy_home_security.station_recordings import RecordingError, _camera
+        from eufy_home_security.events import SecurityEvent
+        from homeassistant.helpers import entity_registry
+
+        registry = entity_registry.async_get(self.hass)
+        cameras, clients = {}, {}
+        for entry in self.hass.config_entries.async_entries(EUFY_DOMAIN):
+            for entity in entity_registry.async_entries_for_config_entry(registry, entry.entry_id):
+                if entity.domain != "camera" or entity.disabled:
+                    continue
+                with suppress(RecordingError):
+                    camera = _camera(self.hass, entity.entity_id)
+                    if camera.station.is_standalone:
+                        continue
+                    pair = (camera.station.serial, camera.device_sn)
+                    if pair in cameras or len(cameras) >= MAX_CAMERA:
+                        continue
+                    state = self.hass.states.get(entity.entity_id)
+                    label = state.name if state else entity.name or entity.original_name or "Camera"
+                    cameras[pair] = (camera, _name(label))
+                    clients[entry.entry_id] = entry.runtime_data.eufy
+        for entry_id, (client, unsubscribe) in tuple(self.subscriptions.items()):
+            if clients.get(entry_id) is not client:
+                unsubscribe()
+                del self.subscriptions[entry_id]
+
+        def receive(event):
+            if isinstance(event, SecurityEvent):
+                self._receive(event)
+
+        self.cameras = cameras
+        for entry_id, client in clients.items():
+            if entry_id not in self.subscriptions:
+                self.subscriptions[entry_id] = (client, client.subscribe(receive))
+
+    def _receive(self, event):
+        evidence = _person_evidence(event, self.cameras, datetime.now(UTC), self.zone)
+        for key, stamp in evidence.items():
+            if key not in self.tags or stamp > self.tags[key]:
+                self.tags[key] = stamp
+                self.tags.move_to_end(key)
+                self.dirty = True
+        while len(self.tags) > MAX_TAGS:
+            self.tags.popitem(last=False)
+
+    async def _refresh(self, day):
+        from custom_components.eufy_home_security.station_recordings import RecordingError
+
+        verified, success = {}, False
+        for camera, label in tuple(self.cameras.values()):
+            cursor = None
+            with suppress(RecordingError, TimeoutError):
+                async with asyncio.timeout(14):
+                    for _ in range(3):
+                        # The SDK's days window starts from the container clock, which
+                        # can already be tomorrow in the wall's local time zone.
+                        page = await camera.recordings.async_page(
+                            camera, days=ARCHIVE_DAYS, limit=60, before=cursor, day=day,
+                        )
+                        success = True
+                        for row in page.rows:
+                            result = _match(camera, label, row, day, self.zone, self.tags)
+                            if result is not None:
+                                verified[result.id] = result
+                        if not page.more or not page.next or page.next == cursor:
+                            break
+                        cursor = page.next
+        now = datetime.now(UTC)
+        if not success or day != now.astimezone(self.zone).date() - timedelta(days=1):
+            return False
+        clips = sorted(verified.values(), key=lambda clip: (clip.at, clip.id), reverse=True)[:MAX_EVENTS]
+        payload = {
+            "schema": 1, "day": day.isoformat(), "sampled_at": now.isoformat(),
+            "events": [{"id": clip.id, "camera": clip.camera, "at": clip.at.isoformat()} for clip in clips],
+        }
+        await self.hass.async_add_executor_job(self.exchange.write, "index.json", payload)
+        self.sampled = now
+        self.selected = {clip.id: clip for clip in clips}
+        return True
+
+    async def _play(self, request, now, day):
+        run_io = self.hass.async_add_executor_job
+        status = "unavailable"
+        staging = False
+        await run_io(self.exchange.clear_media)
+        selected = self.selected.get(request.id)
+        if (
+            selected and self.sampled and now - self.sampled <= INDEX_AGE
+            and selected.at.astimezone(self.zone).date() == day
+        ):
+            # Only a current request from the display starts this transfer.
+            try:
+                staging = True
+                await _stage_media(self.hass, self.exchange, request, selected, self.zone)
+                status = "ready"
+            except Exception as error:
+                LOG.debug("Camera highlight playback unavailable (%s)", type(error).__name__)
+        try:
+            await run_io(self.exchange.respond, request, status)
+        finally:
+            if staging and status != "ready":
+                await run_io(self.exchange.remove, f"clip-{request.nonce}.mp4")
+
+    async def _save_tags(self, now):
+        kept = _keep_tags(self.tags, now, self.zone)
+        if not self.dirty and self.tags == kept:
+            return
+        self.tags = kept
+        payload = {key: stamp.isoformat() for key, stamp in kept.items()}
+        self.dirty = False
+        try:
+            await self.hass.async_add_executor_job(self.exchange.write, "person-tags.json", payload)
+        except OSError:
+            self.dirty = True
+            raise
+
+    async def run(self):
+        run_io = self.hass.async_add_executor_job
+        refresh = player = playback_request = None
+        try:
+            await run_io(self.exchange.prepare)
+            stored = await run_io(self.exchange.read, "person-tags.json", 262144)
+            if isinstance(stored, dict):
+                tags = OrderedDict(
+                    (key, stamp) for key, raw in tuple(stored.items())[-MAX_TAGS:]
+                    if TOKEN.fullmatch(key) and (stamp := _moment(raw)) is not None
+                )
+                self.tags = _keep_tags(tags, datetime.now(UTC), self.zone)
+                self.dirty = len(tags) != len(self.tags)
+            loop = asyncio.get_running_loop()
+            next_scan = next_discovery = 0.0
+            while True:
+                now = datetime.now(UTC)
+                day = now.astimezone(self.zone).date() - timedelta(days=1)
+                tick = loop.time()
+                if tick >= next_discovery:
+                    previous = self.cameras.keys()
+                    self._discover()
+                    if self.cameras.keys() != previous:
+                        next_scan = 0.0
+                    next_discovery = tick + 15
+                if day != self.day:
+                    self.selected.clear()
+                    await run_io(self.exchange.remove, "index.json")
+                    self.day = day
+                    next_scan = 0.0
+                if refresh is not None and refresh.done():
+                    next_scan = tick + (ARCHIVE_REFRESH if refresh.result() else 30)
+                    refresh = None
+                if refresh is None and tick >= next_scan and self.cameras:
+                    refresh = asyncio.create_task(self._refresh(day))
+                raw = await run_io(self.exchange.request)
+                if playback_request is not None and not playback_request.matches(raw):
+                    if player is not None:
+                        player.cancel()
+                        await asyncio.gather(player, return_exceptions=True)
+                        player = None
+                    await run_io(self.exchange.clear_media)
+                    playback_request = None
+                if player is not None and player.done():
+                    player.result()
+                    player = None
+                if player is None:
+                    await run_io(self.exchange.clear_media, True)
+                    request = _Request.fresh(raw, now)
+                    if request and request.nonce not in self.seen:
+                        self.seen[request.nonce] = None
+                        if len(self.seen) > 128:
+                            self.seen.popitem(last=False)
+                        player = asyncio.create_task(self._play(request, now, day))
+                        playback_request = request
+                await self._save_tags(now)
+                await asyncio.sleep(1)
+        finally:
+            for _, unsubscribe in self.subscriptions.values():
+                unsubscribe()
+            for task in (refresh, player):
+                if task is not None:
+                    task.cancel()
+                    await asyncio.gather(task, return_exceptions=True)
+            with suppress(OSError):
+                await self._save_tags(datetime.now(UTC))
+                await run_io(self.exchange.clear_media)
+                await run_io(self.exchange.remove, "index.json")
+
+
+async def async_setup(hass, config):
+    """Start inside the opt-in camera pilot with no listening network endpoint."""
+    zone = ZoneInfo(hass.config.time_zone)
+    exchange = _Exchange(Path(hass.config.path("flightwall-highlights")))
+
+    async def run():
+        broker = _Broker(hass, exchange, zone)
+        while True:
+            try:
+                await broker.run()
+            except Exception as error:
+                LOG.warning("Flight Wall camera highlights is unavailable (%s)", type(error).__name__)
+                broker = _Broker(hass, exchange, zone)
+                await asyncio.sleep(30)
+
+    hass.async_create_background_task(run(), "Flight Wall private camera highlights")
+    return True

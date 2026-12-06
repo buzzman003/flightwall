@@ -1949,6 +1949,9 @@ def render_frame(state, config, size=BASE_SIZE):
             _home(draw, state, config, now)
     elif view == "couple_photos":
         _header(draw, state, now, "TOGETHER")
+    elif view == "camera_highlights":
+        from .camera_highlights import draw_highlights
+        draw_highlights(draw, state, now)
     elif view == "local_visit":
         _local_visit(draw, state, config, now)
     elif view == "flight_watch":
@@ -1991,7 +1994,7 @@ def render_frame(state, config, size=BASE_SIZE):
             _layover(draw, state, config, now, card)
     else:
         _details(draw, state, config, now, flight, flights, tz)
-    if view not in {"weather", "nearby", "flight_status", "operating_map", "trip_weather", "airport_today", "national_radar", "airport_alerts", "dinner_options", "personal_tracking"}:
+    if view not in {"weather", "nearby", "flight_status", "operating_map", "trip_weather", "airport_today", "national_radar", "airport_alerts", "dinner_options", "personal_tracking", "camera_highlights"}:
         _footer(draw, state, view, now, tz, personal_item)
     _deck_progress(draw, state)
     if not state.get("defer_display_overlays") and not state.get("defer_timer_overlay"):

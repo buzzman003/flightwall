@@ -73,7 +73,8 @@ def _source_files(source: Path, private_key: Path | None = None):
     # remain valid; a directory named shopping contains mutable household data.
     forbidden_dirs = {".git", ".ssh", ".aws", ".codex", ".agents", ".local-install",
                       "userdata", "secrets", "accounts", "artwork", "presence", "couple-photos",
-                      "shopping", "echo-timer-import", "echo-alert-inbox", "phone-invites", "updates", "logs", "trip-weather"}
+                      "shopping", "echo-timer-import", "echo-alert-inbox", "flightwall-highlights",
+                      "phone-invites", "updates", "logs", "trip-weather"}
     forbidden_names.update({"echo-timers.json", "echo-shopping.json", "echo-alerts.json",
                             "shopping-mail-outbox.json", "shopping-mail-recipient.json"})
     files = []

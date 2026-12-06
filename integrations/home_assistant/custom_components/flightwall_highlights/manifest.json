@@ -1,0 +1,9 @@
+{
+  "domain": "flightwall_highlights",
+  "name": "Flight Wall Camera Highlights",
+  "after_dependencies": ["eufy_home_security"],
+  "codeowners": [],
+  "integration_type": "service",
+  "iot_class": "local_polling",
+  "version": "1.0.0"
+}

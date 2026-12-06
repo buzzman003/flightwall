@@ -22,7 +22,7 @@ import urllib.error
 import urllib.request
 from zoneinfo import ZoneInfo
 
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageOps
 
 from .render import (PANEL, SHOPPING_PIXELS_PER_SECOND, SHOPPING_TEXT_X, SHOPPING_TICKER_TOP, _text,
                      compose_display_overlays, render_frame, shopping_ticker_names, visible_timers)
@@ -35,6 +35,7 @@ from .couple_photos import (LocalPhotoDeck, VIEW as COUPLE_PHOTOS,
 from .echo_timers import EchoTimers
 from .echo_alerts import EchoAlerts
 from .echo_shopping import EchoShopping
+from .camera_highlights import CameraHighlights, VIDEO_BOX, VIEW as CAMERA_HIGHLIGHTS
 from .tv_options import GROUPS, draw_options, next_value
 
 
@@ -975,6 +976,11 @@ def _present_frame(frame, config, size):
         if image.size != (width, height):
             image = image.resize((width, height), Image.Resampling.LANCZOS)
         output.paste(image, (x, y))
+    video = _presentation_layer(frame, viewport, "camera_highlight_video")
+    if video:
+        image, (x, y, width, height) = video
+        video_tile = ImageOps.pad(image, (width, height), method=Image.Resampling.BILINEAR, color=(0, 0, 0))
+        output.paste(video_tile, (x, y))
     overlays = list(frame.info.get("timer_tiles", [])[:5])
     if "echo_alert" in frame.info:
         overlays.append(frame.info["echo_alert"])
@@ -1159,6 +1165,7 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
     logo_key, logo_started = None, 0.0
     analog_navigation = AnalogNavigation()
     couple_photos = LocalPhotoDeck(getattr(connection, "data_dir", None))
+    highlights = CameraHighlights(getattr(connection, "data_dir", None))
     echo_timers = EchoTimers(getattr(connection, "data_dir", None))
     echo_alerts = EchoAlerts(getattr(connection, "data_dir", None))
     displayed_alert = None
@@ -1175,6 +1182,7 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
     timer_transition = TimerStripTransition(bool(visible_timers(initial_status, datetime.now(timezone.utc))))
     ticker_started_at = last_fetch
     ticker_names = tuple(shopping_ticker_names(initial_status))
+    camera_card_active = False
 
     def save_setting(name, value):
         nonlocal error, guest_hide_latch
@@ -1204,6 +1212,7 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
 
     try:
         while running:
+            camera_actions = []
             for event in pygame.event.get():
                 if event.type == pygame.QUIT:
                     running = False
@@ -1244,6 +1253,8 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
                     if event.key == pygame.K_ESCAPE:
                         if settings_open or help_open:
                             settings_open = help_open = False
+                        elif camera_card_active and highlights.active:
+                            highlights.stop()
                         else:
                             running = False
                     elif event.key == pygame.K_RETURN and displayed_alert and not (settings_open or help_open or config.get("guest_mode")):
@@ -1275,6 +1286,8 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
                         settings_row = (settings_row + (1 if event.key == pygame.K_DOWN else -1)) % len(settings_rows)
                     elif settings_open and event.key in {pygame.K_LEFT, pygame.K_RIGHT, pygame.K_RETURN}:
                         change_setting(-1 if event.key == pygame.K_LEFT else 1)
+                    elif camera_card_active and not (settings_open or help_open) and event.key in {pygame.K_UP, pygame.K_DOWN, pygame.K_v}:
+                        camera_actions.append(event.key)
                     elif event.key in {pygame.K_LEFT, pygame.K_RIGHT}:
                         (cursor.advance if event.key == pygame.K_RIGHT else cursor.retreat)(entries, time.monotonic())
                     elif event.key == pygame.K_l:
@@ -1307,18 +1320,37 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
             sleeping = is_sleeping(config, wall_now)
             private_display_ready = couple_photos_display_ready(current_status, config)
             photos_permitted = not (settings_open or help_open or sleeping) and private_display_ready
-            photo_day = wall_now.astimezone(ZoneInfo(config.get("timezone", "UTC"))).date() if photos_permitted else None
+            zone = ZoneInfo(config.get("timezone", "UTC"))
+            photo_day = wall_now.astimezone(zone).date() if photos_permitted else None
             if couple_photos.refresh(now, photos_permitted, photo_day,
                                      presence_eligible=couple_photos_eligible(current_status, config)):
                 entries = [*entries, {"key": COUPLE_PHOTOS, "view": COUPLE_PHOTOS,
                                       "duration_seconds": config.get("rotation_seconds", 15)}]
-            entry = cursor.tick(entries, now, automatic)
+            if highlights.update(now, wall_now, zone, permitted=private_display_ready and not sleeping and not error):
+                entries = [*entries, {"key": CAMERA_HIGHLIGHTS, "view": CAMERA_HIGHLIGHTS,
+                                      "duration_seconds": config.get("rotation_seconds", 15)}]
+            camera_controls = cursor.key == CAMERA_HIGHLIGHTS and not (settings_open or help_open or sleeping or error)
+            if camera_controls and highlights.sample is not None:
+                for action in camera_actions:
+                    if action == pygame.K_v:
+                        highlights.toggle_playback(now, wall_now)
+                    else:
+                        highlights.move(1 if action == pygame.K_DOWN else -1)
+                        if automatic:
+                            cursor.hold_until = now + 45
+            else:
+                highlights.stop()
+            entry = cursor.tick(entries, now, automatic and not highlights.active)
             show_couple_photo = entry["view"] == COUPLE_PHOTOS
             if couple_photos.select(show_couple_photo) is None and show_couple_photo:
                 entries.pop()
-                entry = cursor.tick(entries, now, automatic)
+                entry = cursor.tick(entries, now, automatic and not highlights.active)
                 show_couple_photo = False
+            camera_card_active = entry["view"] == CAMERA_HIGHLIGHTS
+            video = highlights.video_frame(now) if camera_card_active and camera_controls else None
             state = entry_render_state(current_status, config, entry, wall_now)
+            if camera_card_active:
+                state["camera_highlights"] = highlights.view(zone) | {"playing": video is not None}
             # Entries have already passed per-frame presence/privacy gates.
             # Priority repeats and individual trip pages are real deck slots.
             deck = entries
@@ -1343,6 +1375,8 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
             if logo_sweep:
                 state["card_entry_logo_step"] = min(4, int((now - logo_started) * 10))
             frame = render_frame(state, config)
+            if video is not None:
+                frame.info["camera_highlight_video"] = (VIDEO_BOX, video)
             agenda_shown_ids = tuple(frame.info.pop("agenda_shown_ids", ()))
             try:
                 focused = bool(pygame.display.get_active() and pygame.key.get_focused())
@@ -1369,7 +1403,12 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
                 if settings_open:
                     draw_options(draw, config, settings_group, settings_row)
                 else:
-                    for i, line in enumerate(["LEFT/RIGHT BACK/NEXT / TAB NEXT", "SPACE PAUSE / P HOLD 45 SEC", "S SETTINGS / L LED EFFECT ON-OFF", "G HIDE MESSAGES & PRIVATE CARDS", "R REFRESH CALENDAR / ESC EXIT", "GAMEPAD: D-PAD/STICK BACK/NEXT", "A NEXT / B SETTINGS / SELECT EXIT"]):
+                    for i, line in enumerate((
+                        "LEFT/RIGHT BACK/NEXT / TAB NEXT", "SPACE PAUSE / P HOLD 45 SEC",
+                        "S SETTINGS / L LED EFFECT ON-OFF", "G HIDE MESSAGES & PRIVATE CARDS",
+                        "R REFRESH CALENDAR / ESC EXIT", "GAMEPAD: D-PAD/STICK BACK/NEXT",
+                        "A NEXT / B SETTINGS / SELECT EXIT", "CAMERA / UP/DOWN SELECT / V PLAY-STOP",
+                    )):
                         _text(draw, (52, 66 + 20 * i), line, WHITE if i < 6 else MUTED)
             if error:
                 draw = ImageDraw.Draw(frame)
@@ -1437,12 +1476,13 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
             animated_radar = (state.get("view") == "national_radar"
                               and card_enabled("national_radar", config)
                               and isinstance(state.get("national_radar", {}).get("animation"), dict))
-            if current_names and not state["shopping_ticker_paged"]:
+            if video is not None or current_names and not state["shopping_ticker_paged"]:
                 clock.tick(30 if screen.gl else 24)
             else:
                 clock.tick((30 if screen.gl else 12) if transitioning else
                            (12 if screen.gl or animated_radar or logo_sweep else 8 if weather_motion else 4))
     finally:
+        highlights.stop()
         if max_frames is None and activity_view != "other":
             report_display_activity(connection, "other")
         pygame.quit()

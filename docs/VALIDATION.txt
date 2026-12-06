@@ -1,3 +1,12 @@
+0.4.61 CAMERA HIGHLIGHTS
+
+Test yesterday boundaries through DST, exact camera-specific Person matching,
+an unclassified station clip, and an empty day. Check Up/Down, V, guest/sleep
+gating, restart, and request timeout. Use a synthetic video for decoder tests
+and a chosen Person event for real local validation. HomeBase available
+footage and classification history vary. Recheck archived playback across
+the two networks after the move.
+
 0.4.60 SMOOTHER SHOPPING TICKER
 
 Check at 1920×1080 and 3840×2160 that intermediate native-pixel scroll

@@ -58,6 +58,7 @@ echo-timers.json
 echo-alerts.json
 echo-shopping.json
 echo-alert-inbox/
+flightwall-highlights/
 shopping-mail-outbox.json
 shopping-mail-recipient.json
 flight-watches.json

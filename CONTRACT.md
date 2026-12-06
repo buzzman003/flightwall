@@ -1,3 +1,12 @@
+## 0.4.61 Camera highlights
+
+The native GUI reads bounded, fresh snapshots for yesterday in the configured
+local time zone from the private eufy pilot exchange. Only events confirmed
+as Person are eligible. Unclassified station recordings stay separate. Fetch
+and decode a single selected clip when asked. Hide the card and stop playback
+on Guest mode, sleep, backend loss, or departure from the card. Keep camera
+names, event timestamps and media out of releases and remote status routes.
+
 ## 0.4.59 Shopping footer and TV fill
 
 Keep the ticker inside the 512×256 card footer, clear of the countdown and

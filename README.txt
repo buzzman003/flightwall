@@ -1,3 +1,13 @@
+FLIGHT WALL 0.4.61 — CAMERA HIGHLIGHTS
+
+An optional private Home Assistant companion lists yesterday's confirmed eufy
+Person events with the local time and camera name. On the highlights card, use
+Up or Down to select a row and V to play or stop its clip. Downloads happen
+on request in the isolated local camera runtime. Guest mode hides the card.
+The TV plays a silent preview of up to 45 seconds. The HomeBase keeps the
+original. The camera companion needs to see the Person detection before it
+can match it to a saved recording.
+
 FLIGHT WALL 0.4.60 — SMOOTHER SHOPPING TICKER
 
 The ticker text advances one output pixel at a time at the existing scroll

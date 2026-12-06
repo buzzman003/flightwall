@@ -319,6 +319,54 @@ def test_timer_and_ticker_are_live_layers_outside_the_card_reveal(monkeypatch):
     assert composites[0].crop(tile).tobytes() != composites[2].crop(tile).tobytes()
 
 
+def test_v_plays_the_selected_camera_clip_and_guest_clears_it(monkeypatch, tmp_path):
+    import json
+    from flightwall.camera_highlights import CameraHighlights
+
+    pygame = pytest.importorskip("pygame")
+    tmp_path.chmod(0o700)
+    rows = [{"id": "a" * 32, "camera": "Fictional West", "at": (NOW - timedelta(days=1)).isoformat()},
+            {"id": "b" * 32, "camera": "Fictional East", "at": (NOW - timedelta(days=1, minutes=4)).isoformat()}]
+    day = (NOW - timedelta(days=1)).date().isoformat()
+    index = tmp_path / "index.json"
+    index.write_text(json.dumps({"schema": 1, "day": day, "sampled_at": NOW.isoformat(), "events": rows}))
+    index.chmod(0o600)
+
+    class Player:
+        status = "idle"
+        active = False
+        def close(self):
+            self.status = "idle"
+            self.active = False
+        def start(self, path):
+            self.status = "playing"
+            self.active = True
+            return True
+        def frame(self):
+            return Image.new("RGB", (640, 360)) if self.active else None
+
+    original_video_frame = CameraHighlights.video_frame
+    requests = []
+    def receive(self, tick):
+        if self.pending and not requests:
+            request = json.loads((tmp_path / "request.json").read_text())
+            requests.append(request["id"])
+            path = tmp_path / "playback.json"
+            path.write_text(json.dumps({"schema": 1, "id": request["id"], "nonce": request["nonce"], "status": "ready"}))
+            path.chmod(0o600)
+        return original_video_frame(self, tick)
+
+    monkeypatch.setattr(display, "CameraHighlights", lambda _: CameraHighlights(exchange=tmp_path, player=Player()))
+    monkeypatch.setattr(CameraHighlights, "video_frame", receive)
+    shots = gui(monkeypatch, [[], [key(pygame, pygame.K_LEFT)], [key(pygame, pygame.K_DOWN)],
+                              [key(pygame, pygame.K_v)], [key(pygame, pygame.K_g)]])
+    assert requests == ["b" * 32]
+    assert "camera_highlight_video" in shots.frames[3].info
+    assert "camera_highlight_video" not in shots.frames[4].info
+    assert shots.states[4]["view"] != "camera_highlights"
+    assert not (tmp_path / "request.json").exists()
+
+
 def test_private_echo_overlay_joins_local_timers_and_hides_immediately_in_guest_mode(monkeypatch, tmp_path):
     import json
 
