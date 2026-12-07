@@ -41,6 +41,7 @@ DEFAULTS = {
     "dinner_options_enabled": False, "dinner_options_monthly_limit_usd": 0,
     "dinner_options_preferences": "", "dinner_options_servings": 8, "dinner_options_max_minutes": 60,
     "couple_photos_enabled": False, "couple_photos_always_on": False,
+    "camera_group_count_enabled": False,
     "home_actions_enabled": False, "home_action_focus_enabled": False,
     "home_action_senders": "{}", "home_action_event_terms": "[]",
     "secondary_calendar_id": "", "secondary_calendar_name": "Buzz Flight Brief",

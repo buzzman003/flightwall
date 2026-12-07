@@ -1,4 +1,5 @@
 """Local-only rolling camera highlights and on-demand HomeBase clip requests."""
+from collections import deque
 from datetime import timedelta
 import io
 import os
@@ -17,7 +18,7 @@ from .highlight_player import EXCHANGE, HA_BASE, MAIN_EXCHANGE, HighlightPlayer
 
 VIEW = "camera_highlights"
 DATA_DIR = Path("/userdata/system/configs/flightwall")
-MAX_ROWS = 100
+MAX_ROWS = 400
 MAX_AGE = timedelta(minutes=15)
 EVENT_WINDOW = timedelta(hours=48)
 PAGE_SIZE = 5
@@ -33,7 +34,7 @@ _BAD_IMAGE = _BAD_SAMPLE + (Image.DecompressionBombError, Image.DecompressionBom
 
 
 def _read_index(exchange, now, zone):
-    value = read_private_exchange(exchange, "index.json", 64 * 1024)
+    value = read_private_exchange(exchange, "index.json", 512 * 1024)
     if not isinstance(value, dict) or type(value.get("schema")) is not int:
         raise ValueError("Invalid camera event index")
     fields = {"schema", "sampled_at", "events"}
@@ -43,35 +44,43 @@ def _read_index(exchange, now, zone):
         legacy_day = now.astimezone(zone).date() - timedelta(days=1)
         if value["day"] != legacy_day.isoformat():
             raise ValueError("Expired legacy camera event index")
-    elif value["schema"] not in {2, 3} or set(value) != fields:
+    elif value["schema"] not in {2, 3, 4} or set(value) != fields:
         raise ValueError("Invalid camera event index")
-    if not isinstance(value["events"], list) or len(value["events"]) > MAX_ROWS:
+    count_schema = value["schema"] == 4
+    maximum = MAX_ROWS if count_schema else 100
+    if not isinstance(value["events"], list) or len(value["events"]) > maximum:
         raise ValueError("Invalid camera event list")
     stamp = _utc_stamp(value["sampled_at"])
     if not -timedelta(seconds=5) <= now - stamp < MAX_AGE:
         raise ValueError("Expired camera event index")
     cutoff = stamp - EVENT_WINDOW
-    grouped = value["schema"] == 3
+    grouped = value["schema"] in {3, 4}
     event_fields = {"id", "camera", "at", "highlight"} if grouped else {"id", "camera", "at"}
-    rows, representatives = {}, set()
+    if count_schema:
+        event_fields.add("people")
+    rows, representatives, counts = {}, set(), {}
     for row in value["events"]:
         if (not isinstance(row, dict) or set(row) != event_fields
                 or grouped and type(row["highlight"]) is not bool):
             raise ValueError("Invalid camera event")
         event_id, name = row["id"], row["camera"]
         time = _utc_stamp(row["at"])
+        people = row.get("people")
         if (not isinstance(event_id, str) or not _ID.fullmatch(event_id) or event_id in rows
                 or not isinstance(name, str) or not 0 < len(name) <= 80 or name != " ".join(name.split())
                 or any(unicodedata.category(char).startswith("C") for char in name)
+                or people is not None and (type(people) is not int or not 1 <= people <= 3)
                 or not cutoff < time <= stamp
                 or legacy_day is not None and time.astimezone(zone).date() != legacy_day):
             raise ValueError("Invalid camera event fields")
         rows[event_id] = (time, name, event_id)
         if not grouped or row["highlight"]:
             representatives.add(event_id)
+        if people is not None:
+            counts[event_id] = people
     if rows and not representatives:
         raise ValueError("Camera highlights did not keep any representative clips")
-    return stamp, tuple(sorted(rows.values(), reverse=True)), frozenset(representatives)
+    return stamp, tuple(sorted(rows.values(), reverse=True)), frozenset(representatives), counts
 
 
 def _installed_exchange():
@@ -95,6 +104,8 @@ class CameraHighlights:
         self.next_read = float("-inf")
         self.selected = 0
         self.show_all = self.has_groups = False
+        self._playlist = None
+        self._playlist_total = self._playlist_skipped = 0
         self.pending = None
         self.request_nonce = None
         self.message = ""
@@ -103,7 +114,7 @@ class CameraHighlights:
 
     @property
     def active(self):
-        return self.pending is not None or self.player.active
+        return self._playlist is not None or self.request_nonce is not None
 
     def _allowed_directory(self):
         if self.exchange is None or self.exchange.resolve(strict=True) != self.exchange:
@@ -123,9 +134,14 @@ class CameraHighlights:
         except _BAD_SAMPLE:
             pass
 
-    def stop(self):
+    def _close_clip(self):
         self._discard_request()
         self.player.close()
+
+    def stop(self):
+        self._playlist = None
+        self._playlist_total = self._playlist_skipped = 0
+        self._close_clip()
         self.message = ""
 
     def _discard_thumb_request(self):
@@ -166,19 +182,22 @@ class CameraHighlights:
                 return False
         if self._index is None:
             return False
-        stamp, _, _ = self._index
+        stamp = self._index[0]
         if not -timedelta(seconds=5) <= now - stamp < MAX_AGE:
             self._clear()
             return False
         self._project_rows(now)
         return True
 
-    def _project_rows(self, now):
-        stamp, rows, representatives = self._index
+    def _eligible_rows(self, now):
         cutoff = now - EVENT_WINDOW
-        eligible = tuple(row for row in rows if cutoff < row[0] <= now)
+        return tuple(row for row in self._index[1] if cutoff < row[0] <= now)
+
+    def _project_rows(self, now):
+        stamp, _, representatives, _ = self._index
+        eligible = self._eligible_rows(now)
         self.has_groups = any(row[2] not in representatives for row in eligible)
-        if self.has_groups and not self.show_all:
+        if self.has_groups and not (self.show_all or self._playlist is not None):
             playing_id = self.rows[self.selected][2] if self.rows and self.active else None
             eligible = tuple(row for row in eligible if row[2] in representatives or row[2] == playing_id)
         if eligible != self.rows:
@@ -201,7 +220,11 @@ class CameraHighlights:
         selected_id = self.rows[self.selected][2]
         position = next((index for index, row in enumerate(rows) if row[2] == selected_id), None)
         if position is None:
-            self.stop()
+            if self._playlist is None:
+                self.stop()
+            else:
+                self._playlist_skipped += 1
+                self._close_clip()
         self.selected = position if position is not None else 0
 
     @property
@@ -226,10 +249,44 @@ class CameraHighlights:
     def toggle_playback(self, tick, now):
         if self.active:
             self.stop()
+            self._project_rows(now)
+            return
+        if self.rows:
+            self._request_clip(self.rows[self.selected][2], tick, now)
+
+    def toggle_playlist(self, tick, now):
+        if self._playlist is not None:
+            self.stop()
+            self._project_rows(now)
             return
         if not self.rows:
             return
-        event_id = self.rows[self.selected][2]
+        self.stop()
+        self._playlist = deque(row[2] for row in self._eligible_rows(now))
+        self._playlist_total = len(self._playlist)
+        self._project_rows(now)
+        self._start_next_clip(tick, now)
+
+    def _start_next_clip(self, tick, now):
+        positions = {row[2]: index for index, row in enumerate(self.rows)}
+        while self._playlist:
+            event_id = self._playlist.popleft()
+            if event_id in positions:
+                self.selected = positions[event_id]
+                if self._request_clip(event_id, tick, now):
+                    return
+                self.stop()
+                self._project_rows(now)
+                self.message = "PLAYLIST UNAVAILABLE"
+                return
+            self._playlist_skipped += 1
+        skipped = self._playlist_skipped
+        self.stop()
+        self._project_rows(now)
+        self.message = f"PLAYLIST COMPLETE / {skipped} SKIPPED" if skipped else "PLAYLIST COMPLETE"
+
+    def _request_clip(self, event_id, tick, now):
+        self.clear_thumbnail()
         nonce = secrets.token_hex(16)
         try:
             if not self._allowed_directory():
@@ -238,43 +295,47 @@ class CameraHighlights:
                          {"schema": 1, "id": event_id, "nonce": nonce, "requested_at": now.isoformat()})
         except _BAD_SAMPLE:
             self.message = "CLIP UNAVAILABLE"
-            return
+            return False
         self.pending = event_id, nonce, tick + REQUEST_TIMEOUT
         self.request_nonce = nonce
-        self.message = "LOADING FROM HOMEBASE"
+        self.message = "LOADING CLIP"
+        return True
 
-    def video_frame(self, tick):
+    def video_frame(self, tick, now):
         if self.pending is not None:
             event_id, nonce, deadline = self.pending
             if tick >= deadline:
-                self._discard_request()
-                self.message = "HOMEBASE DID NOT RESPOND"
-                return None
-            try:
-                reply = read_private_exchange(self.exchange, "playback.json", 2048)
-            except _BAD_SAMPLE:
-                return None
-            if (not isinstance(reply, dict) or set(reply) != {"schema", "id", "nonce", "status"}
-                    or type(reply["schema"]) is not int or reply["schema"] != 1
-                    or reply["id"] != event_id or reply["nonce"] != nonce):
-                return None
-            if reply["status"] not in ("ready", "unavailable"):
-                return None
-            started = reply["status"] == "ready" and self.player.start(self.exchange / ("clip-" + nonce + ".mp4"))
-            self.pending = None
-            if not started:
-                self._discard_request()
-            self.message = "STARTING VIDEO" if started else "CLIP UNAVAILABLE"
-        image = self.player.frame()
+                self._end_clip("HOMEBASE DID NOT RESPOND")
+            else:
+                try:
+                    reply = read_private_exchange(self.exchange, "playback.json", 2048)
+                except _BAD_SAMPLE:
+                    return None
+                if (not isinstance(reply, dict) or set(reply) != {"schema", "id", "nonce", "status"}
+                        or type(reply["schema"]) is not int or reply["schema"] != 1
+                        or reply["id"] != event_id or reply["nonce"] != nonce
+                        or reply["status"] not in ("ready", "unavailable")):
+                    return None
+                if reply["status"] == "ready" and self.player.start(self.exchange / ("clip-" + nonce + ".mp4")):
+                    self.pending = None
+                    self.message = "STARTING VIDEO"
+                elif self.player.status == "busy" and reply["status"] == "ready":
+                    return None
+                else:
+                    self._end_clip("CLIP UNAVAILABLE")
         if self.player.status in {"failed", "unavailable"}:
-            self._discard_request()
-            self.player.close()
-            self.message = "CLIP UNAVAILABLE"
+            self._end_clip("CLIP UNAVAILABLE")
         elif self.player.status == "finished":
-            self._discard_request()
-            self.player.close()
-            self.message = ""
-        return image
+            self._end_clip("")
+        if self._playlist is not None and not (self.pending is not None or self.player.active):
+            self._start_next_clip(tick, now)
+        return self.player.frame()
+
+    def _end_clip(self, message):
+        self._close_clip()
+        if message and self._playlist is not None:
+            self._playlist_skipped += 1
+        self.message = message
 
     def thumbnail_frame(self, tick, now, *, visible):
         if not visible or not self.rows:
@@ -318,10 +379,16 @@ class CameraHighlights:
 
     def view(self, zone):
         start = self.selected // PAGE_SIZE * PAGE_SIZE
+        page = self.rows[start:start + PAGE_SIZE]
         active_row = self.rows[self.selected] if self.rows else None
-        return {"rows": [(instant.astimezone(zone), name) for instant, name, _ in self.rows[start:start + PAGE_SIZE]],
+        counts = self._index[3] if self._index is not None else {}
+        return {"rows": [(instant.astimezone(zone), name) for instant, name, _ in page],
+                "people_counts": [counts.get(event_id) for _, _, event_id in page],
                 "selected": self.selected - start, "first": start + 1, "count": len(self.rows),
                 "show_all": self.show_all, "has_groups": self.has_groups,
+                "playlist": (self._playlist_total - len(self._playlist), self._playlist_total)
+                    if self._playlist is not None else None,
+                "loading_clip": self.request_nonce is not None,
                 "message": self.message, "thumbnail": self._thumb_image is not None,
                 "thumbnail_loading": self._thumb_request is not None,
                 "clip_label": (format_clip_label(active_row, zone) if active_row else "")}
@@ -339,29 +406,41 @@ def draw_highlights(draw, state, now):
 
     data = state.get("camera_highlights", {})
     rows = data.get("rows", ())
+    playlist = data.get("playlist")
     _header(draw, state, now, "CAMERA HIGHLIGHTS / LAST 48 HOURS")
     if data.get("playing"):
-        _text(draw, (15, 234), "V STOP / " + data.get("clip_label", ""), CYAN, max_width=280)
+        control = f"A STOP / {playlist[0]}/{playlist[1]}" if playlist else "V STOP"
+        _text(draw, (15, 234), control + " / " + data.get("clip_label", ""), CYAN, max_width=440)
         return
     if not rows:
         _text(draw, (256, 123), "NO PERSON EVENTS CONFIRMED", MUTED, 2, align="center")
     else:
+        counts = data.get("people_counts", ())
+        people_labels = {1: "1 PERSON", 2: "2 PEOPLE", 3: "3+ PEOPLE"}
         for index, (clock, name) in enumerate(rows):
             y = 61 + index * 30
             selected = index == data["selected"]
             draw.rectangle((15, y, 263, y + 26), fill=PANEL, outline=CYAN if selected else LINE)
             scale = 2 if _width(name, 2) <= 233 else 1
             _text(draw, (23, y + (3 if scale == 2 else 6)), name, WHITE, scale, max_width=233)
-            _text(draw, (23, y + 18), format_time(clock, date_format="%a %m/%d", include_zone=True), CYAN, max_width=230)
+            detail = format_time(clock, date_format="%a %m/%d", include_zone=True)
+            if index < len(counts) and counts[index] in people_labels:
+                detail += " / " + people_labels[counts[index]]
+            _text(draw, (23, y + 18), detail, CYAN, max_width=230)
         draw.rectangle((271, 61, 496, 207), fill=PANEL, outline=LINE)
         if not data.get("thumbnail"):
-            prompt = "LOADING PREVIEW" if data.get("thumbnail_loading") else "NO PREVIEW"
+            if data.get("loading_clip"):
+                prompt = data.get("message") or "LOADING CLIP"
+            else:
+                prompt = "LOADING PREVIEW" if data.get("thumbnail_loading") else "NO PREVIEW"
             _text(draw, (384, 123), prompt, MUTED, align="center")
-        toggle = " / A GROUP" if data.get("show_all") else " / A ALL"
-        controls = "V PLAY CLIP" + (toggle if data.get("has_groups") else "")
+        controls = f"A STOP / {playlist[0]}/{playlist[1]}" if playlist else "V PLAY ONE / A PLAY ALL"
         _text(draw, (384, 194), controls, CYAN, align="center")
         first, count = data["first"], data["count"]
         _text(draw, (497, 217), f"{first}-{first + len(rows) - 1} / {count}", MUTED, align="right")
-        _text(draw, (15, 217), data.get("message") or "UP/DOWN SELECT / PGUP PGDN PAGE",
+        browsing = "UP/DOWN SELECT / PGUP PGDN PAGE"
+        if data.get("has_groups"):
+            browsing += " / B GROUP" if data.get("show_all") else " / B SHOW ALL"
+        _text(draw, (15, 217), data.get("message") or browsing,
               AMBER if data.get("message") else MUTED, max_width=400)
     draw.line((14, 231, 497, 231), fill=LINE)

@@ -20,9 +20,9 @@ MAIN_EXCHANGE = HA_BASE / "config" / "flightwall-highlights"
 DECODER = Path("/usr/bin/ffmpeg")
 CLIP_NAME = re.compile(r"clip-[a-f0-9]{32}\.mp4")
 MAX_CLIP_BYTES = 96 * 1024 * 1024
-FRAME_SIZE = (640, 360)
-FPS = 15
-PLAY_SECONDS = 45
+FRAME_SIZE = (1280, 720)
+FPS = 24
+PLAY_SECONDS = 120
 FRAME_BYTES = FRAME_SIZE[0] * FRAME_SIZE[1] * 3
 
 
@@ -64,7 +64,7 @@ def _decoder_available():
 
 def _decoder_args(fd):
     width, height = FRAME_SIZE
-    filters = (f"fps={FPS},scale={width}:{height}:force_original_aspect_ratio=decrease:flags=fast_bilinear,"
+    filters = (f"fps={FPS},scale={width}:{height}:force_original_aspect_ratio=decrease:flags=bilinear,"
                f"setsar=1,pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:black")
     return [str(DECODER), "-hide_banner", "-loglevel", "error", "-nostdin",
             "-max_alloc", "67108864", "-filter_threads", "1",

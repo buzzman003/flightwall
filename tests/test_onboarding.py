@@ -104,6 +104,16 @@ class OnboardingTests(unittest.TestCase):
         self.assertFalse(self.config.get()["home_actions_enabled"])
         self.assertFalse(self.config.get()["brief_focus_enabled"])
 
+    def test_camera_headcounts_require_explicit_chris_approval(self):
+        self.login()
+        settings = {"settings": {"camera_group_count_enabled": True}}
+        self.assertFalse(self.config.get()["camera_group_count_enabled"])
+        self.assertEqual(self.call("/setup/settings", settings).status, 400)
+        self.assertEqual(self.call("/setup/settings", settings | self.consent("lisa")).status, 400)
+        self.assertEqual(self.call("/setup/settings", settings | self.consent("chris")).status, 200)
+        self.assertTrue(self.config.get()["camera_group_count_enabled"])
+        self.assertNotIn("camera_group_count_enabled", self.config.public())
+
     def test_private_checklist_requires_administrator_chris_consent_and_csrf(self):
         from flightwall.chris_agenda import ChrisAgenda
         agenda = ChrisAgenda(self.data, self.config.get, lambda: None)

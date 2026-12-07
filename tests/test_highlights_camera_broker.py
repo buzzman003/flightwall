@@ -130,7 +130,7 @@ def test_archive_scan_includes_today_and_sorts_latest_forty_eight_hours(monkeypa
     assert pages[0]["day"] == NOW.astimezone(ZONE).date()
     name, snapshot = snapshots[0]
     assert name == "index.json"
-    assert set(snapshot) == {"schema", "sampled_at", "events"} and snapshot["schema"] == 3
+    assert set(snapshot) == {"schema", "sampled_at", "events"} and snapshot["schema"] == 4
     assert [row["at"] for row in snapshot["events"]] == [latest.isoformat(), oldest.isoformat()]
     assert all(row["highlight"] is True for row in snapshot["events"])
 
@@ -151,7 +151,7 @@ def test_camera_activity_bursts_keep_every_row_and_do_not_chain_or_mix_cameras()
     ]
     rows = list(highlights._activity_rows(clips))
     assert [row["id"] for row in rows] == [clip.id for clip in clips]
-    assert all(set(row) == {"id", "camera", "at", "highlight"} for row in rows)
+    assert all(set(row) == {"id", "camera", "at", "highlight", "people"} and row["people"] is None for row in rows)
     assert [row["highlight"] for row in rows] == [True, True, False, True, False, True]
 
 
@@ -267,7 +267,7 @@ def test_thumbnail_prefers_archive_still_and_extracts_near_trigger_when_missing(
     monkeypatch.setattr(highlights.asyncio, "timeout", timeout)
     monkeypatch.setattr(highlights, "_extract_frame", extract)
     hass = Value(async_add_executor_job=executor)
-    exchange = Value(root=tmp_path, _check=lambda: None)
+    exchange = Value(root=tmp_path, _check=lambda: None, cache_enabled=lambda: False)
     selected = Value(station=Value(async_fetch_still=still, async_play_recording=replay),
                      row=Value(thumb_path="/zx/event.jpg"), trigger_offset=2)
 

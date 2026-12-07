@@ -1,3 +1,15 @@
+FLIGHT WALL 0.4.65 — CAMERA PLAYLIST AND ROLLING CLIP CACHE
+
+On Camera Highlights, A plays every listed clip newest first. V plays one
+selected clip. Press A or V to stop a playlist. B switches between highlights
+and the full list, and Page Up / Page Down move five clips. Playback uses a
+720p, 24 fps output and can run for the saved clip's full length, up to two
+minutes. Source quality depends on the HomeBase recording.
+The optional private disk cache keeps up to 48 hours of indexed Person clips
+with a 12 GiB cap. Flight Wall deletes its oldest copies as they expire.
+Setup → Connections can enable anonymous OpenAI headcounts with a separate
+$50 monthly app spending limit. A count change keeps a new highlight.
+
 FLIGHT WALL 0.4.64 — CAMERA GROUPS, CARD TIMING AND FLIGHT CHANGES
 
 Camera Highlights groups person events from the same camera within a short

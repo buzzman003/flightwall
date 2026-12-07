@@ -1,3 +1,27 @@
+## 0.4.65 Camera playlist, anonymous counts and 48-hour cache
+
+Keep the previous index protocols readable while activating the companion.
+The current private index can list up to 400 verified Person events from
+the last 48 elapsed hours. A starts or stops a newest-first playlist of those
+events, B changes the list view, and V plays one event or stops playback.
+Skip unavailable or expired clips and release private frames when leaving the
+camera card, changing to Guest mode or losing the backend or camera index.
+The 720p player reads only the selected nonce-bound private descriptor and
+keeps the board and display overlays on the existing rendering paths.
+
+The owner can enable a private local cache of validated saved clips. Preserve
+the archive stream quality, cap cache size at 12 GiB, protect 12 GiB of free
+disk space, serialize transfers, and expire copies by the recording time.
+HomeBase recordings are independent of cache eviction. Prioritize explicit
+playback over background fills. Keep cache and scratch media out of releases,
+status and remote APIs. Do not pull continuous feeds into the highlights cache.
+
+Opt-in anonymous counts use a separate $50 UTC-month reservation ledger,
+with at most two metadata-stripped stills per sampled clip. Keep the existing
+API key in native Flight Wall. Accept only 1, 2, 3+ or unknown, with no labels,
+identity matching or links between cameras. Keep a new known headcount within
+an activity sequence and fall back to event-time grouping for unknown counts.
+
 ## 0.4.64 Camera groups, card timing and verified flight changes
 
 The local camera companion publishes the newest clip in each burst of Person

@@ -1290,7 +1290,7 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
                         change_setting(-1 if event.key == pygame.K_LEFT else 1)
                     elif (camera_card_active and not (settings_open or help_open)
                           and event.key in {pygame.K_UP, pygame.K_DOWN, pygame.K_PAGEUP, pygame.K_PAGEDOWN,
-                                            pygame.K_v, pygame.K_a}):
+                                            pygame.K_v, pygame.K_a, pygame.K_b}):
                         camera_actions.append(event.key)
                     elif event.key in {pygame.K_LEFT, pygame.K_RIGHT}:
                         (cursor.advance if event.key == pygame.K_RIGHT else cursor.retreat)(entries, time.monotonic())
@@ -1340,8 +1340,10 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
                 for action in camera_actions:
                     if action == pygame.K_v:
                         highlights.toggle_playback(now, wall_now)
+                    elif action == pygame.K_a:
+                        highlights.toggle_playlist(now, wall_now)
                     else:
-                        if action == pygame.K_a:
+                        if action == pygame.K_b:
                             highlights.toggle_all(wall_now)
                         elif action in {pygame.K_PAGEUP, pygame.K_PAGEDOWN}:
                             highlights.move_page(1 if action == pygame.K_PAGEDOWN else -1)
@@ -1358,7 +1360,7 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
                 entry = cursor.tick(entries, now, automatic and not highlights.active)
                 show_couple_photo = False
             camera_card_active = entry["view"] == CAMERA_HIGHLIGHTS
-            video = highlights.video_frame(now) if camera_card_active and camera_controls else None
+            video = highlights.video_frame(now, wall_now) if camera_card_active and camera_controls else None
             thumbnail = highlights.thumbnail_frame(now, wall_now, visible=camera_card_active and photos_permitted and not error)
             state = entry_render_state(current_status, config, entry, wall_now)
             if camera_card_active:
@@ -1421,7 +1423,7 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
                         "LEFT/RIGHT BACK/NEXT / TAB NEXT", "SPACE PAUSE / P HOLD 45 SEC",
                         "S SETTINGS / L LED EFFECT ON-OFF", "G HIDE MESSAGES & PRIVATE CARDS",
                         "R REFRESH CALENDAR / ESC EXIT", "GAMEPAD: D-PAD/STICK BACK/NEXT",
-                        "A NEXT / B SETTINGS / SELECT EXIT", "CAMERA / PGUP PGDN PAGE / V PLAY-STOP",
+                        "A NEXT / B SETTINGS / SELECT EXIT", "CAMERA / V PLAY ONE / A PLAY ALL / B LIST",
                     )):
                         _text(draw, (52, 66 + 20 * i), line, WHITE if i < 6 else MUTED)
             if error:

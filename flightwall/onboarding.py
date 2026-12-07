@@ -40,7 +40,7 @@ WIZARD_SETTINGS = frozenset({
     "lisa_notifications_enabled", "chris_notification_apps", "lisa_notification_apps",
     "lisa_private_enabled", "health_enabled", "health_query", "inspiration_enabled",
     "inspiration_topics", "inspiration_sources", "guest_mode", "openai_enabled", "openai_model",
-    "brief_focus_enabled", "home_action_focus_enabled", "card_seconds",
+    "brief_focus_enabled", "home_action_focus_enabled", "camera_group_count_enabled", "card_seconds",
     "hotel_details_enabled",
     "display_scale_mode", "display_fill_enabled", "timers_enabled", "custody_outlook_enabled", "custody_outlook_days", "flight_preview_days",
     "local_visits_enabled", "shopping_ticker_enabled", "shopping_ticker_visible", "shopping_ticker_paged",
@@ -308,6 +308,9 @@ class OnboardingRouter:
         if patch.get("home_action_focus_enabled") is True:
             self._consent(body, "chris")
             self._record_consent("chris", "home-action-focus")
+        if patch.get("camera_group_count_enabled") is True:
+            self._consent(body, "chris")
+            self._record_consent("chris", "camera-group-count")
         for person in PEOPLE:
             private_fields = {person + "_gmail_enabled", person + "_notifications_enabled"}
             selection_fields = ({"chris_lawyer_senders", "chris_lawyer_domains", "chris_notification_apps"}

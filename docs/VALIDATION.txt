@@ -1,3 +1,17 @@
+0.4.65 CAMERA PLAYLIST, ANONYMOUS COUNTS AND ROLLING CACHE
+
+Check newest-first playlist advancement, early stop, fallback on a broken
+clip, expiry, selection paging, Guest mode and back end loss. On Batocera,
+check the active decoder and a real saved clip without exporting video.
+The synthetic 4K H.264 decoder test on the target mini PC completed a second
+of video in 0.766 seconds at 720p and 0.966 seconds at 1080p, without display
+composition. Real throughput depends on the recording and decoder load.
+Check cache reuse, eviction at exactly 48 hours from the event, space limits,
+private file modes and loss of HomeBase access. Clip availability still
+depends on the station and archived Person tags. For Vision, use fabricated
+stills to test count boundaries, anonymous payloads, uncertain results,
+and monthly reservations. Real counts are estimates of the sampled frames.
+
 0.4.64 CAMERA GROUPS, CARD TIMING AND VERIFIED FLIGHT CHANGES
 
 Check that the previous camera index remains readable, schema 3 offers the

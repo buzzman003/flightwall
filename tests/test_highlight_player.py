@@ -15,7 +15,8 @@ def test_ffmpeg_can_read_only_the_opened_descriptor_and_produces_bounded_muted_f
     assert args[args.index("-fd") + 1] == "17"
     assert args[args.index("-i") + 1] == "fd:"
     assert args[args.index("-enable_drefs") + 1] == "0"
-    assert args[args.index("-t") + 1] == "45"
+    assert args[args.index("-vf") + 1].startswith("fps=24,scale=1280:720:")
+    assert args[args.index("-t") + 1] == "120"
     assert "-an" in args and args[-1] == "pipe:1"
 
 

@@ -352,14 +352,14 @@ def test_v_plays_the_selected_camera_clip_and_guest_clears_it(monkeypatch, tmp_p
 
     original_video_frame = CameraHighlights.video_frame
     requests = []
-    def receive(self, tick):
+    def receive(self, tick, now):
         if self.pending and not requests:
             request = json.loads((tmp_path / "request.json").read_text())
             requests.append(request["id"])
             path = tmp_path / "playback.json"
             path.write_text(json.dumps({"schema": 1, "id": request["id"], "nonce": request["nonce"], "status": "ready"}))
             path.chmod(0o600)
-        return original_video_frame(self, tick)
+        return original_video_frame(self, tick, now)
 
     monkeypatch.setattr(display, "CameraHighlights", lambda _: CameraHighlights(exchange=tmp_path, player=Player()))
     monkeypatch.setattr(CameraHighlights, "video_frame", receive)
@@ -394,7 +394,7 @@ def test_camera_keyboard_page_keys_move_five_rows_at_a_time(monkeypatch, tmp_pat
     assert [len(state["camera_highlights"]["rows"]) for state in shots.states[1:]] == [5, 5, 2, 5]
 
 
-def test_a_toggles_grouped_and_all_camera_clips(monkeypatch, tmp_path):
+def test_b_toggles_grouped_and_all_camera_clips(monkeypatch, tmp_path):
     import json
     from flightwall.camera_highlights import CameraHighlights
 
@@ -406,12 +406,62 @@ def test_a_toggles_grouped_and_all_camera_clips(monkeypatch, tmp_path):
     index.write_text(json.dumps({"schema": 3, "sampled_at": NOW.isoformat(), "events": rows}))
     index.chmod(0o600)
     monkeypatch.setattr(display, "CameraHighlights", lambda _: CameraHighlights(exchange=tmp_path))
-    shots = gui(monkeypatch, [[], [key(pygame, pygame.K_LEFT)], [key(pygame, pygame.K_a)],
-                              [key(pygame, pygame.K_a)]])
+    shots = gui(monkeypatch, [[], [key(pygame, pygame.K_LEFT)], [key(pygame, pygame.K_b)],
+                              [key(pygame, pygame.K_b)]])
     views = [state["camera_highlights"] for state in shots.states[1:]]
     assert [view["count"] for view in views] == [2, 3, 2]
     assert [view["show_all"] for view in views] == [False, True, False]
     assert all(view["has_groups"] for view in views)
+
+
+def test_a_plays_all_recent_camera_clips_in_order(monkeypatch, tmp_path):
+    import json
+    from flightwall.camera_highlights import CameraHighlights
+
+    pygame = pytest.importorskip("pygame")
+    tmp_path.chmod(0o700)
+    ids = [f"{i:032x}" for i in range(3)]
+    rows = [{"id": event_id, "camera": "Fictional camera", "highlight": i != 1,
+             "at": (NOW - timedelta(minutes=i)).isoformat()} for i, event_id in enumerate(ids)]
+    index = tmp_path / "index.json"
+    index.write_text(json.dumps({"schema": 3, "sampled_at": NOW.isoformat(), "events": list(reversed(rows))}))
+    index.chmod(0o600)
+
+    class Player:
+        status, active = "idle", False
+
+        def close(self):
+            self.status, self.active = "idle", False
+
+        def start(self, path):
+            self.status, self.active = "playing", True
+            return True
+
+        def frame(self):
+            return Image.new("RGB", (640, 360)) if self.active else None
+
+    original = CameraHighlights.video_frame
+    requests = []
+
+    def receive(self, tick, now):
+        if self.pending:
+            request = json.loads((tmp_path / "request.json").read_text())
+            requests.append(request["id"])
+            path = tmp_path / "playback.json"
+            path.write_text(json.dumps({"schema": 1, "id": request["id"], "nonce": request["nonce"], "status": "ready"}))
+            path.chmod(0o600)
+        elif self.player.active:
+            self.player.status, self.player.active = "finished", False
+        return original(self, tick, now)
+
+    monkeypatch.setattr(display, "CameraHighlights", lambda _: CameraHighlights(exchange=tmp_path, player=Player()))
+    monkeypatch.setattr(CameraHighlights, "video_frame", receive)
+    shots = gui(monkeypatch, [[], [key(pygame, pygame.K_LEFT)], [key(pygame, pygame.K_a)], [], [], [], [], [], [], []],
+                times=[0, .1, .2, 18, 18.1, 22, 22.1, 25, 25.1, 42])
+    assert requests == ids and not (tmp_path / "request.json").exists()
+    assert [shots.states[i]["camera_highlights"]["playlist"] for i in (2, 4, 6)] == [(1, 3), (2, 3), (3, 3)]
+    assert all(shots.states[i]["camera_highlights"]["playing"] for i in (2, 4, 6))
+    assert shots.states[-1]["view"] == "home"
 
 
 def test_private_echo_overlay_joins_local_timers_and_hides_immediately_in_guest_mode(monkeypatch, tmp_path):

@@ -18,6 +18,7 @@ from .updater import UpdateManager
 from .personal import PersonalStore, PersonalError, personal_card_visible
 from .dinner_options import DinnerOptions
 from .brief_focus import BriefFocus, HomeActionFocus
+from .camera_count import CameraGroupCount
 from .flight_brief_view import brief_rows
 from .commute import CommuteStore, attach_commute_plan
 from .recipe_mail import RecipeMail, ShoppingMail
@@ -101,6 +102,7 @@ class Runtime:
                                       presence_getter=self.presence.snapshot)
         self.home_action_focus = HomeActionFocus(self.data_dir, self.config.get, self.personal._locked,
                                                 self.dinner_options._key, presence_getter=self.presence.snapshot)
+        self.camera_group_count = CameraGroupCount(self.data_dir, self.config.get, self.personal._locked)
         self.commute = CommuteStore(self.data_dir)
         self.recipe_mail = RecipeMail(data_dir, self.personal._locked, enabled=self._recipe_mail_enabled)
         self.shopping_mail = ShoppingMail(data_dir, self.personal._locked, enabled=self._shopping_mail_enabled)
@@ -141,6 +143,7 @@ class Runtime:
         self._dinner_worker = None
         self._recipe_worker = None
         self._brief_worker = None
+        self._camera_count_worker = None
         # One transient confirmed arrival, never a location/presence history.
         self._recent_vps_arrival = None
         self._nearby_activity = ("other", None)
@@ -945,6 +948,17 @@ class Runtime:
                     pass  # Never log addresses, credentials, or SMTP bodies.
             self.stop_event.wait(5)
 
+    def _run_camera_group_count(self):
+        try:
+            while not self.stop_event.is_set():
+                try:
+                    self.camera_group_count.poll()
+                except Exception:
+                    pass  # A private sample or optional API failure cannot interrupt the display.
+                self.stop_event.wait(3)
+        finally:
+            self.camera_group_count.close()
+
     def _sync_content(self):
         if not self._content_lock.acquire(blocking=False):
             return
@@ -1007,6 +1021,9 @@ class Runtime:
         self._recipe_worker.start()
         self._brief_worker = threading.Thread(target=self._run_brief_focus, name="flightwall-brief-focus", daemon=True)
         self._brief_worker.start()
+        self._camera_count_worker = threading.Thread(target=self._run_camera_group_count,
+                                                     name="flightwall-camera-count", daemon=True)
+        self._camera_count_worker.start()
         return self
 
     def _focus_display(self):
@@ -1035,3 +1052,5 @@ class Runtime:
             self._recipe_worker.join(timeout=2)
         if self._brief_worker:
             self._brief_worker.join(timeout=2)
+        if self._camera_count_worker:
+            self._camera_count_worker.join(timeout=2)

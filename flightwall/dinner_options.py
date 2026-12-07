@@ -75,14 +75,14 @@ def _selection_title(value):
     return normalized
 
 
-def request_json(path, key, payload):
+def request_json(path, key, payload, *, max_request_bytes=24_000):
     """Only two fixed HTTPS endpoints; no redirect, proxy, retries, or logging."""
     limits = {"/v1/responses": 256_000, "/v1/images/generations": 18_000_000}
     if path not in limits or not isinstance(key, str) or not re.fullmatch(r"sk-[A-Za-z0-9_-]{20,500}", key):
         raise ValueError("Model connection is unavailable")
     raw = json.dumps(payload, ensure_ascii=True, allow_nan=False).encode("utf-8")
-    if len(raw) > 24_000:
-        raise ValueError("Meal request exceeds bounds")
+    if len(raw) > max_request_bytes:
+        raise ValueError("Model request exceeds bounds")
     url = "https://api.openai.com" + path
     class NoRedirect(urllib.request.HTTPRedirectHandler):
         def redirect_request(self, *args, **kwargs):

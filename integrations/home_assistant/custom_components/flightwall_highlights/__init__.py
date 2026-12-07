@@ -14,10 +14,13 @@ import logging
 import os
 from pathlib import Path
 import re
+import shutil
 import stat
 import tempfile
 from unicodedata import category
 from zoneinfo import ZoneInfo
+
+from .counts import GroupCounts
 
 
 DOMAIN = "flightwall_highlights"
@@ -27,15 +30,21 @@ LOG = logging.getLogger(__name__)
 TOKEN = re.compile("[0-9a-f]{32}")
 CLIP = re.compile(r"clip-[0-9a-f]{32}\.mp4")
 THUMB = re.compile(r"thumb-[0-9a-f]{32}\.jpg")
+ARCHIVED_CLIP = re.compile(r"archive-[0-9a-f]{32}-(\d{8}T\d{12}Z)\.mp4")
+ARCHIVE_STAMP = "%Y%m%dT%H%M%S%fZ"
 PERSON_KINDS = {"PERSON", "IDENTITY_PERSON", "STRANGER_PERSON"}
 MAX_CAMERA = 4
-MAX_EVENTS = 100
+MAX_EVENTS = 400
 MAX_TAGS = 3072
 MAX_DURATION = 120
 MAX_BYTES = 96 * 1024 * 1024
+MAX_ARCHIVE_BYTES = 12 * 1024**3
+MIN_ARCHIVE_FREE = 12 * 1024**3
+MAX_ARCHIVE_FILES = 512
 # The SDK bounds dates by the container's clock. Leave room for a timezone
 # difference and a short DST day, then cut the index by elapsed time below.
 ARCHIVE_DAYS = 5
+ARCHIVE_PAGE_SIZE = 60
 ARCHIVE_REFRESH = 60
 PLAY_TIMEOUT = 38
 CLIP_TTL = 150
@@ -48,6 +57,7 @@ INDEX_AGE = timedelta(minutes=15)
 HIGHLIGHT_WINDOW = timedelta(hours=48)
 RECORDING_SETTLE = timedelta(seconds=30)
 ACTIVITY_BURST = timedelta(minutes=2)
+GROUP_REPEAT_GAP = timedelta(minutes=10)
 
 
 def _moment(value):
@@ -143,16 +153,24 @@ def _match(camera, camera_name, row, now, zone, tags):
     return None
 
 
-def _activity_rows(clips):
-    """Flag the newest clip in each short, same-camera burst without matching people."""
-    newest_by_camera = {}
+def _activity_rows(clips, counts=None):
+    """Keep same-camera group-size changes and time-group unclassified events."""
+    newest_by_camera, last_count_by_camera = {}, {}
+    counts = counts or {}
     for clip in clips:
         camera = clip.station.serial, clip.row.device_sn
         newest = newest_by_camera.get(camera)
-        highlight = newest is None or newest - clip.at >= ACTIVITY_BURST
+        people = counts.get((clip.id, clip.at))
+        if people is None:
+            highlight = newest is None or newest - clip.at >= ACTIVITY_BURST
+        else:
+            last_at, last_count = last_count_by_camera.get(camera, (clip.at, None))
+            highlight = people != last_count or last_at - clip.at >= GROUP_REPEAT_GAP
+            last_count_by_camera[camera] = clip.at, people
         if highlight:
             newest_by_camera[camera] = clip.at
-        yield {"id": clip.id, "camera": clip.camera, "at": clip.at.isoformat(), "highlight": highlight}
+        yield {"id": clip.id, "camera": clip.camera, "at": clip.at.isoformat(), "highlight": highlight,
+               "people": people}
 
 
 @dataclass(frozen=True)
@@ -205,7 +223,7 @@ class _ThumbnailRequest:
 
 
 class _Exchange:
-    """File protocol inside the resident pilot's private config bind."""
+    """File protocol inside Home Assistant's private local config directory."""
 
     def __init__(self, root):
         self.root = root
@@ -322,6 +340,135 @@ class _Exchange:
         else:
             self.remove(f"clip-{request.nonce}.mp4")
 
+    def cache_enabled(self):
+        try:
+            self._check()
+            marker = (self.root / "cache-enabled").lstat()
+        except OSError:
+            return False
+        return (stat.S_ISREG(marker.st_mode) and marker.st_uid == os.geteuid() and marker.st_nlink == 1
+                and stat.S_IMODE(marker.st_mode) == 0o600 and marker.st_size == 0)
+
+    def _archive_directory(self, *, create=False):
+        self._check()
+        path = self.root / "archive"
+        if create:
+            path.mkdir(mode=0o700, exist_ok=True)
+        metadata = path.lstat()
+        if (not stat.S_ISDIR(metadata.st_mode) or metadata.st_uid != os.geteuid()
+                or stat.S_IMODE(metadata.st_mode) != 0o700):
+            raise OSError("Camera archive cache requires a private local directory")
+        return path
+
+    @staticmethod
+    def _private_video(info):
+        return (stat.S_ISREG(info.st_mode) and info.st_uid == os.geteuid() and info.st_nlink == 1
+                and stat.S_IMODE(info.st_mode) == 0o600 and 0 < info.st_size <= MAX_BYTES)
+
+    def _archive_path(self, selected, *, create=False):
+        if not TOKEN.fullmatch(selected.id):
+            raise ValueError("Invalid camera archive identifier")
+        stamp = selected.at.astimezone(UTC).strftime(ARCHIVE_STAMP)
+        return self._archive_directory(create=create) / f"archive-{selected.id}-{stamp}.mp4"
+
+    def cached_clip(self, selected, now):
+        if _in_window(selected.at, now):
+            with suppress(OSError):
+                path = self._archive_path(selected)
+                if self._private_video(path.lstat()):
+                    return path
+        return None
+
+    def prune_archive(self, now):
+        """Expire by event time, preserving the newest copies within both storage ceilings."""
+        try:
+            directory = self._archive_directory()
+        except FileNotFoundError:
+            return []
+        kept, used = [], 0
+        for path in sorted(directory.iterdir(), key=lambda p: p.stem.rsplit("-", 1)[-1], reverse=True):
+            match = ARCHIVED_CLIP.fullmatch(path.name)
+            if match is None:
+                continue
+            with suppress(FileNotFoundError, ValueError):
+                stamp = datetime.strptime(match[1], ARCHIVE_STAMP).replace(tzinfo=UTC)
+                info = path.lstat()
+                if stat.S_ISDIR(info.st_mode):
+                    continue
+                if (not _in_window(stamp, now) or not self._private_video(info)
+                        or used + info.st_size > MAX_ARCHIVE_BYTES or len(kept) >= MAX_ARCHIVE_FILES):
+                    path.unlink(missing_ok=True)
+                else:
+                    kept.append((stamp, path, info.st_size))
+                    used += info.st_size
+        return kept
+
+    def _archive_evictions(self, selected, size, now):
+        rows = self.prune_archive(now)
+        used = sum(row[2] for row in rows)
+        evictions = []
+        while len(rows) >= MAX_ARCHIVE_FILES or used + size > MAX_ARCHIVE_BYTES:
+            if not rows or rows[-1][0] >= selected.at:
+                return None
+            _, old, old_size = rows.pop()
+            evictions.append(old)
+            used -= old_size
+        return evictions
+
+    def archive_has_room(self, selected, now):
+        self._check()
+        known_size = selected.row.size_bytes
+        required = known_size if type(known_size) is int and 0 < known_size <= MAX_BYTES else MAX_BYTES
+        return (shutil.disk_usage(self.root).free >= MIN_ARCHIVE_FREE + MAX_BYTES * 3
+                and self._archive_evictions(selected, required, now) is not None)
+
+    def _copy_video(self, path, finish):
+        """Publish a private single-link copy without trusting a stale path check."""
+        source = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(source, "rb") as stream:
+            info = os.fstat(stream.fileno())
+            if not self._private_video(info):
+                raise ValueError("Camera archive copy is invalid")
+            with tempfile.NamedTemporaryFile(mode="wb", dir=self.root, prefix=".highlights-work-",
+                                             delete=False) as output:
+                target = Path(output.name)
+                try:
+                    remaining = info.st_size
+                    while remaining:
+                        chunk = stream.read(min(1024 * 1024, remaining))
+                        if not chunk:
+                            raise ValueError("Incomplete camera archive copy")
+                        output.write(chunk)
+                        remaining -= len(chunk)
+                    if stream.read(1):
+                        raise ValueError("Camera archive changed during copy")
+                    output.close()
+                    finish(target)
+                finally:
+                    target.unlink(missing_ok=True)
+
+    def store_archive(self, selected, target, now):
+        if not (self.cache_enabled() and _in_window(selected.at, now)):
+            return None
+        info = target.lstat()
+        if not self._private_video(info):
+            return None
+        if existing := self.cached_clip(selected, now):
+            return existing
+        path = self._archive_path(selected, create=True)
+        evictions = self._archive_evictions(selected, info.st_size, now)
+        if evictions is None or shutil.disk_usage(path.parent).free < MIN_ARCHIVE_FREE:
+            return None
+        for old in evictions:
+            old.unlink(missing_ok=True)
+        os.replace(target, path)
+        return path
+
+    def publish_cached(self, path, request):
+        if not request.matches(self.request()):
+            raise ValueError("Camera clip request ended")
+        self._copy_video(path, lambda target: self.publish_media(target, request))
+
 
 class _PreviewUnavailable(Exception):
     """The selected recording did not yield a usable preview."""
@@ -334,9 +481,10 @@ class _SampleReady(Exception):
 async def _extract_frame(hass, source, output, position):
     from custom_components.eufy_home_security.snapshots import ffmpeg_command
 
+    media = "mp4" if source.suffix == ".mp4" else "mpegts"
     process = await asyncio.create_subprocess_exec(
         *ffmpeg_command(hass), "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
-        "-protocol_whitelist", "file", "-f", "mpegts", "-threads", "2", "-i", str(source),
+        "-protocol_whitelist", "file", "-f", media, "-threads", "2", "-i", str(source),
         "-map", "0:v:0", "-an", "-sn", "-dn", "-ss", f"{position:.2f}", "-frames:v", "1",
         "-vf", "scale=640:360:force_original_aspect_ratio=decrease", "-q:v", "3", "-f", "image2",
         "-update", "1", str(output),
@@ -353,7 +501,7 @@ async def _extract_frame(hass, source, output, position):
             await process.wait()
 
 
-async def _stage_media(hass, exchange, request, selected):
+async def _stage_recording(hass, exchange, selected, publish):
     """Transfer one archive clip and copy its streams into a bounded MP4."""
     from custom_components.eufy_home_security.history import _async_remux
     from custom_components.eufy_home_security.snapshots import ffmpeg_command
@@ -385,13 +533,38 @@ async def _stage_media(hass, exchange, request, selected):
             if not clip.complete or not clip.video_frames or not 0 < clip.duration_s <= MAX_DURATION:
                 raise _PreviewUnavailable("Archive transfer did not produce a complete short clip")
             await _async_remux(ffmpeg_command(hass), source, target, codec=clip.codec)
+            await run_io(target.chmod, 0o600)
             if not _in_window(selected.at, datetime.now(UTC)):
                 raise ValueError("The requested clip is outside the highlight window")
-            await run_io(exchange.publish_media, target, request)
+            return await run_io(publish, target)
     finally:
         await run_io(ts.close)
         await run_io(source.unlink, True)
         await run_io(target.unlink, True)
+
+
+async def _stage_media(hass, exchange, request, selected):
+    run_io = hass.async_add_executor_job
+    cache_enabled = await run_io(exchange.cache_enabled)
+    if cache_enabled and (cached := await run_io(exchange.cached_clip, selected, datetime.now(UTC))):
+        try:
+            await run_io(exchange.publish_cached, cached, request)
+            return
+        except (OSError, ValueError):
+            if not request.matches(await run_io(exchange.request)):
+                raise
+
+    def publish(target):
+        cached = None
+        if cache_enabled:
+            with suppress(OSError, ValueError):
+                cached = exchange.store_archive(selected, target, datetime.now(UTC))
+        if cached is not None:
+            exchange.publish_cached(cached, request)
+        else:
+            exchange.publish_media(target, request)
+
+    await _stage_recording(hass, exchange, selected, publish)
 
 
 def _jpeg_thumbnail(data):
@@ -411,12 +584,44 @@ def _jpeg_thumbnail(data):
     return result
 
 
+async def _thumb_at_trigger(hass, source, target, trigger_offset):
+    run_io = hass.async_add_executor_job
+
+    def read_frame():
+        with target.open("rb") as image:
+            return _jpeg_thumbnail(image.read(THUMB_LIMIT + 1))
+
+    offset = min(5.0, max(0.5, trigger_offset + 0.5))
+    for position in (offset, 0.0):
+        try:
+            await run_io(target.unlink, True)
+            async with asyncio.timeout(2):
+                await _extract_frame(hass, source, target, position)
+                return await run_io(read_frame)
+        except (_PreviewUnavailable, OSError, ValueError, TimeoutError):
+            continue
+    raise _PreviewUnavailable("No representative frame for the selected thumbnail")
+
+
 async def _capture_thumbnail(hass, exchange, selected):
     """Fetch the exact event's still, or use video around its trigger time."""
     from eufy_home_security.events import is_station_still_path
     from eufy_home_security.exceptions import EufySecurityError
 
     run_io = hass.async_add_executor_job
+    if await run_io(exchange.cache_enabled) and (cached := await run_io(exchange.cached_clip, selected, datetime.now(UTC))):
+        def empty_thumbnail():
+            with tempfile.NamedTemporaryFile(dir=exchange.root, prefix=".highlights-thumb-", suffix=".jpg",
+                                             delete=False) as handle:
+                return Path(handle.name)
+
+        target = await run_io(empty_thumbnail)
+        try:
+            return await _thumb_at_trigger(hass, cached, target, selected.trigger_offset)
+        except _PreviewUnavailable:
+            pass
+        finally:
+            await run_io(target.unlink, True)
     still_path = selected.row.thumb_path
     if is_station_still_path(still_path):
         with suppress(EufySecurityError, TimeoutError, OSError, ValueError):
@@ -444,10 +649,6 @@ async def _capture_thumbnail(hass, exchange, selected):
         if transferred == THUMB_PREFIX_LIMIT:
             raise _SampleReady()
 
-    def read_frame():
-        with target.open("rb") as image:
-            return _jpeg_thumbnail(image.read(THUMB_LIMIT + 1))
-
     try:
         with suppress(EufySecurityError, TimeoutError, _SampleReady):
             async with asyncio.timeout(9):
@@ -455,16 +656,7 @@ async def _capture_thumbnail(hass, exchange, selected):
         await run_io(handle.close)
         if not transferred:
             raise _PreviewUnavailable("No video for the selected thumbnail")
-        offset = min(5.0, max(0.5, selected.trigger_offset + 0.5))
-        for position in (offset, 0.0):
-            try:
-                await run_io(target.unlink, True)
-                async with asyncio.timeout(2):
-                    await _extract_frame(hass, source, target, position)
-                    return await run_io(read_frame)
-            except (_PreviewUnavailable, OSError, ValueError, TimeoutError):
-                continue
-        raise _PreviewUnavailable("No representative frame for the selected thumbnail")
+        return await _thumb_at_trigger(hass, source, target, selected.trigger_offset)
     finally:
         await run_io(handle.close)
         await run_io(source.unlink, True)
@@ -484,6 +676,7 @@ class _Broker:
         self.sampled = None
         self.seen = OrderedDict()
         self.thumbnail_cache = OrderedDict()
+        self.counts = GroupCounts(hass, exchange)
 
     def _discover(self):
         from custom_components.eufy_home_security.station_recordings import RecordingError, _camera
@@ -540,9 +733,9 @@ class _Broker:
             cursor = None
             with suppress(RecordingError, TimeoutError):
                 async with asyncio.timeout(14):
-                    for _ in range(4):
+                    for _ in range((MAX_EVENTS + ARCHIVE_PAGE_SIZE - 1) // ARCHIVE_PAGE_SIZE):
                         page = await camera.recordings.async_page(
-                            camera, days=ARCHIVE_DAYS, limit=60, before=cursor, day=day,
+                            camera, days=ARCHIVE_DAYS, limit=ARCHIVE_PAGE_SIZE, before=cursor, day=day,
                         )
                         success = True
                         for row in page.rows:
@@ -558,7 +751,7 @@ class _Broker:
         clips = sorted((clip for clip in verified.values() if _in_window(clip.at, now)),
                        key=lambda clip: (clip.at, clip.id), reverse=True)[:MAX_EVENTS]
         payload = {
-            "schema": 3, "sampled_at": now.isoformat(), "events": list(_activity_rows(clips)),
+            "schema": 4, "sampled_at": now.isoformat(), "events": list(_activity_rows(clips, self.counts.results)),
         }
         await self.hass.async_add_executor_job(self.exchange.write, "index.json", payload)
         self.sampled = now
@@ -573,6 +766,12 @@ class _Broker:
         ):
             return selected
         return None
+
+    def _needs_analysis(self, selected, now):
+        return self.counts.needed(selected, now)
+
+    async def _analyze_cached(self, selected, path):
+        await self.counts.sample(selected, path)
 
     async def _play(self, request, now):
         run_io = self.hass.async_add_executor_job
@@ -610,6 +809,24 @@ class _Broker:
         except Exception as error:
             LOG.debug("Camera highlight thumbnail unavailable (%s)", type(error).__name__)
 
+    async def _cache_one(self, selected, now):
+        run_io = self.hass.async_add_executor_job
+        try:
+            if not await run_io(self.exchange.cache_enabled):
+                return False
+            path = await run_io(self.exchange.cached_clip, selected, now)
+            if path is None and await run_io(self.exchange.archive_has_room, selected, now):
+                path = await _stage_recording(
+                    self.hass, self.exchange, selected,
+                    lambda target: self.exchange.store_archive(selected, target, datetime.now(UTC)),
+                )
+            if path is not None and self._needs_analysis(selected, datetime.now(UTC)):
+                await self._analyze_cached(selected, path)
+            return path is not None
+        except Exception as error:
+            LOG.debug("Camera recording cache unavailable (%s)", type(error).__name__)
+            return False
+
     async def _save_tags(self, now):
         kept = _keep_tags(self.tags, now)
         if not self.dirty and self.tags == kept:
@@ -627,8 +844,19 @@ class _Broker:
         run_io = self.hass.async_add_executor_job
         refresh = player = playback_request = None
         thumbnail = thumbnail_request = None
+        archive_work = archive_key = None
+        archive_cached, archive_retry = set(), {}
+
+        async def cancel_archive_work():
+            nonlocal archive_work
+            if archive_work is not None:
+                archive_work.cancel()
+                await asyncio.gather(archive_work, return_exceptions=True)
+                archive_work = None
+
         try:
             await run_io(self.exchange.prepare)
+            await self.counts.close()
             stored = await run_io(self.exchange.read, "person-tags.json", 262144)
             if isinstance(stored, dict):
                 tags = OrderedDict(
@@ -638,10 +866,12 @@ class _Broker:
                 self.tags = _keep_tags(tags, datetime.now(UTC))
                 self.dirty = len(tags) != len(self.tags)
             loop = asyncio.get_running_loop()
-            next_scan = next_discovery = 0.0
+            next_scan = next_discovery = next_cache_check = next_cache_work = 0.0
+            cache_enabled = False
             while True:
                 now = datetime.now(UTC)
                 tick = loop.time()
+                await self.counts.sync(now)
                 if tick >= next_discovery:
                     previous = self.cameras.keys()
                     self._discover()
@@ -654,7 +884,14 @@ class _Broker:
                 if refresh is not None and refresh.done():
                     next_scan = tick + (ARCHIVE_REFRESH if refresh.result() else 30)
                     refresh = None
+                if archive_work is not None and archive_work.done():
+                    if archive_work.result():
+                        archive_cached.add(archive_key)
+                    archive_retry[archive_key] = tick + 60
+                    archive_work = None
+                    next_cache_work = tick + 2
                 if refresh is None and tick >= next_scan and self.cameras:
+                    await cancel_archive_work()
                     refresh = asyncio.create_task(self._refresh(now))
                 raw = await run_io(self.exchange.request)
                 if playback_request is not None and not playback_request.matches(raw):
@@ -671,6 +908,7 @@ class _Broker:
                     await run_io(self.exchange.clear_media, True)
                     request = _Request.fresh(raw, now)
                     if request and request.nonce not in self.seen:
+                        await cancel_archive_work()
                         self.seen[request.nonce] = None
                         if len(self.seen) > 128:
                             self.seen.popitem(last=False)
@@ -690,18 +928,40 @@ class _Broker:
                     await run_io(self.exchange.clear_thumbnails)
                     thumbnail_request = selection
                     if selection and _ThumbnailRequest.fresh(raw_thumbnail, now):
+                        await cancel_archive_work()
                         thumbnail = asyncio.create_task(self._thumbnail(selection, now))
+                if tick >= next_cache_check:
+                    cache_enabled = await run_io(self.exchange.cache_enabled)
+                    if not cache_enabled:
+                        await cancel_archive_work()
+                    with suppress(OSError):
+                        await run_io(self.exchange.prune_archive, now)
+                    keys = {(clip.id, clip.at) for clip in self.selected.values()}
+                    archive_cached.intersection_update(keys)
+                    archive_retry = {key: retry for key, retry in archive_retry.items() if key in keys and tick < retry}
+                    next_cache_check = tick + 20
+                if (cache_enabled and archive_work is None and refresh is None and playback_request is None
+                        and (thumbnail is None or thumbnail.done()) and tick >= next_cache_work):
+                    # The index is newest first; a foreground read can interrupt any cache fill.
+                    for clip in self.selected.values():
+                        key = clip.id, clip.at
+                        if (tick >= archive_retry.get(key, 0) and self._selected_clip(clip.id, now)
+                                and (key not in archive_cached or self._needs_analysis(clip, now))):
+                            archive_key = key
+                            archive_work = asyncio.create_task(self._cache_one(clip, now))
+                            break
                 await self._save_tags(now)
                 await asyncio.sleep(1)
         finally:
             for _, unsubscribe in self.subscriptions.values():
                 unsubscribe()
-            for task in (refresh, player, thumbnail):
+            for task in (refresh, player, thumbnail, archive_work):
                 if task is not None:
                     task.cancel()
                     await asyncio.gather(task, return_exceptions=True)
             with suppress(OSError):
                 await self._save_tags(datetime.now(UTC))
+                await self.counts.close()
                 await run_io(self.exchange.clear_media)
                 await run_io(self.exchange.clear_thumbnails)
                 await run_io(self.exchange.remove, "index.json")

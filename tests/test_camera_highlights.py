@@ -2,6 +2,7 @@
 from datetime import datetime, timedelta, timezone
 import json
 import os
+from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
 from PIL import Image, ImageChops
@@ -187,13 +188,13 @@ def test_only_fresh_matching_reply_plays_and_guest_cancels(tmp_path):
     request = json.loads((tmp_path / "request.json").read_text())
     reply = {"schema": 1, "id": ID, "nonce": request["nonce"], "status": "ready"}
     write(tmp_path / "playback.json", reply | {"nonce": "7" * 32})
-    assert deck.video_frame(1) is None and not player.active
+    assert deck.video_frame(1, NOW) is None and not player.active
     write(tmp_path / "playback.json", reply)
-    assert deck.video_frame(2).size == (640, 360)
+    assert deck.video_frame(2, NOW).size == (640, 360)
     assert player.path.name == "clip-" + request["nonce"] + ".mp4"
     assert not deck.update(2.1, NOW, ZONE, permitted=False)
     assert (tmp_path / "request.json").exists() is False
-    assert deck.video_frame(2.2) is None and deck.rows == ()
+    assert deck.video_frame(2.2, NOW) is None and deck.rows == ()
 
 
 def test_expired_request_never_plays_late(tmp_path):
@@ -204,9 +205,92 @@ def test_expired_request_never_plays_late(tmp_path):
     assert deck.update(0, NOW, ZONE, permitted=True)
     deck.toggle_playback(0, NOW)
     request = json.loads((tmp_path / "request.json").read_text())
-    assert deck.video_frame(70) is None
+    assert deck.video_frame(70, NOW) is None
     write(tmp_path / "playback.json", {"schema": 1, "id": ID, "nonce": request["nonce"], "status": "ready"})
-    assert deck.video_frame(71) is None and not player.active
+    assert deck.video_frame(71, NOW) is None and not player.active
+
+
+def test_playlist_skips_failed_and_expired_clips_and_restores_highlights(tmp_path):
+    tmp_path.chmod(0o700)
+    at_times = [NOW, NOW - timedelta(minutes=2), NOW - timedelta(hours=48) + timedelta(seconds=10)]
+    ids = [f"{i:032x}" for i in range(3)]
+    fixtures = [{"id": identifier, "camera": "Fixture", "at": at.isoformat(), "highlight": i != 1}
+                for i, (identifier, at) in enumerate(zip(ids, at_times))]
+    index(tmp_path, events=fixtures, schema=3)
+    player = Player()
+    deck = CameraHighlights(exchange=tmp_path, player=player)
+    assert deck.update(0, NOW, ZONE, permitted=True)
+    deck.toggle_playlist(0, NOW)
+    assert deck.active and deck.view(ZONE)["playlist"] == (1, 3)
+    path = tmp_path / "request.json"
+    first = json.loads(path.read_text())
+    assert first["id"] == ids[0]
+    write(tmp_path / "playback.json", {"schema": 1, "status": "unavailable", "id": ids[0], "nonce": first["nonce"]})
+    assert deck.video_frame(1, NOW + timedelta(seconds=1)) is None
+    second = json.loads(path.read_text())
+    assert second["id"] == ids[1]  # A also plays clips hidden in grouped browsing.
+    write(tmp_path / "playback.json", {"schema": 1, "status": "ready", "id": ids[1], "nonce": second["nonce"]})
+    assert deck.video_frame(2, NOW + timedelta(seconds=2)).size == (640, 360)
+    later = NOW + timedelta(seconds=10)
+    still_current = fixtures[:2]
+    new = fixtures[0] | {"id": "d" * 32, "at": later.isoformat()}
+    index(tmp_path, events=[new, *still_current], sampled=later, schema=3)
+    assert deck.update(10, later, ZONE, permitted=True)
+    player.status = "finished"
+    assert deck.video_frame(10, later) is None
+    assert not deck.active and not path.exists()
+    assert [row[2] for row in deck.rows] == [new["id"], ids[0]]
+    assert deck.view(ZONE)["message"] == "PLAYLIST COMPLETE / 2 SKIPPED"
+
+
+def test_playlist_toggle_clears_queue_and_ignores_late_video_reply(tmp_path):
+    tmp_path.chmod(0o700)
+    index(tmp_path)
+    player = Player()
+    deck = CameraHighlights(exchange=tmp_path, player=player)
+    assert deck.update(0, NOW, ZONE, permitted=True)
+    deck.toggle_playlist(0, NOW)
+    request = json.loads((tmp_path / "request.json").read_text())
+    deck.toggle_playlist(1, NOW)
+    assert not deck.active and not (tmp_path / "request.json").exists()
+    write(tmp_path / "playback.json", {"schema": 1, "id": ID, "nonce": request["nonce"], "status": "ready"})
+    assert deck.video_frame(1, NOW) is None and not player.active
+    deck.toggle_playlist(2, NOW)
+    assert deck.active
+    assert not deck.update(3, NOW, ZONE, permitted=False)
+    assert not deck.active and not (tmp_path / "request.json").exists() and deck.rows == ()
+
+
+def test_schema_four_counts_are_optional_and_do_not_expose_unknown_people(tmp_path):
+    tmp_path.chmod(0o700)
+    rows = [{"id": f"{i:032x}", "camera": "Fixture", "at": (NOW - timedelta(seconds=i)).isoformat(),
+             "highlight": True, "people": count} for i, count in enumerate((1, 2, 3, None))]
+    index(tmp_path, events=rows, schema=4)
+    deck = CameraHighlights(exchange=tmp_path)
+    assert deck.update(0, NOW, ZONE, permitted=True)
+    assert deck.view(ZONE)["people_counts"] == [1, 2, 3, None]
+    state = {"view": "camera_highlights", "now": NOW.isoformat(), "camera_highlights": deck.view(ZONE)}
+    with patch("flightwall.render._text") as draw:
+        render_frame(state, {})
+    details = [call.args[2].split(" / ")[-1] for call in draw.call_args_list]
+    assert {"1 PERSON", "2 PEOPLE", "3+ PEOPLE"} <= set(details)
+    assert "0 PEOPLE" not in details
+    for tick, invalid in enumerate((True, 0, 4, "2", 2.0), 1):
+        index(tmp_path, events=[rows[0] | {"people": invalid}], schema=4)
+        assert not deck.update(tick * 2, NOW, ZONE, permitted=True)
+
+
+def test_schema_four_can_index_four_hundred_clips_but_old_schemas_stay_bounded(tmp_path):
+    tmp_path.chmod(0o700)
+    rows = [{"id": f"{i:032x}", "camera": "Recent fictional camera with a long name", "at": NOW.isoformat(),
+             "highlight": True, "people": None} for i in range(401)]
+    deck = CameraHighlights(exchange=tmp_path)
+    index(tmp_path, events=rows[:400], schema=4)
+    assert deck.update(0, NOW, ZONE, permitted=True) and len(deck.rows) == 400
+    index(tmp_path, events=rows, schema=4)
+    assert not deck.update(2, NOW, ZONE, permitted=True)
+    index(tmp_path, events=[{key: value for key, value in row.items() if key != "people"} for row in rows[:101]], schema=3)
+    assert not deck.update(4, NOW, ZONE, permitted=True)
 
 
 def test_only_fresh_selected_thumbnail_loads_and_private_mode_cancels(tmp_path):
