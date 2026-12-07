@@ -103,6 +103,19 @@ def test_no_archive_transfer_or_storage_below_disk_reserve(tmp_path, monkeypatch
     assert not exchange.cached_clip(source, NOW)
 
 
+def test_archive_reserves_upper_bound_when_homebase_omits_size(tmp_path, monkeypatch):
+    exchange = highlights._Exchange(tmp_path / "exchange")
+    source = clip("a", 2)
+    source.row = Value(device_sn="test-camera")
+    monkeypatch.setattr(exchange, "_check", lambda: None)
+    free = highlights.MIN_ARCHIVE_FREE + highlights.MAX_BYTES * 3
+    monkeypatch.setattr(highlights.shutil, "disk_usage", lambda _path: Value(free=free))
+    recorded = []
+    monkeypatch.setattr(exchange, "_archive_evictions", lambda _row, size, _now: recorded.append(size) or [])
+    assert exchange.archive_has_room(source, NOW)
+    assert recorded == [highlights.MAX_BYTES]
+
+
 def test_cached_recording_is_ready_for_private_count_without_homebase_request(monkeypatch):
     source, actions = clip("a", 2), []
 

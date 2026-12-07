@@ -1,4 +1,4 @@
-## 0.4.65 Camera playlist, anonymous counts and 48-hour cache
+## 0.4.66 Camera playlist, anonymous counts and 48-hour cache
 
 Keep the previous index protocols readable while activating the companion.
 The current private index can list up to 400 verified Person events from

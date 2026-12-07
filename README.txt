@@ -1,4 +1,4 @@
-FLIGHT WALL 0.4.65 — CAMERA PLAYLIST AND ROLLING CLIP CACHE
+FLIGHT WALL 0.4.66 — CAMERA PLAYLIST AND ROLLING CLIP CACHE
 
 On Camera Highlights, A plays every listed clip newest first. V plays one
 selected clip. Press A or V to stop a playlist. B switches between highlights

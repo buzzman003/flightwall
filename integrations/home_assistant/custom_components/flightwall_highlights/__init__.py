@@ -417,7 +417,8 @@ class _Exchange:
 
     def archive_has_room(self, selected, now):
         self._check()
-        known_size = selected.row.size_bytes
+        # HomeBase history records may omit the clip size. Reserve its upper bound.
+        known_size = getattr(selected.row, "size_bytes", None)
         required = known_size if type(known_size) is int and 0 < known_size <= MAX_BYTES else MAX_BYTES
         return (shutil.disk_usage(self.root).free >= MIN_ARCHIVE_FREE + MAX_BYTES * 3
                 and self._archive_evictions(selected, required, now) is not None)

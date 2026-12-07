@@ -1,4 +1,4 @@
-0.4.65 CAMERA PLAYLIST, ANONYMOUS COUNTS AND ROLLING CACHE
+0.4.66 CAMERA PLAYLIST, ANONYMOUS COUNTS AND ROLLING CACHE
 
 Check newest-first playlist advancement, early stop, fallback on a broken
 clip, expiry, selection paging, Guest mode and back end loss. On Batocera,
