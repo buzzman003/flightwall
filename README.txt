@@ -1,3 +1,10 @@
+FLIGHT WALL 0.4.68 — COUNCIL WATCH
+
+Council Watch joins the rotation when the local watch has verified a major
+issue with an upcoming public hearing or comment deadline. The card shows
+what is proposed, where to attend, and when to weigh in in Central Time.
+Expired, withdrawn, and stale notices drop out of the rotation.
+
 FLIGHT WALL 0.4.67 — PLAY CAMERA CLIPS FROM THE SELECTION
 
 On Camera Highlights, A starts at the selected clip and plays that clip and

@@ -1,3 +1,13 @@
+## 0.4.68 Council Watch
+
+Read the latest council watch snapshot from local private storage. Accept
+only a bounded, verified snapshot through the native CLI. Require an
+official source and a dated public participation opportunity in Fort Walton
+Beach, Destin, or Okaloosa County. Display one item per card in order of the
+first time to weigh in. Render Central Time, and recheck deadlines and the
+snapshot age before showing an alert. A successful empty snapshot clears
+the card. No sample notices appear in demo and no remote write route is added.
+
 ## 0.4.67 Camera playlist starting point
 
 Start the playlist at the currently selected clip's exact event ID, both in

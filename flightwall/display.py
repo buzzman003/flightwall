@@ -28,7 +28,7 @@ from .render import (PANEL, SHOPPING_PIXELS_PER_SECOND, SHOPPING_TEXT_X, SHOPPIN
                      compose_display_overlays, render_frame, shopping_ticker_names, visible_timers)
 from .feeds import parse_time
 from .household_policy import (HOME_BRIEFING_VIEWS, build_rotation, card_visible, filter_personal_items,
-                               home_briefing_sections, household_context)
+                               home_briefing_sections, household_context, visible_civic_alerts)
 from .card_preferences import card_enabled
 from .couple_photos import (LocalPhotoDeck, VIEW as COUPLE_PHOTOS,
                             display_ready as couple_photos_display_ready, eligible as couple_photos_eligible)
@@ -191,6 +191,9 @@ def entry_render_state(status, config, entry, now=None):
              "selected_card": item if view in {"message", "inspiration", "health", "layover", "local_visit", "flight_watch", "personal_travel", "personal_tracking"} else None,
              "selected_layover": item if view == "layover" else None,
              "setup": (item or status.get("setup") or {}) if view == "setup" else None}
+    if view == "civic_alert" and item:
+        state["civic_alert"] = next((row for row in visible_civic_alerts(status, config, now)
+                                     if row["id"] == item.get("id")), None)
     if view == "flight_brief":
         from .flight_context import build_flight_context
         state["flight_context"] = build_flight_context(status, config, now)

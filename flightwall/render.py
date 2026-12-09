@@ -232,7 +232,7 @@ def _footer(draw, state, view, now, tz, personal_item=None):
         outlook = state.get("custody_outlook")
         outlook = outlook if isinstance(outlook, dict) else {}
         status, color = ("SCHEDULE UNAVAILABLE / UNKNOWN IS NOT AWAY", AMBER) if outlook.get("stale", True) else ("", MUTED)
-    elif view in {"today_activities", "home", "chris_agenda", "visit_activity", "couple_photos", "home_headlines", "home_events",
+    elif view in {"today_activities", "home", "chris_agenda", "visit_activity", "couple_photos", "home_headlines", "home_events", "civic_alert",
                   "guest_summary", "guest_ops", "guest_staying", "guest_messages", "guest_calendar"}:
         status, color = "", MUTED
     elif view == "flight_watch":
@@ -605,6 +605,45 @@ def _draw_title(draw, title, xy, width, height, scales=(4, 3, 2), color=WHITE):
     y += max(0, (height - text_height) // 2)
     for index, line in enumerate(lines):
         _text(draw, (x, y + index * line_height), line, color, scale, max_width=width)
+
+
+def _civic_alert(draw, state, config, now):
+    from .civic_alerts import visible_alerts
+
+    if config.get("demo") or state.get("demo") or state.get("backend_available", True) is not True:
+        return False
+    alerts = visible_alerts([state.get("civic_alert")], now)
+    if not alerts:
+        return False
+    alert = alerts[0]
+    meeting = _dt(alert.get("meeting_at"))
+    deadline = _dt(alert.get("comment_deadline"))
+    zone = ZoneInfo("America/Chicago")
+    _header(draw, state, now, "COUNCIL ALERT", page_scale=2, page_color=AMBER)
+    _text(draw, (496, 45), alert["jurisdiction"], CYAN, max_width=295, align="right")
+    _draw_title(draw, alert["title"], (17, 62), 478, 46, scales=(3, 2, 1))
+    _draw_title(draw, alert["summary"], (17, 111), 478, 40, scales=(2, 1), color=MUTED)
+
+    draw.rectangle((14, 154, 497, 225), fill=PANEL, outline=LINE)
+    if meeting:
+        _text(draw, (22, 165), "ATTEND", AMBER)
+        _text(draw, (115, 162), format_time(meeting.astimezone(zone), include_zone=True, date_format="%a %m/%d"),
+              WHITE, scale=2, max_width=368)
+        _draw_title(draw, alert["venue"], (22, 178), 462, 25 if deadline else 41, scales=(2, 1))
+    if deadline:
+        link = urlsplit(alert["comment_url"])
+        host = link.hostname
+        if link.path not in {"", "/"} or link.query or link.fragment:
+            host += " / LINK IN COUNCIL WATCH CHAT"
+        clock = format_time(deadline.astimezone(zone), include_zone=True, date_format="%a %m/%d")
+        if meeting:
+            _text(draw, (22, 205), "ONLINE COMMENT BY", AMBER)
+            _text(draw, (142, 205), clock, WHITE, max_width=341)
+        else:
+            _text(draw, (22, 165), "ONLINE COMMENT BY", AMBER)
+            _text(draw, (22, 181), clock, WHITE, scale=2, max_width=462)
+        _text(draw, (22, 216 if meeting else 207), host, CYAN, max_width=462)
+    return True
 
 
 def _snack_notice(draw, local_now, top):
@@ -1891,6 +1930,11 @@ def render_frame(state, config, size=BASE_SIZE):
     elif view in {"operating_map", "trip_weather", "airport_today", "national_radar", "airport_alerts"}:
         from .flight_context_views import render_context
         render_context(draw, image, state, config, now)
+    elif view == "civic_alert":
+        if not _civic_alert(draw, state, config, now):
+            view = "home"
+            state = dict(state, view="home")
+            _home(draw, state, config, now)
     elif view == "personal":
         personal_item = selected_item
         if personal_item and personal_item.get("kind") == "dinner" and not _dinner_kids_allowed(state, config, now):

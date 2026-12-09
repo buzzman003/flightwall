@@ -31,6 +31,15 @@ GUEST_MESSAGES_PER_PAGE = 2
 GUEST_CALENDAR_PER_PAGE = 7
 
 
+def visible_civic_alerts(status, config, now):
+    snapshot = status.get("snapshot") or {}
+    if (config.get("demo") is True or snapshot.get("demo") is not False
+            or status.get("backend_available", True) is not True):
+        return []
+    from .civic_alerts import visible_alerts
+    return visible_alerts(status.get("civic_alerts"), now)
+
+
 def _time(value):
     if isinstance(value, datetime):
         result = value
@@ -453,6 +462,8 @@ def build_rotation(status, config, now=None, *, static_cards_open=True):
 
         if visible_actions(status, config, now):
             add("home")
+    for alert in visible_civic_alerts(status, config, now):
+        add("civic_alert", "civic_alert:" + alert["id"], alert, seconds=max(duration, 20))
     if preview and not strict:
         for page in range((len(preview["flights"]) + 2) // 3):
             for view in ("trip_summary", "trip_map"):

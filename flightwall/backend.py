@@ -19,6 +19,7 @@ from .personal import PersonalStore, PersonalError, personal_card_visible
 from .dinner_options import DinnerOptions
 from .brief_focus import BriefFocus, HomeActionFocus
 from .camera_count import CameraGroupCount
+from .civic_alerts import CivicAlerts
 from .flight_brief_view import brief_rows
 from .commute import CommuteStore, attach_commute_plan
 from .recipe_mail import RecipeMail, ShoppingMail
@@ -121,6 +122,7 @@ class Runtime:
         self.home_briefing = HomeBriefing(data_dir, self.config.get, message_summary=self.guest_message_summaries)
         self.direct_booking_actions = DirectBookingActions(data_dir)
         self.home_action_mail = HomeActionMail(data_dir)
+        self.civic_alerts = CivicAlerts(data_dir)
         self.operations_focus = OperationsFocus(data_dir, self.config.get, self.personal._locked,
                                                self.dinner_options._key, home_check=self._host_home)
         self.messages = MessageFeeds(data_dir, self.config.get)
@@ -351,6 +353,10 @@ class Runtime:
             status["shopping_list"] = {"items": [], "enabled": False, "visible": False}
         context = household_context(status, config, now)
         status["household_context"] = context
+        if snapshot.get("demo") is False:
+            civic_alerts = self.civic_alerts.snapshot(now)
+            if civic_alerts:
+                status["civic_alerts"] = civic_alerts
         if snapshot.get("demo") is False and chris_agenda_permitted(config, context):
             try:
                 status["chris_agenda"] = self.chris_agenda.snapshot(now)
@@ -495,6 +501,7 @@ class Runtime:
         status.pop("visit_activity", None)
         status.pop("home_briefing", None)
         status.pop("home_actions", None)
+        status.pop("civic_alerts", None)
         status.pop("home_action_focus", None)
         status["config"].pop("home_actions_enabled", None)
         status["config"].pop("home_action_focus_enabled", None)

@@ -70,6 +70,10 @@ def parser():
     travel = commands.add_parser("travel-import", help="Import privately reviewed personal flight reservations")
     travel.add_argument("--reservations", required=True, type=Path, help="Local JSON list of reviewed reservation records")
     commands.add_parser("travel-list", help="Read the private personal flight reservations locally")
+    civic = commands.add_parser("civic-alerts", help="Manage reviewed major council notices locally")
+    civic_commands = civic.add_subparsers(dest="civic_command", required=True)
+    civic_commands.add_parser("replace", help="Read a complete verified JSON snapshot from stdin")
+    civic_commands.add_parser("status", help="Show notice count and freshness without printing notice details")
     recipe = commands.add_parser("recipe-email", help="Privately configure email for future selected recipes")
     commands.add_parser("recipe-email-status", help="Check recipe email readiness without showing private data")
     recipe.add_argument("--sender", required=True)
@@ -330,6 +334,19 @@ def main(argv=None):
             travel = PersonalTravel(store.data_dir, store.get)
             emit(travel.import_file(args.reservations) if command == "travel-import"
                  else {"reservations": travel.list_records()})
+        elif command == "civic-alerts":
+            from .civic_alerts import CivicAlerts, MAX_BYTES
+            from .personal import PersonalStore
+            civic = CivicAlerts(store.data_dir)
+            now = datetime.now(timezone.utc)
+            demo = store.get()["demo"]
+            if args.civic_command == "replace":
+                if demo:
+                    raise ValueError("Turn off Demo before installing council notices")
+                storage = PersonalStore(store.data_dir, store.get)
+                emit(civic.replace(sys.stdin.buffer.read(MAX_BYTES + 1), now, private_lock=storage._locked))
+            else:
+                emit({"state": "demo", "visible": 0} if demo else civic.status(now))
         elif command == "recipe-email":
             from .config import private_json
             from .recipe_mail import validate_mail_settings

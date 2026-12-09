@@ -1,3 +1,14 @@
+0.4.68 COUNCIL WATCH
+
+Test a verified hearing, a dated online comment window, a cancellation, an
+older or malformed import, and expiration during a paused rotation. Check
+that Central dates, times and venue lines are legible in the 512x256 board.
+A signed release carries no current civic records. To test the maintenance
+connection, upload an actual verified snapshot, including an empty snapshot
+when there is no qualifying upcoming item. Use synthetic board previews
+only against isolated test data. Check the scheduled publisher separately
+from the local import and rendering tests.
+
 0.4.67 CAMERA PLAYLIST STARTING POINT
 
 Select an older clip on Camera Highlights and press A. Verify that the first
