@@ -254,15 +254,23 @@ class CameraHighlights:
         if self.rows:
             self._request_clip(self.rows[self.selected][2], tick, now)
 
-    def toggle_playlist(self, tick, now):
+    def toggle_playlist(self, tick, now, *, selected_id=None):
         if self._playlist is not None:
             self.stop()
             self._project_rows(now)
             return
-        if not self.rows:
-            return
+        if selected_id is None:
+            if not self.rows:
+                return
+            selected_id = self.rows[self.selected][2]
+        eligible = self._eligible_rows(now)
+        start = next((index for index, row in enumerate(eligible) if row[2] == selected_id), None)
         self.stop()
-        self._playlist = deque(row[2] for row in self._eligible_rows(now))
+        if start is None:
+            self._project_rows(now)
+            self.message = "SELECTED CLIP UNAVAILABLE"
+            return
+        self._playlist = deque(row[2] for row in eligible[start:])
         self._playlist_total = len(self._playlist)
         self._project_rows(now)
         self._start_next_clip(tick, now)
@@ -434,7 +442,7 @@ def draw_highlights(draw, state, now):
             else:
                 prompt = "LOADING PREVIEW" if data.get("thumbnail_loading") else "NO PREVIEW"
             _text(draw, (384, 123), prompt, MUTED, align="center")
-        controls = f"A STOP / {playlist[0]}/{playlist[1]}" if playlist else "V PLAY ONE / A PLAY ALL"
+        controls = f"A STOP / {playlist[0]}/{playlist[1]}" if playlist else "V PLAY ONE / A PLAY FROM HERE"
         _text(draw, (384, 194), controls, CYAN, align="center")
         first, count = data["first"], data["count"]
         _text(draw, (497, 217), f"{first}-{first + len(rows) - 1} / {count}", MUTED, align="right")

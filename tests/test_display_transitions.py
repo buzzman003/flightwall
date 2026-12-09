@@ -464,6 +464,27 @@ def test_a_plays_all_recent_camera_clips_in_order(monkeypatch, tmp_path):
     assert shots.states[-1]["view"] == "home"
 
 
+def test_a_does_not_play_newest_if_the_shown_selection_expires_on_keypress(monkeypatch, tmp_path):
+    import json
+    from flightwall.camera_highlights import CameraHighlights
+
+    pygame = pytest.importorskip("pygame")
+    tmp_path.chmod(0o700)
+    boundary = NOW - timedelta(hours=48) + timedelta(seconds=1)
+    rows = [{"id": "a" * 32, "camera": "Latest", "at": NOW.isoformat()},
+            {"id": "b" * 32, "camera": "Older", "at": boundary.isoformat()}]
+    index = tmp_path / "index.json"
+    index.write_text(json.dumps({"schema": 2, "sampled_at": NOW.isoformat(), "events": rows}))
+    index.chmod(0o600)
+    monkeypatch.setattr(display, "CameraHighlights", lambda _: CameraHighlights(exchange=tmp_path))
+    shots = gui(monkeypatch, [[], [key(pygame, pygame.K_LEFT)], [key(pygame, pygame.K_DOWN)],
+                              [key(pygame, pygame.K_a)]], times=[0, .1, .2, 1])
+    assert shots.states[2]["camera_highlights"]["selected"] == 1
+    final_view = shots.states[3]["camera_highlights"]
+    assert final_view["playlist"] is None and final_view["message"] == "SELECTED CLIP UNAVAILABLE"
+    assert not (tmp_path / "request.json").exists()
+
+
 def test_private_echo_overlay_joins_local_timers_and_hides_immediately_in_guest_mode(monkeypatch, tmp_path):
     import json
 

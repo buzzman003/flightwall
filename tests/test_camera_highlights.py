@@ -261,6 +261,36 @@ def test_playlist_toggle_clears_queue_and_ignores_late_video_reply(tmp_path):
     assert not deck.active and not (tmp_path / "request.json").exists() and deck.rows == ()
 
 
+def test_playlist_starts_at_selected_grouped_clip_and_keeps_older_repeats(tmp_path):
+    tmp_path.chmod(0o700)
+    fixtures = [{"id": f"{i:032x}", "camera": "Fixture", "at": (NOW - timedelta(hours=5 * i)).isoformat(),
+                 "highlight": i not in {5, 7}} for i in range(9)]
+    index(tmp_path, events=fixtures, schema=3)
+    player = Player()
+    deck = CameraHighlights(exchange=tmp_path, player=player)
+    assert deck.update(0, NOW, ZONE, permitted=True)
+    deck.move_page(1)
+    assert deck.rows[deck.selected][2] == fixtures[6]["id"]
+    deck.toggle_playlist(0, NOW)
+
+    # A new recording must not get prepended to the current playlist.
+    later = NOW + timedelta(seconds=3)
+    newest = fixtures[0] | {"id": "e" * 32, "at": later.isoformat()}
+    index(tmp_path, events=[newest, *fixtures], sampled=later, schema=3)
+    assert deck.update(3, later, ZONE, permitted=True)
+    request_path = tmp_path / "request.json"
+    for position, fixture in enumerate(fixtures[6:], 1):
+        request = json.loads(request_path.read_text())
+        assert request["id"] == fixture["id"]
+        assert deck.view(ZONE)["playlist"] == (position, 3)
+        write(tmp_path / "playback.json", {"schema": 1, "status": "ready", "id": request["id"], "nonce": request["nonce"]})
+        assert deck.video_frame(3 + position, later) is not None
+        player.status = "finished"
+        assert deck.video_frame(3.5 + position, later) is None
+    assert deck.view(ZONE)["message"] == "PLAYLIST COMPLETE"
+    assert not deck.active and not request_path.exists()
+
+
 def test_schema_four_counts_are_optional_and_do_not_expose_unknown_people(tmp_path):
     tmp_path.chmod(0o700)
     rows = [{"id": f"{i:032x}", "camera": "Fixture", "at": (NOW - timedelta(seconds=i)).isoformat(),

@@ -1332,6 +1332,10 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
                                      presence_eligible=couple_photos_eligible(current_status, config)):
                 entries = [*entries, {"key": COUPLE_PHOTOS, "view": COUPLE_PHOTOS,
                                       "duration_seconds": config.get("rotation_seconds", 15)}]
+            # The visible selection may change if the index refreshes before A is handled.
+            playlist_start_id = None
+            if camera_actions and camera_actions[0] == pygame.K_a and highlights.rows:
+                playlist_start_id = highlights.rows[highlights.selected][2]
             if highlights.update(now, wall_now, zone, permitted=private_display_ready and not sleeping and not error):
                 entries = [*entries, {"key": CAMERA_HIGHLIGHTS, "view": CAMERA_HIGHLIGHTS,
                                       "duration_seconds": config.get("rotation_seconds", 15)}]
@@ -1341,7 +1345,8 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
                     if action == pygame.K_v:
                         highlights.toggle_playback(now, wall_now)
                     elif action == pygame.K_a:
-                        highlights.toggle_playlist(now, wall_now)
+                        highlights.toggle_playlist(now, wall_now, selected_id=playlist_start_id)
+                        playlist_start_id = None
                     else:
                         if action == pygame.K_b:
                             highlights.toggle_all(wall_now)
@@ -1423,7 +1428,7 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
                         "LEFT/RIGHT BACK/NEXT / TAB NEXT", "SPACE PAUSE / P HOLD 45 SEC",
                         "S SETTINGS / L LED EFFECT ON-OFF", "G HIDE MESSAGES & PRIVATE CARDS",
                         "R REFRESH CALENDAR / ESC EXIT", "GAMEPAD: D-PAD/STICK BACK/NEXT",
-                        "A NEXT / B SETTINGS / SELECT EXIT", "CAMERA / V PLAY ONE / A PLAY ALL / B LIST",
+                        "A NEXT / B SETTINGS / SELECT EXIT", "CAMERA / V ONE / A FROM HERE / B LIST",
                     )):
                         _text(draw, (52, 66 + 20 * i), line, WHITE if i < 6 else MUTED)
             if error:

@@ -1,3 +1,11 @@
+0.4.67 CAMERA PLAYLIST STARTING POINT
+
+Select an older clip on Camera Highlights and press A. Verify that the first
+request targets the selection and the next request targets the next older
+clip, including a grouped-out clip. Check a selection at the end of the list
+and an expired selection. V still plays a single clip. Keep all private
+recordings and identifiers on Batocera during live verification.
+
 0.4.66 CAMERA PLAYLIST, ANONYMOUS COUNTS AND ROLLING CACHE
 
 Check newest-first playlist advancement, early stop, fallback on a broken

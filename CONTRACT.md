@@ -1,3 +1,10 @@
+## 0.4.67 Camera playlist starting point
+
+Start the playlist at the currently selected clip's exact event ID, both in
+the grouped highlights and full list. Append all eligible older clips in
+display order, including clips hidden by grouping. Do not wrap to the newest
+clip if the selection expires. V continues to play only the selected clip.
+
 ## 0.4.66 Camera playlist, anonymous counts and 48-hour cache
 
 Keep the previous index protocols readable while activating the companion.

@@ -1,3 +1,9 @@
+FLIGHT WALL 0.4.67 — PLAY CAMERA CLIPS FROM THE SELECTION
+
+On Camera Highlights, A starts at the selected clip and plays that clip and
+the older clips in order. V plays only the selected clip. Press A or V to
+stop a playlist. B switches between highlights and the full list.
+
 FLIGHT WALL 0.4.66 — CAMERA PLAYLIST AND ROLLING CLIP CACHE
 
 On Camera Highlights, A plays every listed clip newest first. V plays one
