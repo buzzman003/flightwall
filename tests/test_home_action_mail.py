@@ -61,7 +61,7 @@ def test_open_threads_count_read_and_unread_matches_clear_after_reply(tmp_path):
     listing, *details = mail.client.api.call_args_list
     params = listing.args[1]
     assert params["labelIds"] == ["INBOX"] and "unread" not in params["q"]
-    assert params["maxResults"] == MAX_THREADS and params["fields"] == "threads(id)"
+    assert params["maxResults"] == MAX_THREADS and params["fields"] == "threads(id),nextPageToken,resultSizeEstimate"
     assert 'from:"counsel@example.net"' in params["q"]
     for detail in details:
         params = detail.args[1]
@@ -117,3 +117,20 @@ def test_provider_list_is_bounded_and_repeat_thread_ids_are_counted_once(tmp_pat
     mail.refresh(CONFIG, NOW)
     assert mail.client.api.call_count == 2
     assert mail.snapshot(CONFIG, NOW)["counts"]["legal"] == 1
+
+
+def test_newer_answered_threads_do_not_hide_an_older_unanswered_one(tmp_path):
+    mail = mail_fixture(tmp_path, {})
+    def api(path, params):
+        if path == "/threads":
+            if "pageToken" not in params:
+                return {"threads": [{"id": str(i)} for i in range(MAX_THREADS)], "nextPageToken": "second"}
+            assert params["pageToken"] == "second"
+            return {"threads": [{"id": "older"}, {"id": "0"}], "nextPageToken": "third"}
+        if path == "/threads/older":
+            return {"messages": [message(-600)]}
+        return {"messages": [message(-20), message(-5, labels=("SENT",))]}
+    mail.client.api.side_effect = api
+    mail.refresh(CONFIG, NOW)
+    assert mail.snapshot(CONFIG, NOW)["counts"]["legal"] == 1
+    assert mail.client.api.call_count == MAX_THREADS + 3

@@ -49,9 +49,9 @@ def _reservation(row):
     if row["status"] not in STATUSES or (source not in _AIRLINE_RECEIPTS and source not in {"delta_email", "calendar_copy"}):
         raise ValueError("Use a documented personal travel status and source.")
     if source in _AIRLINE_RECEIPTS:
-        if (row.get("traveler") != "lisa" or row["status"] not in {"confirmed", "cancelled"}
+        if (row.get("traveler") not in {"lisa", "chris"} or row["status"] == "flown"
                 or (source == "american_email" and not row["number"].startswith("AA"))):
-            raise ValueError("Use an identified Lisa airline reservation with a matching carrier and status.")
+            raise ValueError("Use an identified airline reservation with a matching profile, carrier and status.")
     elif not row["number"].startswith("DL"):
         raise ValueError("Delta listings and calendar copies require a Delta flight number.")
     if row.get("traveler", "chris") not in {"chris", "lisa"}:
@@ -192,7 +192,9 @@ class PersonalTravel:
         resolved = {_identity(row): row for row in base}
         for leg, rows in grouped.items():
             active = [row for row in rows if row["status"] == "confirmed"]
-            winner = max(active or rows, key=_precedence)
+            listed = [row for row in rows if row["status"] == "listed"]
+            requested = [row for row in rows if row["status"] == "jumpseat_requested"]
+            winner = max(active or listed or requested or rows, key=_precedence)
             latest = max(stamp(row["updated_at"]) for row in rows)
             winner = dict(winner, updated_at=latest.isoformat())
             prior = resolved.get(leg)
@@ -223,7 +225,7 @@ class PersonalTravel:
                     r["status"] == "cancelled" for r in rows):
                 raise BookingReview("An itinerary change needs the replaced leg.")
             if change_notice and all(
-                    r["status"] == "confirmed" and _identity(r) in associated and
+                    r["status"] in {"confirmed", "listed", "jumpseat_requested"} and _identity(r) in associated and
                     all(r[k] == associated[_identity(r)][k] for k in ("status", "start", "end")) and
                     stamp(r["updated_at"]) > stamp(associated[_identity(r)]["updated_at"]) for r in rows):
                 raise BookingReview("The change notice does not identify a changed flight.")

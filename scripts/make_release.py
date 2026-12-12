@@ -59,6 +59,7 @@ def _source_files(source: Path, private_key: Path | None = None):
                        "dinner-options.json", "dinner-options-usage.json", "dinner-options.lock",
                        "recipe-mail.json", "recipe-outbox.json", "family-agenda.json", "visit-activity.json", "guest-ops-snapshot.json", "host-checkin.json",
                        "timers.json", "flight-watches.json", "remote-oauth.json", "weather.json",
+                       "family-devices.json", "companion-usage.json", "camera-activities.json", "camera-count-usage.json",
                        "consents.json", "setup-consents.json", "setup-complete.json",
                        "openai-usage.json", "flightaware-usage.json", "flight-environment.json",
                        "adsblol-usage.json", "adsblol-fast-usage.json", "adsblol-usage.lock",

@@ -232,7 +232,7 @@ def _footer(draw, state, view, now, tz, personal_item=None):
         outlook = state.get("custody_outlook")
         outlook = outlook if isinstance(outlook, dict) else {}
         status, color = ("SCHEDULE UNAVAILABLE / UNKNOWN IS NOT AWAY", AMBER) if outlook.get("stale", True) else ("", MUTED)
-    elif view in {"today_activities", "home", "chris_agenda", "visit_activity", "couple_photos", "home_headlines", "home_events", "civic_alert",
+    elif view in {"today_activities", "home", "chris_agenda", "visit_activity", "couple_photos", "home_headlines", "home_events", "civic_alert", "buzz_board",
                   "guest_summary", "guest_ops", "guest_staying", "guest_messages", "guest_calendar"}:
         status, color = "", MUTED
     elif view == "flight_watch":
@@ -1498,7 +1498,7 @@ def _guest_message_briefing(draw, state, now, today, rows):
         else:
             listing = row.get("listing") or ""
         summary, action = (("CHECK YOUR AIRBNB SUPPORT INBOX", "REVIEW SUPPORT UPDATE") if support
-                           else message_brief_lines(row.get("message_brief")))
+                           else message_brief_lines(row.get("message_brief"), sent_on=scheduled))
         draw.rectangle((15, y, 497, y + 81), fill=PANEL, outline=LINE)
         scale = 2 if _width(title, 2) <= 295 else 1
         _text(draw, (24, y + 8), title, WHITE, scale, max_width=295)
@@ -1927,6 +1927,12 @@ def render_frame(state, config, size=BASE_SIZE):
     elif view == "flight_brief":
         from .flight_brief_view import render_brief
         render_brief(draw, state, config, now)
+    elif view == "buzz_board":
+        from .buzz_board import draw_buzz
+        if not draw_buzz(draw, image, state, config, now):
+            view = "home"
+            state = dict(state, view="home")
+            _home(draw, state, config, now)
     elif view in {"operating_map", "trip_weather", "airport_today", "national_radar", "airport_alerts"}:
         from .flight_context_views import render_context
         render_context(draw, image, state, config, now)

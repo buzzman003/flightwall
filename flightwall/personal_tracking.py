@@ -15,7 +15,7 @@ import urllib.error
 import urllib.parse
 
 from .flight_alerts import SOURCE, fresh_status, gate_follow_window, normalize_operating_status, operating_ident, stamp
-from .flight_watches import tracking_available
+from .flight_watches import matches_designator, tracking_available
 from .gate_checkpoint import GateCheckpoints
 from .mycrew import airport_zone
 from .personal_travel import MAX_RECORDS, _reservation, reservation_schedule
@@ -129,11 +129,7 @@ def match_personal_flight(data, flight, *, provider_id=None):
     for item in data["flights"]:
         if not isinstance(item, dict):
             continue
-        # The operating carrier may be a regional partner. Only accept a
-        # marketing number explicitly returned for this flight by the provider.
-        codeshares = item.get("codeshares_iata")
-        if (flight["number"] not in (item.get("ident"), item.get("ident_iata"), item.get("ident_icao"))
-                and not (isinstance(codeshares, list) and flight["number"] in codeshares)):
+        if not matches_designator(item, flight["number"]):
             continue
         origin, destination = item.get("origin"), item.get("destination")
         if (not isinstance(origin, dict) or not isinstance(destination, dict)

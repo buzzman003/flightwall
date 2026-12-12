@@ -77,10 +77,23 @@ def test_option_select_sends_only_pinned_identity_and_reads_actual_server_title(
     assert board.calls == [{"option": 3, "date": "2026-11-01", "generation": GENERATION,
                             "request_id": "synthetic-select"}]
     assert "Fictional board-selected curry" in speech(response)
+    assert "recipe email" not in speech(response).lower()  # Legacy board omitted mail status.
     assert "Kids are Home" in speech(response)
     assert "Anything else?" in speech(response)
     assert response["sessionAttributes"] == {}
     assert response["response"]["shouldEndSession"] is False
+
+
+def test_recipe_feedback_is_fixed_vocabulary_and_only_for_dinner(board):
+    result = board.select_dinner_option({"date": "2026-11-01", "request_id": "test-status"})
+    for untrusted in ("unknown private details", {"unexpected": "private details"}):
+        response = alexa._saved_personal_response(result | {"recipe_status": untrusted}, "dinner", {})
+        assert "private details" not in speech(response)
+        assert "recipe email" not in speech(response).lower()
+    expired = alexa._saved_personal_response(result | {"recipe_status": "expired"}, "dinner", {})
+    assert "expired before it could be sent" in speech(expired)
+    appointment = alexa._saved_personal_response(result | {"recipe_status": "queued"}, "appointment", {})
+    assert "recipe email" not in speech(appointment).lower()
 
 
 def test_uncertain_selection_retry_keeps_original_date_generation_option_and_request(board):

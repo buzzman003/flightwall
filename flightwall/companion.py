@@ -1,0 +1,268 @@
+"""Small family-only surface. Separate from Setup, MCP, Alexa and phone location."""
+from collections import deque
+from datetime import datetime, timedelta, timezone
+from http.cookies import SimpleCookie
+import hashlib
+import hmac
+import json
+import re
+import secrets
+import threading
+import time
+from urllib.parse import urlsplit
+from zoneinfo import ZoneInfo
+
+from .buzz_board import buzz_summary
+from .companion_voice import PhoneAI, MAX_PCM, PCM_RATE
+from .config import private_json
+from .onboarding import SetupError
+from .personal import dinner_meal_date
+
+TTL = 90 * 86400
+COOKIE = "FlightWallFamily"
+ASSETS = {"": ("family.html", "text/html"), "family.css": ("family.css", "text/css"),
+          "family.js": ("family.js", "text/javascript"), "recorder.js": ("recorder.js", "text/javascript")}
+PEOPLE = ("chris", "lisa")
+RESULTS = {"queued", "accepted", "unconfirmed", "expired", "unavailable"}
+
+
+def _hash(value):
+    return hashlib.sha256(value.encode("utf-8")).hexdigest()
+
+
+def _line(value, limit=160):
+    if not isinstance(value, str) or not value.strip() or not value.isprintable() or len(value) > limit:
+        raise ValueError
+    return value.strip()
+
+
+def _minutes(value, maximum):
+    if type(value) is not int or not 1 <= value <= maximum:
+        raise ValueError
+    return value
+
+
+class Companion:
+    def __init__(self, parent):
+        self.parent = parent
+        self.callbacks = parent.callbacks
+        self.path = parent.data_dir / "family-devices.json"
+        self.codes = {}
+        self.failures = deque(maxlen=12)
+        self.recent = {}
+        self.lock = threading.RLock()
+        self.ai = PhoneAI(parent.data_dir, self.callbacks.get("companion_key"))
+
+    def _devices(self):
+        if not self.path.exists():
+            return {}
+        if self.path.is_symlink() or self.path.stat().st_size > 4096:
+            raise ValueError
+        state = json.loads(self.path.read_text(encoding="utf-8"))
+        return {person: item for person, item in state.items()
+                if person in PEOPLE and 0 < item["expires"] - time.time() <= TTL}
+
+    def admin(self, data):
+        # Called only inside the existing authenticated, CSRF-checked setup POST.
+        if set(data) != {"person", "action"} or data["person"] not in PEOPLE:
+            raise SetupError("Choose a family member.")
+        person = data["person"]
+        with self.lock:
+            if data["action"] == "revoke":
+                self.codes.pop(person, None)
+                devices = self._devices()
+                devices.pop(person, None)
+                private_json(self.path, devices)
+                return {"revoked": True}
+            if data["action"] != "invite":
+                raise SetupError("Use pair or disconnect.")
+            cfg = self.parent.config_getter()
+            root = cfg.get("public_url", "").rstrip("/")
+            if cfg.get("demo") is not False or cfg.get("guest_mode") or not root.startswith("https://"):
+                raise SetupError("Use the live board with HTTPS and Guest mode off.")
+            code = "".join(secrets.choice("ABCDEFGHJKLMNPQRSTUVWXYZ23456789") for _ in range(12))
+            self.codes[person] = (_hash(code), time.monotonic() + 600)
+            self.failures.clear()
+            return {"code": code, "url": root + "/companion", "expires_in": 600}
+
+    def _pair(self, body):
+        if set(body) != {"code"} or not isinstance(body["code"], str):
+            raise ValueError
+        candidate = _hash(body["code"].replace(" ", "").replace("-", "").upper())
+        with self.lock:
+            now = time.monotonic()
+            if len(self.failures) >= self.failures.maxlen and now - self.failures[0] < 600:
+                return None
+            for person, (target, end) in self.codes.items():
+                if now < end and hmac.compare_digest(candidate, target):
+                    token = secrets.token_urlsafe(32)
+                    devices = self._devices()
+                    devices[person] = {"digest": _hash(token), "expires": int(time.time()) + TTL}
+                    private_json(self.path, devices)
+                    del self.codes[person]
+                    return token
+            self.failures.append(now)
+        return None
+
+    def _profile(self, handler):
+        cookie = SimpleCookie(handler.headers.get("Cookie", "")).get(COOKIE)
+        if not cookie or not re.fullmatch(r"[A-Za-z0-9_-]{43}", cookie.value):
+            return None
+        digest = _hash(cookie.value)
+        return next((p for p, item in self._devices().items() if hmac.compare_digest(digest, item["digest"])), None)
+
+    def _state(self, person, config, now, include_images):
+        board = self.callbacks["get_display_status"]()
+        if board.get("snapshot", {}).get("demo") is not False:
+            raise ValueError
+        ideas = board.get("dinner_options", {})
+        day = now.date()
+        options = []
+        if ideas.get("status") == "ready" and ideas.get("date") == str(day) and 5 <= now.hour < 19:
+            for choice in ideas.get("options", [])[:4]:
+                option = {k: choice.get(k) for k in ("number", "title", "minutes", "sides")}
+                if include_images:
+                    option["image"] = choice.get("image_data")
+                options.append(option)
+        meals = {}
+        if config.get("personal_enabled"):
+            for item in self.callbacks["companion_meals"]():
+                if item.get("kind") == "dinner" and not item.get("cancelled"):
+                    when = dinner_meal_date(item, config)
+                    if when in (day, day + timedelta(days=1)):
+                        meals[str(when)] = {k: item.get(k) for k in ("title", "sides", "ready_at")}
+        recipe = None
+        meal = meals.get(str(day), {})
+        selected = [o for o in ideas.get("options", []) if meal.get("title") == o.get("title")
+                    and (meal.get("sides") or "") == (o.get("sides") or "")]
+        if (len(selected) == 1 and ideas.get("date") == str(day) and ideas.get("generation")
+                and callable(self.callbacks.get("companion_recipe"))):
+            recipe = self.callbacks["companion_recipe"](selected[0]["number"], str(day), ideas["generation"])
+        focus = board.get("photo_focus")
+        if focus and datetime.fromisoformat(focus["until"]) <= now:
+            focus = None
+        return {"person": person, "today": str(day), "tomorrow": str(day + timedelta(days=1)),
+                "timezone": config["timezone"], "photos": focus, "buzz": buzz_summary(board, config, now),
+                "meals": meals, "options": options, "generation": ideas.get("generation") if options else None,
+                "recipe": recipe if recipe in RESULTS else None,
+                "ideas": ideas.get("status"), "voice": callable(self.callbacks.get("companion_key"))}
+
+    def _change(self, person, body, now):
+        if body.get("confirm") is not True or not re.fullmatch(r"[a-f0-9]{32}", str(body.get("id", ""))):
+            raise ValueError
+        request = "family-" + person + "-" + body["id"]
+        action = body.get("action")
+        fields = {k: v for k, v in body.items() if k not in ("id", "confirm", "action")}
+        args = {"request_id": request}
+        if action == "option" and set(fields) == {"option", "date", "generation"}:
+            result = self.callbacks["select_dinner_option"](args | fields)
+            status = result.get("recipe_status")
+            return {"saved": True, "recipe": status if status in RESULTS else "unconfirmed",
+                    "display": bool(result.get("display_enabled"))}
+        if action in ("dinner", "appointment"):
+            allowed = {"title", "date"} | ({"sides", "ready_time"} if action == "dinner" else {"time", "duration_minutes"})
+            if set(fields) - allowed:
+                raise ValueError
+            day = datetime.strptime(fields["date"], "%Y-%m-%d").date()
+            if not 0 <= (day - now.date()).days <= (1 if action == "dinner" else 90):
+                raise ValueError
+            args.update(fields, kind=action, title=_line(fields["title"]))
+            if action == "dinner" and day == now.date():
+                if now.strftime("%H:%M") >= self.parent.config_getter()["dinner_end"]:
+                    raise SetupError("Today’s dinner window has ended. You can choose tomorrow.")
+            result = self.callbacks["create_personal_item"](args)
+            return {"saved": True, "display": bool(result.get("display_enabled"))}
+        if action == "timer" and set(fields) == {"title", "minutes"}:
+            self.callbacks["start_timer"](args | {"label": _line(fields["title"], 40),
+                                                 "duration_seconds": _minutes(fields["minutes"], 1440) * 60})
+        elif action == "shopping" and set(fields) == {"title"}:
+            self.callbacks["add_shopping_item"](args | {"item": _line(fields["title"], 80)})
+        elif action in ("only", "more", "normal") and set(fields) == {"minutes"}:
+            duration = fields["minutes"]
+            if action == "normal":
+                until = None
+            elif action == "more" and type(duration) is int and duration == 0:
+                until = (now + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0).isoformat()
+            else:
+                until = (now.astimezone(timezone.utc) + timedelta(minutes=_minutes(duration, 240))).isoformat()
+            self.callbacks["companion_photo_focus"](action, until)
+        else:
+            raise ValueError
+        return {"saved": True}
+
+    def _audio(self, handler):
+        headers = handler.headers
+        if (headers.get("Transfer-Encoding") is not None or len(headers.get_all("Content-Length", [])) != 1
+                or headers.get("Content-Type") != "application/octet-stream"):
+            raise ValueError
+        size = int(headers["Content-Length"])
+        if not PCM_RATE // 2 <= size <= MAX_PCM or size % 2:
+            raise ValueError
+        value = handler.rfile.read(size)
+        if len(value) != size:
+            raise ValueError
+        return value
+
+    def handle(self, handler, method, path):
+        def reply(code, data, **kw):
+            self.parent._reply(handler, code, data, **kw)
+            return True
+        try:
+            origin, secure = self.parent._origin(handler)
+            if not secure or "?" in path or "#" in path:
+                return reply(403, {"error": "Use the board’s private pairing instructions and HTTPS address."})
+            endpoint = path[len("/companion"):].lstrip("/")
+            if method == "GET" and endpoint in ASSETS:
+                name, mime = ASSETS[endpoint]
+                return reply(200, (self.parent.asset_dir / name).read_bytes(), content_type=mime + "; charset=utf-8")
+            if (method != "POST" or handler.headers.get("Origin") != origin or
+                    handler.headers.get("X-Flight-Wall") != "family" or handler.headers.get("Authorization")):
+                return reply(403, {"error": "Open the companion in this browser."})
+            cookie = "; Path=/companion; Secure; HttpOnly; SameSite=Strict; Max-Age="
+            config = self.parent.config_getter()
+            now = datetime.now(ZoneInfo(config["timezone"]))
+            if endpoint != "logout" and (config.get("guest_mode") is not False or config.get("demo") is not False):
+                return reply(403, {"error": "Family controls are unavailable during Guest or Demo mode."})
+            if endpoint == "pair":
+                token = self._pair(self.parent._body(handler, 512))
+                if not token:
+                    return reply(401, {"error": "Check your code or request a new one in Setup."})
+                return reply(200, {"paired": True}, cookie=COOKIE + "=" + token + cookie + str(TTL))
+            with self.lock:
+                person = self._profile(handler)
+                if not person:
+                    return reply(401, {"error": "Pair this browser with Flight Wall."})
+                if endpoint == "logout":
+                    devices = self._devices()
+                    devices.pop(person, None)
+                    private_json(self.path, devices)
+                    return reply(200, {"paired": False}, cookie=COOKIE + "=" + cookie + "0")
+                recent = self.recent.setdefault(person, deque(maxlen=60))
+                if len(recent) == recent.maxlen and time.monotonic() - recent[0] < 60:
+                    return reply(429, {"error": "Wait a minute and try again."})
+                recent.append(time.monotonic())
+            if endpoint == "audio":
+                audio = self._audio(handler)
+                if self._profile(handler) != person:
+                    return reply(401, {"error": "Pair again."})
+                return reply(200, self.ai.run("audio", audio, now))
+            body = self.parent._body(handler, 4096)
+            if endpoint == "state" and set(body) <= {"images"}:
+                return reply(200, self._state(person, config, now, body.get("images") is True))
+            if endpoint == "interpret" and set(body) == {"text"}:
+                return reply(200, self.ai.run("text", _line(body["text"], 600), now))
+            if endpoint == "apply":
+                with self.lock:
+                    current = self.parent.config_getter()
+                    if (self._profile(handler) != person or current.get("demo") is not False
+                            or current.get("guest_mode") is not False or current["timezone"] != config["timezone"]):
+                        raise ValueError
+                    result = self._change(person, body, now)
+                return reply(200, result)
+            return reply(404, {"error": "Unsupported family action."})
+        except SetupError as exc:
+            return reply(400, {"error": str(exc)})
+        except (ValueError, KeyError, TypeError, OverflowError, RecursionError):
+            return reply(400, {"error": "Check your selection, local date and time. Refresh if the menu changed."})
+        except Exception:
+            return reply(503, {"error": "Couldn’t reach the board. Refresh before trying again."})

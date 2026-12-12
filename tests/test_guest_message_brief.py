@@ -1,5 +1,5 @@
 from contextlib import nullcontext
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import json
 from unittest.mock import Mock, patch
 
@@ -7,6 +7,7 @@ import pytest
 
 from flightwall.guest_message_brief import (
     MAX_DAILY_REQUESTS, GuestMessageSummaries, message_brief, message_brief_lines, message_facts, message_resolution,
+    operational_brief,
 )
 from flightwall.guest_operations import _latest_guest_message, _message_private_labels
 
@@ -71,6 +72,11 @@ def test_gratitude_does_not_mask_substantive_or_unclear_content(body):
      "No problem and thanks for the heads-up. Enjoy the season.", "thanks"),
     ("We canceled our reservation. Thank you.", "cancellation"),
     ("The reservation has been cancelled.", "cancellation"),
+    ("Never mind, we figured it out! Thanks!", "resolved"),
+    ("It's working now. Thank you!", "resolved"),
+    ("No reply needed.", "resolved"),
+    ("All sorted. Could you still check the sink?", None),
+    ("No reply needed, but the pool is leaking.", None),
     ("I canceled my booking. Can you confirm the refund?", None),
     ("Where can we park? No problem and thanks for the heads-up.", None),
     ("The pool is leaking. No problem and thanks for the heads-up.", None),
@@ -246,3 +252,50 @@ def test_pending_text_model_failure_retains_local_result_without_second_model_ca
     assert result == (datetime.fromisoformat(last), {"topic": "pool_leak", "action": "investigate"})
     text_summary.assert_called_once_with("The pool is leaking.", ("Guest Name",))
     topic_summary.assert_not_called()
+
+
+def test_only_explicit_guest_response_requests_get_a_deadline():
+    summary = {"summary": "Can the guest leave bags early?", "action": "reply"}
+    brief = operational_brief("Urgent! Can we leave our bags early? Please confirm before 6:15 p.m. tomorrow.", summary)
+    assert brief == summary | {"reply_by": "BEFORE 6:15 PM TOMORROW", "urgent": True}
+    assert message_brief_lines(brief, sent_on=NOW.date()) == (
+        "CAN THE GUEST LEAVE BAGS EARLY?", "URGENT / REPLY REQUESTED BEFORE 6:15 PM 11/30")
+    assert operational_brief("Not urgent. We arrive by 5 PM. I'll respond by 2 PM.", summary) == summary
+    assert operational_brief("Please reply by 2 PM. Please respond by 3 PM.", summary) == summary
+    assert operational_brief("Could you reply by noon?", summary) == summary | {"reply_by": "BY NOON"}
+    assert message_brief(summary | {"reply_by": "Call 555-5555"}) is None
+    assert message_brief(summary | {"urgent": 1}) is None
+    assert message_brief(summary | {"action": "notice", "urgent": True}) is None
+
+
+def test_explicit_guest_problem_is_not_lost_to_notice_classification():
+    identity = "00000000-0000-4000-8000-000000000008"
+    response = {"data": [{"reservation_id": identity, "sender_type": "guest", "created_at": NOW.isoformat(),
+                          "body": "The washer is broken. Please respond by 3 PM. Thanks!"}]}
+    model = Mock(return_value={"summary": "Guest sent thanks.", "action": "notice"})
+    with patch("flightwall.guest_operations._get_page", return_value=response):
+        stamp, brief = _latest_guest_message(None, "fixture", identity, NOW, NOW, None, model)
+    assert stamp == NOW
+    assert brief == {"topic": "appliance", "action": "investigate", "reply_by": "BY 3 PM"}
+    assert message_brief_lines(brief)[1] == "CHECK ISSUE / REPLY REQUESTED BY 3 PM"
+
+
+def test_summary_cache_reuses_pending_task_across_midnight_without_bypassing_gates(tmp_path):
+    config = CONFIG | {"guest_message_text_ai_enabled": True}
+    now = NOW
+    helper = GuestMessageSummaries(tmp_path, lambda: config, nullcontext, lambda: "fixture",
+                                   home_check=lambda _: True, clock=lambda: now)
+    summary = {"summary": "Guest needs 2 towels at 5 PM.", "action": "reply"}
+    body = "Could you bring 2 towels at 5pm?"
+    with patch("flightwall.guest_message_brief.request_json", return_value=_structured_response(summary)) as request:
+        assert helper.summarize_text("We will check out at 6 AM.") is None
+        request.assert_not_called()
+        assert helper.summarize_text(body) == summary
+        now += timedelta(days=1)
+        assert helper.summarize_text(body) == summary
+        config["guest_mode"] = True
+        assert helper.summarize_text(body) is None
+        config["guest_mode"] = False
+        assert helper.summarize_text("Could you bring 3 towels at 4 PM?") is None
+        assert request.call_count == 2
+        assert "towels" not in helper.path.read_text()

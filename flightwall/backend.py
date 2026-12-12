@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo
 from . import __version__
 from .calendar_client import CalendarClient, CalendarError
 from .config import ConfigStore
-from .feeds import FlightFeeds, parse_time
+from .feeds import FlightFeeds, PRICING_CHECKED, PRICING_MAX_AGE_DAYS, parse_time
 from .remote import RemoteServer
 from .render import demo_snapshot
 from .updater import UpdateManager
@@ -91,7 +91,7 @@ class Runtime:
         self._snapshot_selection = None
         self._snapshot_cache_stamp = None
         self._demo_snapshot = demo_snapshot(datetime.now(timezone.utc))
-        self.feeds = FlightFeeds(data_dir)
+        self.feeds = FlightFeeds(data_dir, nearby_view_active=self.nearby_view_is_active)
         self.weather = WeatherFeed(data_dir, self.config.get)
         self.trip_weather = TripWeatherFeed(data_dir, self.config.get)
         self.environment = FlightEnvironmentFeed(data_dir, self.config.get)
@@ -104,6 +104,7 @@ class Runtime:
         self.home_action_focus = HomeActionFocus(self.data_dir, self.config.get, self.personal._locked,
                                                 self.dinner_options._key, presence_getter=self.presence.snapshot)
         self.camera_group_count = CameraGroupCount(self.data_dir, self.config.get, self.personal._locked)
+        self._photo_focus = None
         self.commute = CommuteStore(self.data_dir)
         self.recipe_mail = RecipeMail(data_dir, self.personal._locked, enabled=self._recipe_mail_enabled)
         self.shopping_mail = ShoppingMail(data_dir, self.personal._locked, enabled=self._shopping_mail_enabled)
@@ -113,6 +114,7 @@ class Runtime:
         self.delta_travel = DeltaTravel(data_dir, self.config.get)
         self.delta_travel_lisa = DeltaTravel(data_dir, self.config.get, person="lisa")
         self.airline_mail = AirlineMail(data_dir, self.config.get)
+        self.breeze_mail = AirlineMail(data_dir, self.config.get, person="chris")
         self.shopping_list = ShoppingListStore(data_dir)
         self.shopping_alerts = ShoppingAlerts(data_dir, self.config.get, list_source=self.shopping_list)
         self.household = HouseholdCalendars(data_dir, self.config.get)
@@ -246,6 +248,8 @@ class Runtime:
             if not flight or not live or live.get("flight_id") != flight.get("id"):
                 live = None
             tv_config = self.config.public() | {name: config.get(name) is True for name in TV_PERMISSIONS}
+            for name in ("camera_group_count_enabled", "camera_activity_enabled"):
+                tv_config[name] = config.get(name) is True
             tv_config["home_actions_enabled"] = config.get("home_actions_enabled") is True
             tv_config["home_action_focus_enabled"] = config.get("home_action_focus_enabled") is True
             status = {"version": __version__, "snapshot": snapshot, "config": tv_config,
@@ -256,6 +260,9 @@ class Runtime:
                     "updater": copy.deepcopy(self.updater_status), "last_live_error": self.feeds.error,
                     "last_error": self.last_error,
                     "personal_items": personal_items, "personal_error": personal_error}
+        if (self._photo_focus and config.get("guest_mode") is False and snapshot.get("demo") is False
+                and config.get("demo") is False):
+            status["photo_focus"] = self._photo_focus
         status["operating_status"] = operating_status
         status["operating_flight"] = operating
         status["operating_live"] = copy.deepcopy(operating_live)
@@ -497,6 +504,9 @@ class Runtime:
     def status(self, now=None):
         """Maintenance/MCP never receives Lisa's private cards or mailbox data."""
         status = self.display_status(now)
+        status.pop("photo_focus", None)
+        for name in ("camera_activity_enabled", "camera_group_count_enabled"):
+            status["config"].pop(name, None)
         status.pop("chris_agenda", None)
         status.pop("visit_activity", None)
         status.pop("home_briefing", None)
@@ -549,8 +559,11 @@ class Runtime:
                 "delta_travel": self.delta_travel.status(),
                 "delta_travel_lisa": self.delta_travel_lisa.status(),
                 "airline_mail": self.airline_mail.status(),
-                "nearby_route_diagnostics": {**self.feeds.nearby_route_diagnostics(),
-                                             "viewer_active": self.nearby_view_is_active()},
+                "breeze_mail": self.breeze_mail.status(),
+                "nearby_route_diagnostics": {
+                    **self.feeds.nearby_route_diagnostics(), "viewer_active": self.nearby_view_is_active(),
+                    "pricing_valid_through": (PRICING_CHECKED + timedelta(days=PRICING_MAX_AGE_DAYS)).isoformat(),
+                },
                 "kids": household["kids"], "presence": self.presence.snapshot(),
                 "presence_attempts": self.presence.latest_attempts(),
                 "messages": {person: {key: value for key, value in self.messages.status(person).items() if key != "items"}
@@ -576,6 +589,10 @@ class Runtime:
             except (ValueError, OSError):
                 pass
         return result
+
+    def set_photo_focus(self, mode, until):
+        with self.lock:
+            self._photo_focus = {"mode": mode, "until": until} if mode != "normal" else None
 
     def get_timers(self):
         return {"timers": self.timers.list_timers()}
@@ -650,14 +667,25 @@ class Runtime:
         return voice_summary(self.home_briefing.snapshot(now, config), now.astimezone(ZoneInfo(config["timezone"])).date())
 
     def select_dinner_option(self, payload):
+        from functools import partial
         from .card_preferences import card_enabled
-        def queue(option, day, generation):
+
+        recipe_status = None
+
+        def queue(option, day, generation, *, create=True):
+            nonlocal recipe_status
+            recipe_status = "unavailable" if create else "unconfirmed"
             try:
                 if self._recipe_mail_enabled():
-                    self.recipe_mail.queue(option, day, generation)
-            except (OSError, ValueError, TypeError, KeyError, PersonalError):
+                    status = self.recipe_mail.queue(option, day, generation, create=create)
+                    if status in ("queued", "accepted", "unconfirmed", "expired"):
+                        recipe_status = status
+            except (OSError, ValueError, TypeError, KeyError, OverflowError, RecursionError, PersonalError):
                 pass  # A mail setup or queue error must never undo the saved meal.
-        result = self.dinner_options.select(payload, on_selected=queue)
+
+        result = self.dinner_options.select(payload, on_selected=queue, on_replay=partial(queue, create=False))
+        if recipe_status is not None:
+            result["recipe_status"] = recipe_status
         config = self.config.get()
         result["display_enabled"] = (config["personal_enabled"]
                                      and card_enabled("personal", config, result.get("item")))
@@ -851,11 +879,16 @@ class Runtime:
                     self.delta_travel_lisa.sync()
                 except Exception:
                     pass  # Lisa's separately consented mailbox has its own error state.
-            if not self.stop_event.is_set() and config.get("lisa_airline_mail_enabled"):
-                try:
-                    self.airline_mail.sync()
-                except Exception:
-                    pass  # Reservation refresh is independent of inbox previews.
+            # One worker per profile, even when the older Breeze-only option
+            # remains selected alongside the broader reservation scope.
+            for enabled, feed in ((config.get("lisa_airline_mail_enabled"), self.airline_mail),
+                                  (config.get("chris_airline_mail_enabled") or config.get("chris_breeze_mail_enabled"),
+                                   self.breeze_mail)):
+                if not self.stop_event.is_set() and enabled:
+                    try:
+                        feed.sync()
+                    except Exception:
+                        pass  # Keep each opt-in independent of the other mailbox.
             if config["messages_enabled"]:
                 for person in ("chris", "lisa"):
                     if not self.stop_event.is_set() and config[f"{person}_gmail_enabled"]:
@@ -1000,6 +1033,10 @@ class Runtime:
             "remove_shopping_item": lambda payload: self._shopping_edit("remove", payload),
             "clear_shopping_list": self.clear_shopping_list, "show_shopping_list": self.show_shopping_list,
             "get_display_status": self.display_status,
+            "companion_photo_focus": self.set_photo_focus,
+            "companion_key": self.dinner_options._key,
+            "companion_meals": self.personal.list_items,
+            "companion_recipe": self.recipe_mail.selection_status,
             "update_presence": self.update_presence,
             "receive_notification": self.receive_notification,
             "setup_get": self.setup_get, "setup_save": self.setup_save,

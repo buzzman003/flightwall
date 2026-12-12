@@ -97,18 +97,32 @@ class RecipeMail:
         except (OSError, ValueError, TypeError, KeyError, OverflowError):
             return {"configured": True, "status": "outbox_unavailable"}
 
-    def queue(self, option, day, generation):
-        """Reserve one message per recipe/day/recipient; no I/O to mail here."""
+    def selection_status(self, number, day, generation):
+        """Only expose the decision for this exact selection, never the message."""
+        try:
+            binding = self._binding(self._config())
+            key = hashlib.sha256(f"{day}|{generation}|{number}|{binding}".encode()).hexdigest()
+            with self.lock():
+                rows, _ = self._rows(datetime.now(timezone.utc))
+                return rows.get(key, {}).get("status")
+        except (OSError, ValueError, TypeError, KeyError, OverflowError):
+            return None
+
+    def queue(self, option, day, generation, *, create=True):
+        """Report the existing reservation on a replay, without creating or resending mail."""
         settings = self._config()
         binding = self._binding(settings)
         key = hashlib.sha256(f"{day}|{generation}|{option['number']}|{binding}".encode()).hexdigest()
         now = datetime.now(timezone.utc)
         with self.lock():
             rows, cleaned = self._rows(now)
-            if key in rows or len(rows) >= _MAX_ROWS:
+            if key in rows or not create or len(rows) >= _MAX_ROWS:
                 if cleaned:
                     private_json(self.outbox, rows)
-                return
+                if key in rows:
+                    status = rows[key].get("status")
+                    return status if status in ("queued", "accepted", "expired", "unconfirmed") else "unconfirmed"
+                return "full" if create else "unconfirmed"
             lines = [option['title'], f"Serves {option['servings']} · about {option['minutes']} minutes"]
             if option.get('sides'):
                 lines.append('Sides: ' + option['sides'])
@@ -120,6 +134,7 @@ class RecipeMail:
             rows[key] = {"binding": binding, "created_at": now.isoformat(), "status": "queued",
                          "subject": "Flight Wall recipe: " + option['title'], "body": body}
             private_json(self.outbox, rows)
+            return "queued"
 
     def poll(self):
         """Retry connection failures; reserve immediately before submitting a message."""

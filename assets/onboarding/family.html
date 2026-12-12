@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#08121f"><meta name="apple-mobile-web-app-capable" content="yes">
+<title>Flight Wall · Family</title><link rel="stylesheet" href="/companion/family.css"><script defer src="/companion/family.js"></script></head>
+<body><main>
+<header><span class="brand"><svg viewBox="0 0 48 48" fill="currentColor" aria-hidden="true"><path d="M22 4q2-6 4 0l1 14 17 12v4l-17-5-1 10 6 5v2l-8-2-8 2v-2l6-5-1-10-17 5v-4l17-12z"/></svg>Flight Wall</span><span id="who">Family</span></header>
+<div id="notice" role="status" aria-live="polite"></div>
+<section id="pair" hidden>
+<p class="tag">Family access</p><h1>Connect your phone</h1>
+<p>On the setup page, open Helpful connections → Family phone companion. Choose your name and create a pairing code.</p>
+<form id="connect"><label>One-time code<input id="code" placeholder="XXXX XXXX XXXX" maxlength="16" autocomplete="one-time-code" autocapitalize="characters" required></label><button class="primary">Pair this browser</button></form>
+<p class="hint">This private browser stays paired for up to 90 days. Use only on a phone you trust.</p></section>
+<div id="home" hidden>
+<section class="flight" id="buzz">
+<div class="row"><p class="tag">Where’s Buzz?</p><button class="link" id="refresh">Refresh ↻</button></div>
+<h1 id="route"></h1><div id="flightDetails"></div></section>
+<section><h2>What do you need?</h2>
+<div class="row request"><textarea rows="2" id="words" maxlength="600" aria-label="Family request" placeholder="Kennedy has gymnastics tomorrow at 4 PM"></textarea>
+<button type="button" id="mic" aria-label="Start microphone"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10v1a7 7 0 0 0 14 0v-1M12 18v4M8 22h8"/></svg></button></div>
+<div class="row"><span class="hint" id="record">Tap to speak · 20 s max</span><button id="understand">Preview request</button></div>
+<details><summary>How voice works</summary><p class="hint">Tap the microphone once to record, again to stop and transcribe. OpenAI receives this audio. Preview request sends your text to OpenAI to fill a draft. Nothing is saved to the board until you confirm. Quick controls skip transcription and interpretation. Up to 24 AI requests daily across both phones.</p></details>
+<div class="grid quick">
+<button data-act="appointment">＋ Appointment</button><button data-act="timer">◷ Timer</button>
+<button data-act="shopping">＋ Shopping item</button><button data-act="dinner">＋ Custom dinner</button>
+</div></section>
+<section><p class="tag">Family table</p><h2>What’s for dinner?</h2>
+<div id="meals"></div><div class="grid" id="ideas"></div><p class="hint" id="choices"></p>
+<button class="wide" data-act="dinner">Set our own dinner</button></section>
+<section><p class="tag">On the TV</p><h2>Family photos</h2><p id="focus"></p>
+<div class="grid"><button data-act="only">Only photos · 2 hr</button><button data-act="more">More photos today</button></div>
+<button class="wide" data-act="normal">Resume usual rotation</button>
+<p class="hint">Uses the existing album when photos are allowed. Timers and the shopping ticker stay on screen.</p></section>
+<footer><span id="zone"></span><button class="link" id="logout">Disconnect phone</button></footer></div>
+<dialog id="editor"><form id="confirm">
+<p class="tag" id="preview">Review change</p><h2 id="heading"></h2><p id="sub"></p>
+<label id="titleLabel"><span id="what">Title</span><input id="title" maxlength="160"></label>
+<label id="sidesLabel">Sides (optional)<input id="sides" maxlength="120"></label>
+<label id="dateLabel">Day<input type="date" id="day"></label>
+<label id="clockLabel"><span id="when">Time</span><input id="clock" type="time"></label>
+<label id="minutesLabel">Minutes<input id="minutes" type="number" inputmode="numeric" min="1" max="1440"></label>
+<p id="explain" class="hint"></p><p id="issue" role="alert"></p>
+<div class="row"><button type="button" id="close">Cancel</button><button id="apply" class="primary">Send to TV</button></div></form></dialog>
+</main></body></html>

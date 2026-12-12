@@ -20,6 +20,19 @@ def test_ffmpeg_can_read_only_the_opened_descriptor_and_produces_bounded_muted_f
     assert "-an" in args and args[-1] == "pipe:1"
 
 
+def test_reel_excerpt_seeks_the_same_descriptor_with_a_short_bound():
+    args = highlight_player._decoder_args(17, 43123)
+    assert args[args.index("-fd") + 1] == "17"
+    assert args.index("-ss") < args.index("-i")
+    assert args[args.index("-ss") + 1] == "43.123"
+    assert args[args.index("-i") + 1] == "fd:"
+    assert args[args.index("-t") + 1] == "8"
+    assert "-an" in args and args[-1] == "pipe:1"
+    for value in (-1, True, 112001, "5000"):
+        with pytest.raises(ValueError):
+            highlight_player._decoder_args(17, value)
+
+
 @pytest.mark.parametrize("original", (None, "/host/lib"))
 def test_frozen_player_passes_system_library_path_to_ffmpeg(monkeypatch, original):
     monkeypatch.setattr(highlight_player.sys, "frozen", True, raising=False)

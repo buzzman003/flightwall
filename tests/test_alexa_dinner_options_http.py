@@ -1,4 +1,5 @@
 """Synthetic spoken selection crosses the real dedicated-voice HTTP route."""
+from copy import deepcopy
 from datetime import datetime, timezone
 import json
 import socket
@@ -6,6 +7,8 @@ from unittest.mock import MagicMock, patch
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
 from urllib.request import ProxyHandler, Request, build_opener
+
+import pytest
 
 from flightwall.backend import Runtime
 from flightwall.config import ConfigStore, private_json
@@ -78,10 +81,12 @@ def test_selection_maps_actual_daily_option_and_voice_context_never_exposes_reci
                                         "intent": {"name": "SelectDinnerOptionIntent", "slots": {"OptionNumber": {"value": "3"}}}}}
                 response = alexa.lambda_handler(envelope, None)
                 assert "Saved Fictional choice 3" in response["response"]["outputSpeech"]["text"]
+                assert "Recipe email queued." in response["response"]["outputSpeech"]["text"]
                 assert writes == [("/api/v1/dinner-options/select", {"option": 3, "date": "2026-11-01",
                                   "generation": GENERATION, "request_id": "fictional-choice-request"})]
                 replay = alexa.lambda_handler(envelope, None)
                 assert "Already saved" in replay["response"]["outputSpeech"]["text"]
+                assert "Recipe email queued." in replay["response"]["outputSpeech"]["text"]
                 items = runtime.personal.list_items(NOW)
                 assert len(items) == 1 and items[0]["title"] == rows[2]["title"]
                 assert items[0]["sides"] == rows[2]["sides"]
@@ -96,6 +101,9 @@ def test_selection_maps_actual_daily_option_and_voice_context_never_exposes_reci
                 assert rows[2]["ingredients"][0] in message.get_content()
                 assert rows[2]["steps"][0] in message.get_content()
                 assert runtime.recipe_mail.status()["recent"]["accepted"] == 1
+                accepted = alexa.lambda_handler(envelope, None)
+                assert "Gmail already accepted" in accepted["response"]["outputSpeech"]["text"]
+                assert "synthetic-recipient" not in json.dumps(accepted)
 
                 # Arbitrary caller labels and wrong-generation selections must
                 # not replace the actual board-bound meal through this route.
@@ -112,6 +120,36 @@ def test_selection_maps_actual_daily_option_and_voice_context_never_exposes_reci
                         assert error.code == 400
                         error.close()
                 assert runtime.personal.list_items(NOW) == items
+
+                def select(number, request_id):
+                    request = deepcopy(envelope)
+                    request["request"]["requestId"] = request_id
+                    request["request"]["intent"]["slots"]["OptionNumber"]["value"] = str(number)
+                    reply = alexa.lambda_handler(request, None)
+                    speech = reply["response"]["outputSpeech"]["text"]
+                    assert rows[number - 1]["title"] in speech
+                    assert "synthetic-recipient" not in json.dumps(reply)
+                    return speech
+
+                # Even if the meal saves and the disk write fails, a replay cannot
+                # initiate a previously unconfirmed delivery.
+                with patch("flightwall.recipe_mail.private_json", side_effect=OSError("private test details")):
+                    failed = select(1, "write-failure")
+                    assert "couldn't queue" in failed and "private test details" not in failed
+                assert "can't confirm" in select(1, "write-failure")
+                assert runtime.personal.list_items(NOW)[0]["title"] == rows[0]["title"]
+                assert runtime.recipe_mail.status()["recent"]["queued"] == 0
+                with patch("flightwall.recipe_mail._MAX_ROWS", 1):
+                    assert "couldn't queue" in select(2, "full-outbox")
+                assert runtime.personal.list_items(NOW)[0]["title"] == rows[1]["title"]
+                assert "Recipe email queued." in select(4, "uncertain-smtp")
+                smtp.send_message.side_effect = OSError("synthetic SMTP disconnect")
+                with pytest.raises(OSError):
+                    runtime.recipe_mail.poll()
+                assert "can't confirm" in select(4, "uncertain-smtp")
+                assert "can't confirm" in select(4, "new-utterance-same-option")
+                assert runtime.recipe_mail.status()["recent"]["unconfirmed"] == 1
+                assert smtp.send_message.call_count == 2
                 paid_provider.assert_not_called()
         finally:
             runtime.stop()

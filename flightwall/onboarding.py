@@ -19,7 +19,7 @@ import time
 from urllib.parse import parse_qs, urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
-from .config import private_json
+from .config import private_json, validate
 from .agenda_google_tasks import TasksClient
 
 WIZARD_SETTINGS = frozenset({
@@ -31,6 +31,7 @@ WIZARD_SETTINGS = frozenset({
     "home_radius_m", "home_latitude", "home_longitude", "chris_phone_type", "lisa_phone_type",
     "messages_enabled", "chris_gmail_enabled", "lisa_gmail_enabled", "chris_lawyer_senders",
     "delta_travel_enabled", "delta_travel_owner_names", "delta_travel_lisa_names",
+    "chris_breeze_mail_enabled", "chris_airline_mail_enabled",
     "delta_travel_lisa_mail_enabled", "lisa_flight_tracking_enabled",
     "lisa_airline_mail_enabled", "lisa_ticket_pdfs_enabled",
     "vps_leave_plan_enabled", "vps_leave_drive_minutes", "vps_leave_parking_minutes",
@@ -40,7 +41,7 @@ WIZARD_SETTINGS = frozenset({
     "lisa_notifications_enabled", "chris_notification_apps", "lisa_notification_apps",
     "lisa_private_enabled", "health_enabled", "health_query", "inspiration_enabled",
     "inspiration_topics", "inspiration_sources", "guest_mode", "openai_enabled", "openai_model",
-    "brief_focus_enabled", "home_action_focus_enabled", "camera_group_count_enabled", "card_seconds",
+    "brief_focus_enabled", "home_action_focus_enabled", "camera_group_count_enabled", "camera_activity_enabled", "card_seconds",
     "hotel_details_enabled",
     "display_scale_mode", "display_fill_enabled", "timers_enabled", "custody_outlook_enabled", "custody_outlook_days", "flight_preview_days",
     "local_visits_enabled", "shopping_ticker_enabled", "shopping_ticker_visible", "shopping_ticker_paged",
@@ -120,6 +121,8 @@ class OnboardingRouter:
         self.lock = threading.RLock()
         self.asset_dir = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parents[1])) / "assets" / "onboarding"
         self.phone_invites = None
+        from .companion import Companion
+        self.companion = Companion(self)
 
     def _invites(self):
         with self.lock:
@@ -279,8 +282,12 @@ class OnboardingRouter:
         lisa_imports = ("delta_travel_lisa_mail_enabled", "lisa_airline_mail_enabled", "lisa_ticket_pdfs_enabled")
         enabling = [key for key in lisa_imports if patch.get(key) is True]
         current = self.config_getter()
-        aliases_changed = ("delta_travel_lisa_names" in patch
-                           and patch["delta_travel_lisa_names"] != current.get("delta_travel_lisa_names"))
+        # JS serializes a list of spellings more compactly than the config
+        # store. Saving Chris's choices must not count as editing Lisa's list.
+        aliases = "delta_travel_lisa_names"
+        if aliases in patch and validate(aliases, patch[aliases]) == current.get(aliases):
+            patch.pop(aliases)
+        aliases_changed = aliases in patch
         lisa_travel = (bool(enabling) or aliases_changed and
                        (body.get("consenting_person") == "lisa" or any(current.get(key) for key in lisa_imports)))
         if lisa_travel:
@@ -290,12 +297,17 @@ class OnboardingRouter:
             self._record_consent("lisa", "airline-travel" if "lisa_airline_mail_enabled" in enabling else "delta-travel")
             if "lisa_ticket_pdfs_enabled" in enabling:
                 self._record_consent("lisa", "ticket-pdfs")
-        if (patch.get("delta_travel_enabled") is True or "delta_travel_owner_names" in patch
+        chris_imports = {"chris_breeze_mail_enabled": "breeze-travel",
+                         "chris_airline_mail_enabled": "airline-travel",
+                         "delta_travel_enabled": "delta-travel"}
+        scopes = [scope for key, scope in chris_imports.items() if patch.get(key) is True]
+        if (scopes or "delta_travel_owner_names" in patch
                 or aliases_changed and not lisa_travel):
             self._consent(body, "chris")
-            if patch.get("delta_travel_enabled") is True and not self._saved_authorization("chris", "gmail"):
-                raise SetupError("Connect Chris's read-only Gmail before enabling Delta booking imports.")
-            self._record_consent("chris", "delta-travel")
+            if scopes and not self._saved_authorization("chris", "gmail"):
+                raise SetupError("Connect Chris's read-only Gmail before enabling booking imports.")
+            for scope in scopes or ["delta-travel"]:
+                self._record_consent("chris", scope)
         if patch.get("lisa_flight_tracking_enabled") is True:
             self._consent(body, "lisa")
             self._record_consent("lisa", "personal-flight-tracking")
@@ -311,6 +323,13 @@ class OnboardingRouter:
         if patch.get("camera_group_count_enabled") is True:
             self._consent(body, "chris")
             self._record_consent("chris", "camera-group-count")
+        if patch.get("camera_activity_enabled") is True:
+            self._consent(body, "chris")
+            if not patch.get("camera_group_count_enabled", self.config_getter().get("camera_group_count_enabled")):
+                raise SetupError("Enable anonymous headcounts to include activity labels.")
+            self._record_consent("chris", "camera-activity")
+        if patch.get("camera_group_count_enabled") is False:
+            patch["camera_activity_enabled"] = False
         for person in PEOPLE:
             private_fields = {person + "_gmail_enabled", person + "_notifications_enabled"}
             selection_fields = ({"chris_lawyer_senders", "chris_lawyer_domains", "chris_notification_apps"}
@@ -352,7 +371,8 @@ class OnboardingRouter:
         callback = self.callbacks.get("setup_save")
         if callback is None:
             raise SetupError("Setup saving is not available in this build.")
-        callback(patch)
+        if patch:
+            callback(patch)
         self.callbacks.get("setup_refresh", lambda: None)()
         return {"saved": True}
 
@@ -472,6 +492,8 @@ class OnboardingRouter:
 
     def handle(self, handler, method, path):
         parsed = urlsplit(path)
+        if parsed.path == "/companion" or parsed.path.startswith("/companion/"):
+            return self.companion.handle(handler, method, path)
         if parsed.path.casefold() != "/setup" and not parsed.path.startswith("/setup/"):
             return False
         try:
@@ -544,6 +566,8 @@ class OnboardingRouter:
                     return True
                 if route == "/setup/settings":
                     result = self._save_settings(body)
+                elif route == "/setup/companion":
+                    result = self.companion.admin(body)
                 elif route == "/setup/chris-tasks":
                     self._consent(body, "chris")
                     action = body.get("action")

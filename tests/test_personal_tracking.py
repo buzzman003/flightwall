@@ -103,6 +103,27 @@ def test_no_optin_or_hidden_private_display_never_polls_or_publishes(tmp_path, c
     assert fresh_personal_tracking([tracking_row()], CONFIG | changes, NOW) == []
 
 
+def test_chris_breeze_listing_uses_existing_household_tracking_and_exact_flight(tmp_path):
+    trip = record(traveler="chris", number="MX123", source="airline_email",
+                  origin="PNS", destination="FLL", status="listed")
+    flight_data = provider(ident="MXY123", ident_iata="MX123", fa_flight_id="MXY123-test",
+                           origin={"code_iata": "PNS"}, destination={"code_iata": "FLL"})
+    later = NOW + timedelta(seconds=120)
+    tracker, request = setup(tmp_path, [data(flight_data), position(later) | {"fa_flight_id": "MXY123-test"}])
+    tracker.poll(CONFIG, [trip], NOW, 0)
+    request.assert_not_called()
+    config = CONFIG | {"flightaware_household_gate_tracking_enabled": True}
+    tracker.poll(config, [trip], NOW, 0)
+    assert request.call_args.args[0].startswith("/flights/MX123?")
+    tracker.poll(config, [trip], later, 120)
+    assert request.call_args.args[0] == "/flights/MXY123-test/position"
+    current, = tracker.snapshot(config, [trip], later)
+    assert current["status"] == "tracking" and current["reservation_status"] == "listed"
+    assert current["traveler"] == "chris"
+    assert tracker.snapshot(config, [dict(trip, status="cancelled")], later) == []
+    assert tracker.snapshot(config | {"guest_mode": True}, [trip], later) == []
+
+
 def test_missing_key_distant_flights_and_phone_states_do_not_trigger_paid_lookups(tmp_path):
     tracker, request = setup(tmp_path)
     for days in (1, 14):
@@ -448,6 +469,50 @@ def test_two_household_bookings_share_each_paid_request_and_keep_distinct_travel
         assert row["provider"]["flight_id"] == row["live"]["flight_id"] == row["id"]
     mine, = tracker.snapshot(GATE | {"lisa_flight_tracking_enabled": False}, legs, later)
     assert mine["traveler"] == "chris"
+
+
+@pytest.mark.parametrize(("carrier", "operator", "origin", "destination"),
+                         [("G4", "AAY", "BLV", "VPS"), ("MX", "MXY", "PNS", "FLL"),
+                          ("B6", "JBU", "JFK", "FLL")])
+def test_icao_only_response_for_shared_household_booking(tmp_path, carrier, operator, origin, destination):
+    number = carrier + "1234"
+    trips = [record(traveler=person, number=number, origin=origin, destination=destination,
+                    source="airline_email", status="listed" if carrier != "B6" else "confirmed")
+             for person in ("chris", "lisa")]
+    ident = operator + "1234"
+    item = provider(ident=ident, ident_icao=ident, ident_iata=None, fa_flight_id=ident + "-test",
+                    origin={"code_iata": origin}, destination={"code_iata": destination})
+    if carrier == "B6":
+        item.update(operator_iata=carrier, operator_icao=operator, flight_number="1234")
+    later = NOW + timedelta(seconds=120)
+    tracker, lookup = setup(tmp_path, [data(item), position(later) | {"fa_flight_id": ident + "-test"}])
+    tracker.poll(GATE, trips, NOW, 0)
+    assert lookup.call_count == 1
+    assert lookup.call_args.args[0].startswith("/flights/" + number + "?")
+    tracker.poll(GATE, trips, NOW + timedelta(seconds=119), 119)
+    assert lookup.call_count == 1
+    tracker.poll(GATE, trips, later, 120)
+    assert lookup.call_count == 2
+    assert lookup.call_args.args[0] == "/flights/" + ident + "-test/position"
+    rows = tracker.snapshot(GATE, trips, later)
+    assert {row["traveler"] for row in rows} == {"lisa", "chris"}
+    assert all(row["ident"] == number and row["reservation_status"] == trips[0]["status"]
+               and row["live"]["flight_id"] == row["id"] for row in rows)
+    assert tracker.snapshot(GATE | {"guest_mode": True}, trips, later) == []
+    assert tracker.snapshot(GATE, [dict(x, status="cancelled") for x in trips], later) == []
+
+
+def test_icao_alias_cannot_waive_identity_route_clock_or_ambiguity_checks():
+    trip = flight(number="G41234", source="airline_email", status="confirmed", origin="BLV", destination="VPS")
+    item = provider(ident="AAY1234", ident_icao=None, ident_iata=None, origin={"code_iata": "BLV"},
+                    destination={"code_iata": "VPS"}, fa_flight_id="AAY1234-test")
+    assert match_personal_flight(data(item), trip)[0] == "matched"
+    for changes in ({"ident_iata": "G91234"}, {"ident_icao": "MXY1234"}, {"ident": "AAY123"},
+                    {"operator_iata": "MX"}, {"operator_icao": "MXY"}, {"flight_number": "123"},
+                    {"origin": {"code_iata": "STL"}}, {"destination": {"code_iata": "PNS"}},
+                    {"scheduled_out": (NOW - timedelta(minutes=29)).isoformat()}):
+        assert match_personal_flight(data(item | changes), trip) == ("not_found", None)
+    assert match_personal_flight(data(item, item | {"fa_flight_id": "other"}), trip) == ("ambiguous", None)
 
 
 def test_gate_follow_keeps_original_flight_through_provider_timetable_revisions():

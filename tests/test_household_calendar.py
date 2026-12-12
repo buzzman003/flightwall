@@ -9,11 +9,14 @@ import stat
 import tempfile
 import unittest
 from unittest.mock import patch
+from zoneinfo import ZoneInfo
 
 from flightwall.calendar_client import CalendarClient, CalendarError, SCOPES
 from flightwall.config import private_json
-from flightwall.household_calendar import HouseholdCalendars, kids_snapshot, parse_kids_activities, parse_kids_events, parse_labelled_layovers
+from flightwall.household_calendar import (HouseholdCalendars, _brief_gap_days, kids_snapshot, parse_kids_activities,
+                                          parse_kids_events, parse_labelled_layovers)
 from flightwall.household_policy import pending_dinner
+from flightwall.outlook import planned_buzz_days
 
 
 UTC = timezone.utc
@@ -503,6 +506,45 @@ class HouseholdManagerTests(unittest.TestCase):
             self.assertEqual(stat.S_IMODE(self.manager.path.stat().st_mode), 0o600)
             self.assertEqual(stat.S_IMODE((self.root / "accounts").stat().st_mode), 0o700)
 
+    def test_exact_timed_brief_fills_only_confirmed_layover_in_ten_day_plan(self):
+        self.config.update(flight_preview_days=7, hotel_details_enabled=False, brief_leave_times_enabled=False)
+        legs = [
+            event("101: ATL-DTW(2130-2345)", "2026-10-29T01:30:00Z", "2026-10-29T03:45:00Z"),
+            event("Report: 0510L", "2026-10-30T09:10:00Z", "2026-10-30T13:30:00Z"),
+            event("102: DTW-ATL(0610-0815)", "2026-10-30T10:10:00Z", "2026-10-30T12:15:00Z"),
+            event("103: ATL-LAX", "2026-10-31T15:00:00Z", "2026-10-31T20:00:00Z"),
+        ]
+        stop = event("✈️ Buzz Flight Brief — DTW / PRIVATE-PLACE (Oct 28–30) · INITIAL",
+                     "2026-10-28T23:45:00-04:00", "2026-10-30T05:10:00-04:00",
+                     id="PRIVATE-STOP", description="PRIVATE-NOTE")
+        brief = [stop]
+
+        def source(client, path, params):
+            self.assertNotIn("description", params["fields"])
+            if "family" in path:
+                return self.api(client, path, params)
+            return {"timeZone": "America/New_York", "items": brief if "flight-secondary" in path else legs}
+
+        with patch.object(CalendarClient, "_api", autospec=True, side_effect=source):
+            snapshot = self.manager.sync()["flight_snapshot"]
+            self.assertEqual(set(planned_buzz_days(snapshot, self.config, NOW)),
+                             {f"2026-10-{day}" for day in (28, 29, 30, 31)})
+            self.assertEqual(snapshot["trip_days"], [{"start_date": "2026-10-29", "end_date": "2026-10-30"}])
+            self.assertEqual(snapshot["layovers"], [])
+            self.assertEqual(len(snapshot["flights"]), 3)
+            self.assertNotIn("PRIVATE-", self.manager.path.read_text())
+            self.assertNotIn("PRIVATE-", json.dumps(snapshot))
+            self.assertEqual(self.manager.status()["flight_snapshot"]["trip_days"], snapshot["trip_days"])
+            for key in ("calendar_id", "secondary_calendar_id", "timezone"):
+                previous = self.config[key]
+                self.config[key] = "UTC" if key == "timezone" else "replaced"
+                self.assertFalse(self.manager.status()["flight_snapshot"].get("trip_days"))
+                self.config[key] = previous
+            brief.append({"id": stop["id"], "status": "cancelled"})
+            cleared = self.manager.sync()["flight_snapshot"]
+            self.assertEqual(set(planned_buzz_days(cleared, self.config, NOW)),
+                             {f"2026-10-{day}" for day in (28, 30, 31)})
+
     def test_family_agenda_caches_only_approved_today_and_tomorrow_activities(self):
         private_json(self.manager.agenda_path, {"children": ["Rory"], "activities": {"Soccer": ["futsal"]}})
 
@@ -868,6 +910,26 @@ class HouseholdManagerTests(unittest.TestCase):
                 snapshot = self.manager.status()["flight_snapshot"]
                 self.assertEqual(len(snapshot["flights"]), 2)
                 self.assertNotIn("leave_at", snapshot["flights"][1])
+
+
+def test_brief_gap_requires_matching_station_dates_and_adjacent_duties():
+    zone = ZoneInfo("America/Chicago")
+    inbound = {"origin": "ATL", "destination": "DTW", "end": "2026-11-01T03:30:00Z"}
+    outbound = {"origin": "DTW", "destination": "ATL", "report": "2026-11-02T11:00:00Z", "start": "2026-11-02T12:00:00Z"}
+    stop = event("✈ Buzz Flight Brief — DTW / Sample (Oct 31–Nov 2) · INITIAL",
+                 inbound["end"], outbound["report"])
+    assert _brief_gap_days([stop], [inbound, outbound], zone) == [
+        {"start_date": "2026-11-01", "end_date": "2026-11-02"}]
+    for title in ("Maintenance", stop["summary"].replace("DTW", "ORD"),
+                  stop["summary"].replace("Oct 31", "Oct 30"), stop["summary"] + " [inactive]"):
+        assert not _brief_gap_days([dict(stop, summary=title)], [inbound, outbound], zone)
+    intervening = {"origin": "DTW", "destination": "ORD", "end": "2026-11-01T23:00:00Z"}
+    for flights in ([inbound], [outbound], [inbound, intervening, outbound],
+                    [inbound, inbound, outbound], [inbound, outbound, outbound],
+                    [dict(inbound, end="2026-11-01T03:31:00Z"), outbound],
+                    [inbound, dict(outbound, report="2026-11-02T11:01:00Z")],
+                    [inbound, dict(outbound, deadhead=True)], [inbound, dict(outbound, report=None)]):
+        assert not _brief_gap_days([stop], flights, zone)
 
 
 class LabelledHotelTests(unittest.TestCase):

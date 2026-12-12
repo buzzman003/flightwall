@@ -23,6 +23,7 @@ MAX_CLIP_BYTES = 96 * 1024 * 1024
 FRAME_SIZE = (1280, 720)
 FPS = 24
 PLAY_SECONDS = 120
+EXCERPT_SECONDS = 8
 FRAME_BYTES = FRAME_SIZE[0] * FRAME_SIZE[1] * 3
 
 
@@ -62,15 +63,22 @@ def _decoder_available():
         return False
 
 
-def _decoder_args(fd):
+def _decoder_args(fd, excerpt_start_ms=None):
     width, height = FRAME_SIZE
+    seek = []
+    length = PLAY_SECONDS
+    if excerpt_start_ms is not None:
+        if type(excerpt_start_ms) is not int or not 0 <= excerpt_start_ms <= (PLAY_SECONDS - EXCERPT_SECONDS) * 1000:
+            raise ValueError("Invalid excerpt position")
+        seek = ["-ss", f"{excerpt_start_ms / 1000:.3f}"]
+        length = EXCERPT_SECONDS
     filters = (f"fps={FPS},scale={width}:{height}:force_original_aspect_ratio=decrease:flags=bilinear,"
                f"setsar=1,pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:black")
     return [str(DECODER), "-hide_banner", "-loglevel", "error", "-nostdin",
             "-max_alloc", "67108864", "-filter_threads", "1",
             "-protocol_whitelist", "fd,pipe", "-enable_drefs", "0", "-use_absolute_path", "0",
-            "-max_pixels", "16777216", "-threads", "2", "-f", "mov", "-fd", str(fd), "-i", "fd:",
-            "-map", "0:v:0", "-an", "-sn", "-dn", "-t", str(PLAY_SECONDS),
+            "-max_pixels", "16777216", "-threads", "2", "-f", "mov", "-fd", str(fd), *seek, "-i", "fd:",
+            "-map", "0:v:0", "-an", "-sn", "-dn", "-t", str(length),
             "-vf", filters, "-pix_fmt", "rgb24", "-threads", "1", "-f", "rawvideo", "pipe:1"]
 
 
@@ -93,6 +101,7 @@ class _Job:
     thread: threading.Thread | None = None
     status: str = "loading"
     picture: Image.Image | None = None
+    excerpt_start_ms: int | None = None
 
 
 def _play(job, fd):
@@ -101,11 +110,12 @@ def _play(job, fd):
     try:
         if job.stop.is_set():
             return
-        process = subprocess.Popen(_decoder_args(fd), pass_fds=(fd,), env=_decoder_env(),
+        seconds = PLAY_SECONDS if job.excerpt_start_ms is None else EXCERPT_SECONDS
+        process = subprocess.Popen(_decoder_args(fd, job.excerpt_start_ms), pass_fds=(fd,), env=_decoder_env(),
                                    stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
         frames = 0
         next_frame_at = time.monotonic()
-        deadline = next_frame_at + PLAY_SECONDS + 8
+        deadline = next_frame_at + seconds + 8
         buffer = bytearray()
         with selectors.DefaultSelector() as selector:
             selector.register(process.stdout, selectors.EVENT_READ)
@@ -126,7 +136,7 @@ def _play(job, fd):
                     job.status = "playing"
                     buffer.clear()
                     frames += 1
-                    if frames == FPS * PLAY_SECONDS:
+                    if frames == FPS * seconds:
                         outcome = "finished"
                         job.stop.wait(1 / FPS)
                         break
@@ -169,7 +179,7 @@ class HighlightPlayer:
     def frame(self):
         return self._job.picture if self._job is not None else None
 
-    def start(self, path):
+    def start(self, path, *, excerpt_start_ms=None):
         """Start muted playback with a private file descriptor. Return immediately."""
         self.close()
         if self._closing is not None and self._closing.is_alive():
@@ -184,7 +194,7 @@ class HighlightPlayer:
         except (OSError, TypeError, ValueError):
             self._status = "failed"
             return False
-        job = _Job()
+        job = _Job(excerpt_start_ms=excerpt_start_ms)
         job.thread = threading.Thread(target=_play, args=(job, fd), daemon=True)
         try:
             job.thread.start()

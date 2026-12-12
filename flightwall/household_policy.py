@@ -457,6 +457,9 @@ def build_rotation(status, config, now=None, *, static_cards_open=True):
                 selected_flight=selected)
     elif not preview:
         add("home")
+    from .buzz_board import buzz_summary
+    if buzz_summary(status, config, now):
+        add("buzz_board")
     if not any(entry["view"] == "home" for entry in entries):
         from .home_actions import visible_actions
 

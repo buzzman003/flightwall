@@ -16,8 +16,8 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from .config import DEFAULTS, FLIGHTAWARE_MAX_MONTHLY_LIMIT_USD, FLIGHTAWARE_MAX_NEARBY_MONTHLY_LIMIT_USD, private_json
-from .flight_watches import FlightWatchStore, day_bounds, tracking_available
-from .flight_alerts import (SOURCE as FLIGHT_SOURCE, choose_tracking_flight, flight_identity, fresh_status,
+from .flight_watches import FlightWatchStore, day_bounds, matches_designator, tracking_available
+from .flight_alerts import (SOURCE as FLIGHT_SOURCE, NEARBY_ROUTE_MAX_AGE, choose_tracking_flight, flight_identity, fresh_status,
                             fresh_nearby_route, nearby_route_result, nearby_lookup_identity,
                             match_operating_flight, normalize_operating_status, operating_ident,
                             stamp as status_stamp, valid_us_registration, within_tracking_window)
@@ -285,8 +285,9 @@ def _nearby_route_failure_reason(error):
 
 
 class FlightFeeds:
-    def __init__(self, data_dir):
+    def __init__(self, data_dir, *, nearby_view_active=None):
         self.data_dir = Path(data_dir)
+        self._nearby_view_active = nearby_view_active
         self.live = None
         self.nearby = []
         self.error = None
@@ -536,6 +537,9 @@ class FlightFeeds:
                 route = fresh_nearby_route(candidate, now)
                 if route:
                     row["route"] = route
+                elif entry.get("outcome") and 0 <= (now - entry["checked_utc"]).total_seconds() <= NEARBY_ROUTE_MAX_AGE:
+                    row["route_outcome"] = entry["outcome"]
+                    row["route_checked_at"] = entry["checked_utc"].isoformat()
         return result
 
     def nearby_outer_for_config(self, config, now=None):
@@ -698,6 +702,10 @@ class FlightFeeds:
             entry = self._nearby_route_cache.get(identity)
             if entry and tick - entry["checked_at"] < (600 if entry.get("route") else 1800):
                 continue
+            # Other requests in this pass can outlast the TV's six-second
+            # viewing lease. Recheck before reserving money or a cooldown.
+            if self._nearby_view_active is not None and self._nearby_view_active() is not True:
+                return
             entry = {"checked_at": tick, "route": None}
             self._nearby_request_started = False
             try:
@@ -707,9 +715,12 @@ class FlightFeeds:
                                                  "end": utc.strftime(stamp_format), "ident_type": ident_type,
                                                  "max_pages": 1})
                 response = self._flightaware("/flights/" + ident + "?" + params, config, purpose="nearby")
-                entry["route"], reason = nearby_route_result(response, row, utcnow())
+                checked = utcnow()
+                entry["route"], reason = nearby_route_result(response, row, checked)
                 if self._nearby_request_started:
                     self._record_nearby_route_diagnostic(reason)
+                    if reason in {"empty_response", "no_verified_match", "ambiguous", "incomplete_response"}:
+                        entry.update(outcome=reason, checked_utc=checked)
             except PaidRequestsPaused:
                 break
             except PaidLimitError:
@@ -813,7 +824,7 @@ class FlightFeeds:
         if (tick - self._last_nearby < interval or tick < self._nearby_retry_at
                 or (fast == waiting_mode and tick < wait_until)):
             if not on_duty and nearby_visible is True:
-                self._poll_nearby_routes(config, now, visible=True)
+                self._poll_nearby_routes(config, utcnow(), visible=True)
             return
         try:
             wait = self._reserve_nearby_request(now, fast=fast)
@@ -869,7 +880,7 @@ class FlightFeeds:
         for item in data["flights"]:
             if not isinstance(item, dict):
                 continue
-            if watch["ident"] not in {item.get("ident"), item.get("ident_iata"), item.get("ident_icao")}:
+            if not matches_designator(item, watch["ident"]):
                 continue
             try:
                 departure = parse_time(item.get("scheduled_out") or item.get("scheduled_off"))

@@ -41,7 +41,7 @@ DEFAULTS = {
     "dinner_options_enabled": False, "dinner_options_monthly_limit_usd": 0,
     "dinner_options_preferences": "", "dinner_options_servings": 8, "dinner_options_max_minutes": 60,
     "couple_photos_enabled": False, "couple_photos_always_on": False,
-    "camera_group_count_enabled": False,
+    "camera_group_count_enabled": False, "camera_activity_enabled": False,
     "home_actions_enabled": False, "home_action_focus_enabled": False,
     "home_action_senders": "{}", "home_action_event_terms": "[]",
     "secondary_calendar_id": "", "secondary_calendar_name": "Buzz Flight Brief",
@@ -62,6 +62,7 @@ DEFAULTS = {
     "guest_mode": False,
     "messages_enabled": False, "chris_gmail_enabled": False, "lisa_gmail_enabled": False,
     "delta_travel_enabled": False, "delta_travel_owner_names": "[]", "delta_travel_lisa_names": "[]",
+    "chris_breeze_mail_enabled": False, "chris_airline_mail_enabled": False,
     "delta_travel_lisa_mail_enabled": False, "lisa_flight_tracking_enabled": False,
     "lisa_airline_mail_enabled": False, "lisa_ticket_pdfs_enabled": False,
     "chris_lawyer_senders": "[]", "chris_lawyer_domains": "[]",
@@ -355,8 +356,9 @@ class ConfigStore:
         checked = {key: validate(key, value) for key, value in settings.items()}
         with self.lock:
             candidate = self.get() | checked
-            if candidate["delta_travel_enabled"] and not json.loads(candidate["delta_travel_owner_names"]):
-                raise ValueError("Enter your full passenger-name spelling before enabling Delta email imports")
+            if (any(candidate[key] for key in ("delta_travel_enabled", "chris_breeze_mail_enabled", "chris_airline_mail_enabled"))
+                    and not json.loads(candidate["delta_travel_owner_names"])):
+                raise ValueError("Enter your full passenger-name spelling before enabling booking email imports")
             if (candidate["delta_travel_lisa_mail_enabled"] or candidate["lisa_airline_mail_enabled"]) and not json.loads(candidate["delta_travel_lisa_names"]):
                 raise ValueError("Enter Lisa's full passenger-name spelling before enabling her booking email imports")
             if set(json.loads(candidate["delta_travel_owner_names"])) & set(json.loads(candidate["delta_travel_lisa_names"])):

@@ -199,7 +199,8 @@ def test_lisa_airline_receipt_is_personal_travel_and_partial_receipt_keeps_other
     store.import_records([dict(outbound, status="cancelled", updated_at=now.isoformat())], now)
     assert not store.import_records([outbound], now)["changed"]
     assert [row["number"] for row in runtime.display_status(now)["personal_travel"]] == ["B6213"]
-    for invalid in (dict(returning, traveler="chris"), dict(returning, status="flown"),
+    assert store.import_records([dict(returning, traveler="chris")], now)["changed"]
+    for invalid in (dict(returning, traveler="other"), dict(returning, status="flown"),
                     dict(returning, source="american_email"), dict(outbound, source="delta_email"),
                     dict(returning, number="12310")):
         with pytest.raises(ValueError):

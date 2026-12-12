@@ -46,6 +46,10 @@ _LEADING_INITIALS = re.compile(
     rf"^([^\W\d_](?:{_INITIAL_SEPARATOR}[^\W\d_](?!\w))+)(?=[\s:.\-\u2013\u2014])",
     re.IGNORECASE,
 )
+_BRIEF_STOP = re.compile(
+    r"(?:✈\ufe0f?\s*)?BUZZ FLIGHT BRIEF\s*[—–-]\s*([A-Z]{3})\s*/\s*.{1,120}?\s+"
+    r"\(([A-Z]{3})\s+(\d{1,2})\s*[—–-]\s*(?:([A-Z]{3})\s+)?(\d{1,2})\)\s*·\s*INITIAL"
+)
 
 
 def _agenda_words(value):
@@ -590,6 +594,57 @@ def _merge_flights(snapshots):
     return sorted(flights, key=lambda item: _stamp(item["start"]))
 
 
+def _brief_gap_days(events, flights, board_zone):
+    """Only fill whole days between consecutive duties certified by a timed brief.
+
+    The intervening airport, arrival and next report must all match. Ignore the
+    free-text portion of the title and never read a description for this.
+    """
+    anchors = set()
+    months = "JAN FEB MAR APR MAY JUN JUL AUG SEP OCT NOV DEC".split()
+    for event in _event_versions(events):
+        title = event.get("summary")
+        if event_is_inactive(event) or not isinstance(title, str) or len(title) > 256:
+            continue
+        match = _BRIEF_STOP.fullmatch(title.strip().upper())
+        if not match:
+            continue
+        zone = airport_zone(match[1])
+        arrival, report = _event_time(event.get("start")), _event_time(event.get("end"))
+        if not zone or not arrival or not report:
+            continue
+        arrival, report = arrival.astimezone(UTC), report.astimezone(UTC)
+        if not timedelta(0) < report - arrival <= timedelta(days=4):
+            continue
+        first, last = arrival.astimezone(zone).date(), report.astimezone(zone).date()
+        if ((months[first.month - 1], first.day, months[last.month - 1], last.day)
+                == (match[2], int(match[3]), match[4] or match[2], int(match[5]))):
+            anchors.add((match[1], arrival, report))
+    if not anchors:
+        return []
+    spans = []
+    for index, (inbound, outbound) in enumerate(zip(flights, flights[1:])):
+        airport = inbound["destination"]
+        if (airport != outbound["origin"] or not outbound.get("report")
+                or inbound.get("deadhead") or outbound.get("deadhead")):
+            continue
+        arrival, report = _stamp(inbound["end"]), _stamp(outbound["report"])
+        if (airport, arrival, report) not in anchors:
+            continue
+        departure = _stamp(outbound["start"])
+        if not timedelta(0) <= departure - report <= timedelta(hours=6):
+            continue
+        # Simultaneous alternatives or overlapping flights make the stop ambiguous.
+        if (any(_stamp(other["end"]) >= arrival for other in flights[:index])
+                or index + 2 < len(flights) and _stamp(flights[index + 2]["start"]) <= departure):
+            continue
+        first = arrival.astimezone(board_zone).date() + timedelta(days=1)
+        after = report.astimezone(board_zone).date()
+        if first < after:
+            spans.append({"start_date": first.isoformat(), "end_date": after.isoformat()})
+    return clean_trip_days(spans)
+
+
 class HouseholdCalendars:
     """Two account stores, selected calendar roles, and read-only sync."""
 
@@ -674,7 +729,10 @@ class HouseholdCalendars:
                     snapshot["brief_leaves"] = clean_brief_leaves(snapshot.get("brief_leaves")) if role == "secondary" else []
                     snapshot["brief_leave_warnings"] = clean_brief_leave_warnings(
                         snapshot.get("brief_leave_warnings")) if role == "secondary" else []
-                    snapshot["trip_days"] = clean_trip_days(snapshot.get("trip_days")) if role == "mycrew" else []
+                    if role == "mycrew" or (role == "secondary" and isinstance(snapshot.get("trip_scope"), str)):
+                        snapshot["trip_days"] = clean_trip_days(snapshot.get("trip_days"))
+                    else:
+                        snapshot["trip_days"] = []
                     if valid:
                         roles[role] = cached
                 value["flight_roles"] = roles
@@ -796,9 +854,11 @@ class HouseholdCalendars:
             profiles[profile] = {"credentials_present": authorized, "authorized": bool(verified), "connected": bool(verified), "verified": bool(verified),
                                  "verified_at": record.get("verified_at"), "error": record.get("error")}
         matching, brief_notes, brief_warnings = [], [], []
+        bindings = []
         for role, calendar_id, name in self._roles(config):
             cached = state["flight_roles"].get(role, {})
             if cached.get("binding") == self._flight_binding(role, calendar_id, name, config):
+                bindings.append(cached["binding"])
                 matching.append(cached["snapshot"])
                 if role == "secondary":
                     brief_notes.extend(cached["snapshot"].get("brief_leaves", []))
@@ -808,7 +868,10 @@ class HouseholdCalendars:
             errors = list(dict.fromkeys(item["error"] for item in matching if item.get("error")))
             flights = {"flights": _merge_flights(matching), "last_sync": min(dates, key=_stamp) if dates else None,
                        "error": " ".join(errors) or None, "source": " + ".join(item["source"] for item in matching), "demo": False}
-            flights["trip_days"] = clean_trip_days([span for item in matching for span in item.get("trip_days", [])])
+            # A changed roster selection or board zone invalidates derived dates immediately.
+            scope = _binding(config.get("timezone", "UTC"), bindings)
+            flights["trip_days"] = clean_trip_days([span for item in matching if item.get("trip_scope", scope) == scope
+                                                   for span in item.get("trip_days", [])])
         else:
             flights = CalendarClient(self.data_dir, config).snapshot()
             if config.get("secondary_calendar_id"):
@@ -900,7 +963,7 @@ class HouseholdCalendars:
         mycrew_id = next((calendar_id for role, calendar_id, _ in roles if role == "mycrew"), None)
         if mycrew_id is None:
             role_cache.pop("mycrew", None)
-        mycrew_result = None
+        mycrew_result, brief_events = None, []
         for role, calendar_id, source in roles:
             discovery_error = None
             if not calendar_id:
@@ -933,6 +996,8 @@ class HouseholdCalendars:
                     if include_mycrew:
                         mycrew_result = result
                 verified.add("chris")
+                if role == "secondary":
+                    brief_events = result["items"]
                 flights = (parse_mycrew_events(result["items"], config["airline"]) if role == "mycrew"
                            else parse_events(result["items"], source))
                 snapshot = {"flights": flights, "last_sync": _iso(now),
@@ -946,15 +1011,20 @@ class HouseholdCalendars:
             role_cache[role] = {"binding": signature, "snapshot": snapshot}
         # Source notes are transient until all selected flight roles can be
         # joined. Never persist unmatched leave clocks, even in a private cache.
-        merged_for_leaves = _merge_flights([cached["snapshot"] for cached in role_cache.values()])
+        merged = _merge_flights([cached["snapshot"] for cached in role_cache.values()])
         secondary = role_cache.get("secondary", {}).get("snapshot")
         if secondary is not None:
+            zone = config.get("timezone", "UTC")
+            if not errors:
+                secondary["trip_days"] = _brief_gap_days(brief_events, merged, ZoneInfo(zone))
+                bindings = [role_cache[key]["binding"] for key, _, _ in roles if key in role_cache]
+                secondary["trip_scope"] = _binding(zone, bindings)
             notes = secondary.get("brief_leaves", []) if config.get("brief_leave_times_enabled", False) else []
-            attach_brief_leaves(merged_for_leaves, notes, config.get("brief_leave_policy", "conflict"))
+            attach_brief_leaves(merged, notes, config.get("brief_leave_policy", "conflict"))
             previous_warnings = secondary.get("brief_leave_warnings", []) if secondary.get("error") else []
             secondary["brief_leave_warnings"] = clean_brief_leave_warnings(
-                previous_warnings + unmatched_brief_leave_warnings(merged_for_leaves, notes, now))
-            secondary["brief_leaves"] = strictly_matched_brief_leaves(merged_for_leaves, notes)
+                previous_warnings + unmatched_brief_leave_warnings(merged, notes, now))
+            secondary["brief_leaves"] = strictly_matched_brief_leaves(merged, notes)
         self._update("flight_roles", role_cache)
         if config.get("family_calendar_id") and config.get("kids_filter_enabled", False):
             signature = self._family_binding(config)

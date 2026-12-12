@@ -145,6 +145,19 @@ def test_photo_uses_clear_undistorted_pixels_with_the_timer_and_ticker(album, fi
     assert len(timer_colors) > 1 and (0, 0, 0) in timer_colors  # The timer keeps its LED gaps.
 
 
+def test_unreadable_photo_keeps_following_camera_slot_and_navigation():
+    entries = [{"key": name, "view": name, "duration_seconds": 15}
+               for name in ("home", VIEW, display.CAMERA_HIGHLIGHTS)]
+    cursor = display.RotationCursor(entries, 0)
+    cursor.select(entries, 1, 1)
+    photos = SimpleNamespace(select=lambda active: None)
+    deck, entry = display._select_rotation_entry(entries, cursor, photos, 2, False)
+    assert [item["view"] for item in deck] == ["home", display.CAMERA_HIGHLIGHTS]
+    assert entry["view"] == "home"
+    cursor.advance(deck, 3)
+    assert cursor.tick(deck, 3, False)["view"] == display.CAMERA_HIGHLIGHTS
+
+
 @pytest.mark.parametrize("loss", ["guest", "stale", "outage"])
 @pytest.mark.parametrize("always_on", [False, True])
 def test_paused_photo_respects_every_privacy_transition(monkeypatch, album, loss, always_on):

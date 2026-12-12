@@ -118,11 +118,9 @@ class GroupCounts:
             return
         key = selected.id, selected.at
         # Sample two instants near the trigger. Counts describe the largest group visible together.
-        position = min(6.0, max(0.5, selected.trigger_offset + 0.5))
         frames = []
         command = ffmpeg_command(self.hass)
-        positions = (position, position + 2) if position == 0.5 else (position, position + 2, 0.5)
-        for point in positions:
+        for point in selected.sample_positions():
             with suppress(OSError, ValueError, TimeoutError):
                 if frame := await _sample_frame(command, media, point):
                     frames.append(frame)

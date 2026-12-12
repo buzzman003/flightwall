@@ -250,7 +250,7 @@ def _records(rows, received):
     return result
 
 
-def _bodies(payload):
+def _bodies(payload, *, total_limit=MAX_TEXT, part_limit=MAX_TEXT):
     found, total, nodes = {}, 0, 0
     def visit(part, depth=0):
         nonlocal total, nodes
@@ -265,8 +265,8 @@ def _bodies(payload):
             if not isinstance(body, dict):
                 raise DeltaReview(REVIEW)
             data, size = body.get("data"), body.get("size")
-            if (not isinstance(data, str) or len(data) > MAX_TEXT * 2
-                    or type(size) is not int or not 0 < size <= MAX_TEXT):
+            if (not isinstance(data, str) or len(data) > part_limit * 2
+                    or type(size) is not int or not 0 < size <= part_limit):
                 raise DeltaReview(REVIEW)
             try:
                 raw = base64.b64decode(data + "=" * (-len(data) % 4), altchars=b"-_", validate=True)
@@ -274,7 +274,7 @@ def _bodies(payload):
             except (ValueError, UnicodeError):
                 raise DeltaReview(REVIEW) from None
             total += len(raw)
-            if len(raw) != size or total > MAX_TEXT or mime in found:
+            if len(raw) != size or total > total_limit or mime in found:
                 raise DeltaReview(REVIEW)
             found[mime] = text
         elif mime in {"multipart/mixed", "multipart/alternative"}:
@@ -373,6 +373,7 @@ class DeltaTravel:
         self.path = self.data_dir / (prefix + "-status.json")
         self.key_path = self.data_dir / (prefix + "-association.key")
         self.error = ERROR if self.person == "chris" else LISA_ERROR
+        self._parsed_listings = {}
 
     def _authorization(self):
         token = self.client._token()
@@ -456,6 +457,7 @@ class DeltaTravel:
     def sync(self, now=None):
         now = now or datetime.now(UTC)
         inspected = imported = review = 0
+        previous, self._parsed_listings = self._parsed_listings, {}
         try:
             selection = self._selection()
             if selection is None:
@@ -466,7 +468,11 @@ class DeltaTravel:
             else:
                 authorization = self._authorization()
                 booking_salt = self._booking_salt()
-                listings, seen = [], set()
+                # Gmail message contents are immutable. Recheck metadata and consent
+                # every pass, reuse only narrow successful parses from the last scan.
+                # Bind cache hits to this account, passenger selection and booking key.
+                scope = hmac.new(booking_salt, authorization + json.dumps(selection).encode(), hashlib.sha256)
+                listings, seen = {}, set()
                 parameters = {"q": "from:" + SENDER + " newer_than:30d -in:spam -in:trash "
                               '{subject:"Non Revenue Listing" subject:reservation subject:itinerary '
                               'subject:cancellation subject:"schedule change" subject:"flight cancelled" subject:"flight canceled"}',
@@ -509,6 +515,12 @@ class DeltaTravel:
                             received = datetime.fromtimestamp(int(milliseconds) / 1000, UTC)
                             if not now - timedelta(days=30) <= received <= now + timedelta(minutes=5):
                                 raise DeltaReview(REVIEW)
+                            signature = scope.copy()
+                            signature.update(f"\0{identifier}\0{milliseconds}".encode())
+                            cache_key = signature.digest()
+                            if cache_key in previous:
+                                listings[cache_key] = previous[cache_key]
+                                continue
                             structure = self.client.api("/messages/" + quote(identifier, safe=""), {
                                 "format": "full", "fields": _STRUCTURE_FIELDS,
                             }).get("payload")
@@ -518,7 +530,8 @@ class DeltaTravel:
                             payload = self.client.api("/messages/" + quote(identifier, safe=""), {
                                 "format": "full", "fields": fields,
                             }).get("payload")
-                            listings.append(parse_listing(payload, selection[0], received, booking_salt, lisa_names=selection[1]))
+                            listings[cache_key] = parse_listing(payload, selection[0], received, booking_salt,
+                                                                lisa_names=selection[1])
                         except (DeltaReview, ValueError, TypeError, KeyError, OverflowError, OSError):
                             review += 1
                     token = response.get("nextPageToken")
@@ -529,7 +542,7 @@ class DeltaTravel:
                     parameters["pageToken"] = token
                 if not self._still_selected(selection, authorization):
                     return self.status()
-                for listing in sorted(listings, key=lambda row: row["records"][0]["updated_at"]):
+                for listing in sorted(listings.values(), key=lambda row: row["records"][0]["updated_at"]):
                     if not self._still_selected(selection, authorization):
                         return self.status()
                     try:
@@ -537,6 +550,7 @@ class DeltaTravel:
                         imported += len(listing["records"])
                     except (ValueError, OSError):
                         review += 1
+                self._parsed_listings = listings
                 result = {"status": "review_needed" if review else "ready", "last_sync": now.isoformat(),
                           "error": REVIEW if review else None, "inspected": inspected, "imported": imported,
                           "review_needed": review}

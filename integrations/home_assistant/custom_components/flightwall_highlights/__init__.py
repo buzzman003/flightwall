@@ -37,6 +37,7 @@ MAX_CAMERA = 4
 MAX_EVENTS = 400
 MAX_TAGS = 3072
 MAX_DURATION = 120
+EXCERPT_SECONDS = 8
 MAX_BYTES = 96 * 1024 * 1024
 MAX_ARCHIVE_BYTES = 12 * 1024**3
 MIN_ARCHIVE_FREE = 12 * 1024**3
@@ -123,6 +124,16 @@ class _SeenClip:
     station: object
     row: object
     trigger_offset: float
+    duration: float
+
+    def sample_positions(self):
+        """Seek near this detection, including when the clip has a long lead-in."""
+        first = min(max(0.5, self.trigger_offset + 0.5), max(0.0, self.duration - 0.25))
+        if first + 2 <= self.duration - 0.25:
+            return first, first + 2
+        if first >= 2:
+            return first, first - 2
+        return (first,)
 
 
 def _match(camera, camera_name, row, now, zone, tags):
@@ -145,11 +156,12 @@ def _match(camera, camera_name, row, now, zone, tags):
         if start is None or end is None:
             continue
         start, end = start.astimezone(UTC), end.astimezone(UTC)
-        if (0 < (end - start).total_seconds() <= MAX_DURATION
+        duration = (end - start).total_seconds()
+        if (0 < duration <= MAX_DURATION
                 and end <= now - RECORDING_SETTLE
                 and start - timedelta(seconds=20) <= stamp <= end + timedelta(seconds=20)):
             return _SeenClip(keys[0], camera_name, stamp.astimezone(UTC), station, row,
-                             (stamp - start).total_seconds())
+                             (stamp - start).total_seconds(), duration)
     return None
 
 
@@ -177,6 +189,7 @@ def _activity_rows(clips, counts=None):
 class _Request:
     id: str
     nonce: str
+    excerpt: bool = False
 
     @classmethod
     def fresh(cls, data, now):
@@ -188,7 +201,8 @@ class _Request:
         stamp = _moment(data.get("requested_at"))
         if stamp is None or not now - REQUEST_AGE <= stamp <= now + timedelta(seconds=5):
             return None
-        return cls(clip_id, nonce)
+        excerpt = data.get("excerpt", False)
+        return cls(clip_id, nonce, excerpt) if type(excerpt) is bool else None
 
     def reply(self, status):
         return {"schema": 1, "id": self.id, "nonce": self.nonce, "status": status}
@@ -197,6 +211,7 @@ class _Request:
         return (
             isinstance(data, dict) and data.get("schema") == 1
             and self.id == data.get("id") and self.nonce == data.get("nonce")
+            and self.excerpt is data.get("excerpt", False)
         )
 
 
@@ -334,9 +349,12 @@ class _Exchange:
         os.chmod(target, 0o600)
         os.replace(target, self.root / f"clip-{request.nonce}.mp4")
 
-    def respond(self, request, status):
+    def respond(self, request, status, excerpt_start_ms=None):
         if request.matches(self.request()):
-            self.write("playback.json", request.reply(status))
+            reply = request.reply(status)
+            if request.excerpt and status == "ready" and excerpt_start_ms is not None:
+                reply["excerpt_start_ms"] = excerpt_start_ms
+            self.write("playback.json", reply)
         else:
             self.remove(f"clip-{request.nonce}.mp4")
 
@@ -483,10 +501,14 @@ async def _extract_frame(hass, source, output, position):
     from custom_components.eufy_home_security.snapshots import ffmpeg_command
 
     media = "mp4" if source.suffix == ".mp4" else "mpegts"
+    # Seek cached MP4s directly. The small transport-stream prefix may lack an index.
+    seek = ("-ss", f"{position:.2f}")
+    source_args = ("-i", str(source))
+    seek_input = seek + source_args if media == "mp4" else source_args + seek
     process = await asyncio.create_subprocess_exec(
         *ffmpeg_command(hass), "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
-        "-protocol_whitelist", "file", "-f", media, "-threads", "2", "-i", str(source),
-        "-map", "0:v:0", "-an", "-sn", "-dn", "-ss", f"{position:.2f}", "-frames:v", "1",
+        "-protocol_whitelist", "file", "-f", media, "-threads", "2", *seek_input,
+        "-map", "0:v:0", "-an", "-sn", "-dn", "-frames:v", "1",
         "-vf", "scale=640:360:force_original_aspect_ratio=decrease", "-q:v", "3", "-f", "image2",
         "-update", "1", str(output),
         stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.DEVNULL,
@@ -585,15 +607,14 @@ def _jpeg_thumbnail(data):
     return result
 
 
-async def _thumb_at_trigger(hass, source, target, trigger_offset):
+async def _thumb_at_trigger(hass, source, target, positions):
     run_io = hass.async_add_executor_job
 
     def read_frame():
         with target.open("rb") as image:
             return _jpeg_thumbnail(image.read(THUMB_LIMIT + 1))
 
-    offset = min(5.0, max(0.5, trigger_offset + 0.5))
-    for position in (offset, 0.0):
+    for position in positions:
         try:
             await run_io(target.unlink, True)
             async with asyncio.timeout(2):
@@ -618,7 +639,7 @@ async def _capture_thumbnail(hass, exchange, selected):
 
         target = await run_io(empty_thumbnail)
         try:
-            return await _thumb_at_trigger(hass, cached, target, selected.trigger_offset)
+            return await _thumb_at_trigger(hass, cached, target, selected.sample_positions())
         except _PreviewUnavailable:
             pass
         finally:
@@ -657,7 +678,8 @@ async def _capture_thumbnail(hass, exchange, selected):
         await run_io(handle.close)
         if not transferred:
             raise _PreviewUnavailable("No video for the selected thumbnail")
-        return await _thumb_at_trigger(hass, source, target, selected.trigger_offset)
+        offset = min(5.0, max(0.5, selected.trigger_offset + 0.5))
+        return await _thumb_at_trigger(hass, source, target, (offset, 0.0))
     finally:
         await run_io(handle.close)
         await run_io(source.unlink, True)
@@ -786,7 +808,13 @@ class _Broker:
             except Exception as error:
                 LOG.warning("Camera highlight playback unavailable (%s)", type(error).__name__)
         try:
-            await run_io(self.exchange.respond, request, status)
+            if request.excerpt and status == "ready":
+                # The display decodes a short excerpt from the same verified clip.
+                # Leave two seconds of context before the trigger, or more near EOF.
+                offset = max(0, min(selected.trigger_offset - 2, selected.duration - EXCERPT_SECONDS))
+                await run_io(self.exchange.respond, request, status, int(offset * 1000))
+            else:
+                await run_io(self.exchange.respond, request, status)
         finally:
             if selected is not None and status != "ready":
                 await run_io(self.exchange.remove, f"clip-{request.nonce}.mp4")

@@ -13,6 +13,10 @@ google-*.json
 calendar-cache.json
 control-token.txt
 remote-oauth.json
+family-devices.json
+companion-usage.json
+camera-activities.json
+camera-count-usage.json
 config.json
 signing-*
 

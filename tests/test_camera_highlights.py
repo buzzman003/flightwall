@@ -6,8 +6,9 @@ from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
 from PIL import Image, ImageChops
+import pytest
 
-from flightwall.camera_highlights import CameraHighlights, THUMB_BOX, THUMB_REQUEST, VIDEO_BOX
+from flightwall.camera_highlights import ACTIVITY_FILE, CameraHighlights, THUMB_BOX, THUMB_REQUEST, VIDEO_BOX
 from flightwall.display import _present_frame
 from flightwall.render import render_frame
 
@@ -26,8 +27,9 @@ class Player:
         self.active = False
         self.status = "idle"
 
-    def start(self, path):
+    def start(self, path, *, excerpt_start_ms=None):
         self.path = path
+        self.excerpt_start_ms = excerpt_start_ms
         self.active = True
         self.status = "playing"
         return True
@@ -308,6 +310,134 @@ def test_schema_four_counts_are_optional_and_do_not_expose_unknown_people(tmp_pa
     for tick, invalid in enumerate((True, 0, 4, "2", 2.0), 1):
         index(tmp_path, events=[rows[0] | {"people": invalid}], schema=4)
         assert not deck.update(tick * 2, NOW, ZONE, permitted=True)
+
+
+def test_activity_requires_opt_in_and_exact_event_time_and_uses_only_local_labels(tmp_path):
+    tmp_path.chmod(0o700)
+    rows = [{"id": f"{i:032x}", "camera": "West Fixture", "at": (NOW - timedelta(minutes=i)).isoformat(),
+             "highlight": True, "people": 2} for i in range(2)]
+    index(tmp_path, events=rows, schema=4)
+    labels = {row["id"]: {"at": rows[0]["at"], "activity": "carrying_box"} for row in rows}
+    write(tmp_path / ACTIVITY_FILE, {"schema": 1, "events": labels})
+    deck = CameraHighlights(data_dir=tmp_path, exchange=tmp_path)
+    assert deck.update(0, NOW, ZONE, permitted=True)
+    assert deck.view(ZONE)["activities"] == [None, None]
+    assert deck.update(2, NOW, ZONE, permitted=True, activity_enabled=True)
+    assert deck.view(ZONE)["activities"] == ["carrying_box", None]
+    state = {"view": "camera_highlights", "now": NOW.isoformat(), "camera_highlights": deck.view(ZONE)}
+    with patch("flightwall.render._text") as draw:
+        render_frame(state, {})
+    assert [call.args[2] for call in draw.call_args_list].count("AI CARRYING A BOX") == 1
+    assert deck.update(2.1, NOW, ZONE, permitted=True, activity_enabled=False)
+    assert deck.view(ZONE)["activities"] == [None, None]
+    labels[rows[0]["id"]]["activity"] = "unknown freeform text"
+    write(tmp_path / ACTIVITY_FILE, {"schema": 1, "events": labels})
+    assert deck.update(4, NOW, ZONE, permitted=True, activity_enabled=True)
+    assert deck.view(ZONE)["activities"] == [None, None]
+
+
+def test_reel_keeps_new_group_sizes_and_changed_activity_and_bounds_length(tmp_path):
+    tmp_path.chmod(0o700)
+    rows = [{"id": f"{i:032x}", "camera": "West Fixture", "at": (NOW - timedelta(hours=i)).isoformat(),
+             "highlight": i not in (1, 2), "people": 3 if i == 23 else 1} for i in range(25)]
+    labels = {row["id"]: {"at": row["at"], "activity": "carrying_bag" if i == 2 else "walking"}
+              for i, row in enumerate(rows)}
+    write(tmp_path / ACTIVITY_FILE, {"schema": 1, "events": labels})
+    index(tmp_path, events=rows, schema=4)
+    deck = CameraHighlights(data_dir=tmp_path, exchange=tmp_path)
+    assert deck.update(0, NOW, ZONE, permitted=True, activity_enabled=True)
+    assert len(deck.rows) == 23
+    deck.toggle_reel(NOW)
+    assert deck.view(ZONE)["show_reel"] and not deck.view(ZONE)["has_groups"]
+    chosen = [int(row[2], 16) for row in deck.rows]
+    assert len(chosen) == 12 and chosen == sorted(set(chosen))
+    assert chosen[:2] == [0, 2] and chosen[-1] == 23
+    deck.toggle_reel(NOW)
+    assert not deck.view(ZONE)["show_reel"] and len(deck.rows) == 23
+    deck.toggle_all(NOW)
+    assert len(deck.rows) == 25
+
+
+def test_reel_playlist_respects_cursor_and_expiry_and_old_companion_reply(tmp_path):
+    tmp_path.chmod(0o700)
+    rows = [{"id": f"{i:032x}", "camera": "West Fixture", "at": (NOW - timedelta(seconds=s)).isoformat()}
+            for i, s in enumerate([0, 70, 200, 24 * 3600 - 4, 24 * 3600])]
+    index(tmp_path, events=rows)
+    player = Player()
+    deck = CameraHighlights(exchange=tmp_path, player=player)
+    assert deck.update(0, NOW, ZONE, permitted=True)
+    deck.toggle_reel(NOW)
+    assert len(deck.rows) == 4
+    deck.move(1)
+    path = tmp_path / "request.json"
+    deck.toggle_playback(0, NOW)
+    assert "excerpt" not in json.loads(path.read_text())  # V always plays the original clip.
+    deck.stop()
+    deck.toggle_playlist(0, NOW)
+    first = json.loads(path.read_text())
+    assert first["excerpt"] and first["id"] == rows[1]["id"] and deck.view(ZONE)["playlist"] == (1, 3)
+    reply = {"schema": 1, "status": "ready", "id": first["id"], "nonce": first["nonce"]}
+    write(tmp_path / "playback.json", reply | {"excerpt_start_ms": 112001})
+    assert deck.video_frame(0.5, NOW) is None and not player.active
+    write(tmp_path / "playback.json", reply | {"excerpt_start_ms": 43000})
+    assert deck.video_frame(1, NOW) is not None and player.excerpt_start_ms == 43000
+    later = NOW + timedelta(seconds=4)
+    newest = rows[0] | {"id": ID, "at": later.isoformat()}
+    index(tmp_path, events=[newest, *rows], sampled=later)
+    assert deck.update(4, later, ZONE, permitted=True)
+    assert [row[2] for row in deck.rows] == [row["id"] for row in rows[:3]]
+    player.status = "finished"
+    assert deck.video_frame(5, later) is None
+    second = json.loads(path.read_text())
+    assert second["excerpt"] and second["id"] == rows[2]["id"]
+    # A previous companion may reply with only the ordinary full clip.
+    write(tmp_path / "playback.json", reply | {"id": second["id"], "nonce": second["nonce"]})
+    assert deck.video_frame(6, later) is not None and player.excerpt_start_ms is None
+    player.status = "finished"
+    assert deck.video_frame(7, later) is None
+    assert not deck.active and not path.exists()
+    assert deck.view(ZONE)["message"] == "PLAYLIST COMPLETE / 1 SKIPPED"
+    assert deck.rows[0][2] == ID
+    deck.toggle_playlist(8, later)
+    assert not deck.update(9, later, ZONE, permitted=False)
+    assert not deck.active and not deck.show_reel and not path.exists()
+
+
+def test_camera_keyboard_r_opens_reel_and_a_starts_excerpts_at_selection(monkeypatch, tmp_path):
+    from flightwall import display
+    from test_display_transitions import gui, key, status_for
+
+    pygame = pytest.importorskip("pygame")
+    tmp_path.chmod(0o700)
+    rows = [{"id": f"{i:032x}", "camera": "Fixture", "at": (NOW - timedelta(hours=i)).isoformat()}
+            for i in (0, 2, 5, 30)]
+    write(tmp_path / ACTIVITY_FILE, {"schema": 1, "events": {
+        rows[1]["id"]: {"at": rows[1]["at"], "activity": "near_vehicle"}}})
+    index(tmp_path, events=rows)
+    deck = CameraHighlights(data_dir=tmp_path, exchange=tmp_path, player=Player())
+    monkeypatch.setattr(display, "CameraHighlights", lambda _: deck)
+    requests = []
+    receive = deck.video_frame
+
+    def reply(tick, now):
+        if deck.pending:
+            request = json.loads((tmp_path / "request.json").read_text())
+            requests.append(request)
+            write(tmp_path / "playback.json", {"schema": 1, "status": "ready", "id": request["id"],
+                                              "nonce": request["nonce"], "excerpt_start_ms": 17000})
+        return receive(tick, now)
+
+    monkeypatch.setattr(deck, "video_frame", reply)
+    status = status_for(camera_group_count_enabled=True, camera_activity_enabled=True)
+    shots = gui(monkeypatch, [[], [key(pygame, pygame.K_LEFT)], [key(pygame, pygame.K_r)],
+                              [key(pygame, pygame.K_DOWN)], [key(pygame, pygame.K_a)], [key(pygame, pygame.K_r)]],
+                status=status, wall_start=NOW)
+    views = [state["camera_highlights"] for state in shots.states[1:]]
+    assert [view["count"] for view in views] == [4, 3, 3, 3, 4]
+    assert views[1]["show_reel"] and views[1]["activities"][1] == "near_vehicle"
+    assert len(requests) == 1 and requests[0]["excerpt"] and requests[0]["id"] == rows[1]["id"]
+    assert views[3]["playing"] and views[3]["playlist"] == (1, 2)
+    assert not views[-1]["show_reel"] and not views[-1]["playing"] and not deck.active
 
 
 def test_schema_four_can_index_four_hundred_clips_but_old_schemas_stay_bounded(tmp_path):

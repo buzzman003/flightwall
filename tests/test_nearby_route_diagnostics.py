@@ -39,6 +39,43 @@ def setup(tmp_path):
     return feed
 
 
+@pytest.mark.parametrize(("payload", "label"), [
+    (response(), "VPS>ATL 0.7 MI"),
+    (response([]), "0.7 MI / NO RESULT"),
+    (response([provider(actual_off=None)]), "0.7 MI / NO MATCH"),
+    (response([provider(), provider(fa_flight_id="other")]), "0.7 MI / NO MATCH"),
+])
+def test_actual_lookup_outcome_reaches_inner_panel_only_while_fresh(tmp_path, payload, label):
+    from flightwall import render
+
+    config = CONFIG | {"home_latitude": 0.0, "home_longitude": 0.0, "nearby_radius_miles": 5}
+    feed = setup(tmp_path)
+    free = {"now": NOW.timestamp() * 1000, "ac": [{"hex": "abc123", "flight": "DAL123",
+            "r": "N123AB", "t": "B738", "lat": .01, "lon": 0, "seen_pos": 0}]}
+
+    def labels(rows, now=NOW):
+        with patch("flightwall.render._text", wraps=render._text) as draws:
+            render.render_frame({"view": "nearby", "nearby": rows, "now": now.isoformat()}, config)
+        return [d.args[2] for d in draws.call_args_list]
+
+    with (patch("flightwall.feeds.utcnow", return_value=NOW),
+          patch("flightwall.feeds.request_json", side_effect=[free, payload]) as requests):
+        feed.poll(config, None, nearby_visible=False)
+        assert labels(feed.nearby_for_config(config, NOW)).count("0.7 MI") == 1
+        feed.poll(config, None, nearby_visible=True)
+        assert requests.call_count == 2
+        rows = feed.nearby_for_config(config, NOW)
+        text = labels(rows)
+        assert label in text and "ROUTES / FLIGHTAWARE" in text
+        assert "PRIVATE" not in json.dumps(rows)
+        assert "route_outcome" not in feed._nearby_completed[1][0]
+        # A new position must not renew a stale lookup result on a paused card.
+        later = NOW + timedelta(seconds=601)
+        rows[0]["observed_at"] = later.isoformat()
+        assert "0.7 MI" in labels(rows, later)
+        assert requests.call_count == 2
+
+
 @pytest.mark.parametrize("payload,reason", [
     (response(), "matched"), (response([]), "empty_response"),
     (response([provider(ident="AAL123")]), "no_verified_match"),

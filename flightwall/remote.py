@@ -184,7 +184,7 @@ class RemoteServer:
         _private_json(self._state_path, self._state)
 
     def _onboarding_dispatch(self, handler, method, path):
-        if path.casefold() != "/setup" and not path.startswith("/setup/"):
+        if path.casefold() != "/setup" and path != "/companion" and not path.startswith(("/setup/", "/companion/")):
             return False
         with self._lock:
             if self._onboarding is None:

@@ -48,6 +48,12 @@ def _response(people=2, input_tokens=830):
                 {"type": "output_text", "text": json.dumps({"people": people})}]}]}
 
 
+def _scene(people=2, activity="carrying_box"):
+    result = _response(people)
+    result["output"][0]["content"][0]["text"] = json.dumps({"people": people, "activity": activity})
+    return result
+
+
 @pytest.fixture
 def worker(tmp_path):
     data = tmp_path / "data"
@@ -114,6 +120,89 @@ def test_budget_is_separate_fail_closed_and_rolls_in_utc(worker, monkeypatch):
     assert json.loads(ledger.read_text())["reserved_cents"] == 1
 
 
+def test_activity_uses_same_bounded_request_and_expires_at_event_cutoff(worker, monkeypatch):
+    source, config = worker
+    config["camera_activity_enabled"] = True
+    sample = _request(source.exchange)
+    sent = []
+    monkeypatch.setattr(counting, "request_json", lambda path, key, body, **k: sent.append(body) or _scene())
+    source.poll(NOW)
+    source.poll(NOW + timedelta(seconds=2))
+    assert len(sent) == 1
+    payload = sent[0]
+    assert payload["store"] is False
+    assert len(payload["input"][0]["content"]) == 3
+    assert not any(private in json.dumps(payload) for private in (EVENT, sample["at"], "Private test camera"))
+    schema = payload["text"]["format"]["schema"]
+    assert schema["required"] == ["people", "activity"]
+    assert schema["properties"]["activity"]["enum"] == [None, *counting.ACTIVITIES]
+    ledger = source.data_dir / counting.LEDGER_FILE
+    labels = source.data_dir / counting.ACTIVITY_FILE
+    assert json.loads(ledger.read_text())["reserved_cents"] == 1
+    assert "activity" not in ledger.read_text() and not (source.exchange / counting.ACTIVITY_FILE).exists()
+    assert json.loads(labels.read_text()) == {
+        "schema": 1, "events": {EVENT: {"at": sample["at"], "activity": "carrying_box"}}}
+    # Older companions can continue to validate the original counts schema.
+    result = json.loads((source.exchange / counting.RESULTS_FILE).read_text())
+    assert counts._counts(result, NOW) == {(EVENT, datetime.fromisoformat(sample["at"])): 2}
+    config["guest_mode"] = True
+    (source.data_dir / "openai.key").unlink()
+    source.poll(datetime.fromisoformat(sample["at"]) + timedelta(hours=48))
+    assert not labels.exists() and len(sent) == 1
+    assert json.loads(ledger.read_text())["counts"] == {}
+
+
+def test_activity_switch_does_not_rebill_and_erases_private_labels(worker, monkeypatch):
+    source, config = worker
+    sent = []
+
+    def send(path, key, payload, **kwargs):
+        fields = payload["text"]["format"]["schema"]["required"]
+        sent.append(fields)
+        return _scene() if "activity" in fields else _response()
+
+    monkeypatch.setattr(counting, "request_json", send)
+    _request(source.exchange)
+    source.poll(NOW)
+    config["camera_activity_enabled"] = True
+    source.poll(NOW)
+    labels = source.data_dir / counting.ACTIVITY_FILE
+    assert not labels.exists()
+    _request(source.exchange, OTHER)
+    source.poll(NOW)
+    assert set(json.loads(labels.read_text())["events"]) == {OTHER}
+    config["camera_activity_enabled"] = False
+    source.poll(NOW)
+    assert not labels.exists()
+    assert sent == [["people"], ["people", "activity"]]
+
+
+@pytest.mark.parametrize("people,code", ((None, "walking"), (1, "private freeform text"), (2, ["walking"])))
+def test_unapproved_or_unconfirmed_activity_cannot_enter_storage(worker, monkeypatch, people, code):
+    source, config = worker
+    config["camera_activity_enabled"] = True
+    _request(source.exchange)
+    monkeypatch.setattr(counting, "request_json", lambda *a, **k: _scene(people, code))
+    source.poll(NOW)
+    assert not (source.data_dir / counting.ACTIVITY_FILE).exists()
+    assert json.loads((source.data_dir / counting.LEDGER_FILE).read_text())["counts"][EVENT]["people"] is None
+
+
+def test_activity_revoked_before_model_returns_is_not_saved(worker, monkeypatch):
+    source, config = worker
+    config["camera_activity_enabled"] = True
+    _request(source.exchange)
+
+    def send(*args, **kwargs):
+        config["camera_activity_enabled"] = False
+        return _scene()
+
+    monkeypatch.setattr(counting, "request_json", send)
+    source.poll(NOW)
+    assert not (source.data_dir / counting.ACTIVITY_FILE).exists()
+    assert json.loads((source.data_dir / counting.LEDGER_FILE).read_text())["counts"][EVENT]["people"] == 2
+
+
 def test_bad_provider_usage_stops_further_sends_and_keeps_clips_browsable(worker, monkeypatch):
     source, _ = worker
     _request(source.exchange)
@@ -125,6 +214,33 @@ def test_bad_provider_usage_stops_further_sends_and_keeps_clips_browsable(worker
     assert len(calls) == 1
     ledger = json.loads((source.data_dir / counting.LEDGER_FILE).read_text())
     assert ledger["halted"] and ledger["counts"][EVENT]["people"] is None
+
+
+def test_idle_poll_expires_stored_counts_without_resetting_spend_or_unhalting(worker, monkeypatch):
+    source, _ = worker
+    monkeypatch.setattr(counting, "request_json", lambda *a, **k: pytest.fail("Unexpected paid request"))
+    ledger = source.data_dir / counting.LEDGER_FILE
+    cutoff = NOW - timedelta(hours=48)
+    rows = {EVENT: {"at": cutoff.isoformat(), "people": 1},
+            OTHER: {"at": (cutoff + timedelta(seconds=1)).isoformat(), "people": 2}}
+    original = {"schema": 1, "month": NOW.strftime("%Y-%m"), "reserved_cents": 49,
+                "halted": True, "counts": rows}
+    private_json(ledger, original)
+    source.poll(NOW)
+    assert json.loads(ledger.read_text()) == original | {"counts": {OTHER: rows[OTHER]}}
+    source.poll(NOW + timedelta(seconds=1))
+    assert json.loads(ledger.read_text()) == original | {"counts": {}}
+
+
+def test_clock_correction_cannot_rebill_a_counted_clip(worker, monkeypatch):
+    source, _ = worker
+    calls = []
+    monkeypatch.setattr(counting, "request_json", lambda *a, **k: calls.append(True) or _response())
+    _request(source.exchange)
+    source.poll(NOW)
+    source.poll(NOW - timedelta(minutes=20))
+    source.poll(NOW)
+    assert len(calls) == 1
 
 
 def test_expired_unindexed_and_invalid_image_samples_cost_nothing(worker, monkeypatch):

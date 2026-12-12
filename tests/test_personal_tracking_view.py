@@ -66,6 +66,31 @@ def test_exact_lisa_flight_is_a_separate_card_not_duty_or_observed_phone_presenc
     assert status == original
 
 
+def test_fresh_gate_eta_is_separate_from_schedule_and_survives_touchdown_only_until_gate_in():
+    row = tracked_row()
+    provider = row["provider"]
+    provider["times"]["estimated_in"] = (NOW + timedelta(minutes=103)).isoformat()
+    state = state_for(row) | {"rotation_paused": True}
+    eta = "GATE ETA Tue 1:43 PM CST"
+    text, _ = labels(state)
+    assert eta in text and "PLANNED ROUTE / SCHED 11:30 AM - 1:30 PM CST" in text
+    assert eta not in labels(state | {"now": (NOW + timedelta(seconds=301)).isoformat()})[0]
+    for changes in ({"cancelled": True}, {"diverted": True}, {"phase": "blocked"},
+                    {"flight_id": "other"}, {"times": {"estimated_on": provider["times"]["estimated_in"]}},
+                    {"times": {"estimated_in": NOW.isoformat()}}):
+        modified = deepcopy(row)
+        modified["provider"].update(changes)
+        assert not any(line.startswith("GATE ETA") for line in labels(state_for(modified))[0])
+    provider.update(phase="landed")
+    provider["times"]["actual_on"] = NOW.isoformat()
+    text, _ = labels(state)
+    assert "LANDED 12:00 PM CST" in text and eta in text
+    provider.update(phase="at_gate")
+    provider["times"]["actual_in"] = NOW.isoformat()
+    text, _ = labels(state)
+    assert "AT GATE 12:00 PM CST" in text and eta not in text
+
+
 @pytest.mark.parametrize("changes", [{"guest_mode": True}, {"demo": True},
     {"lisa_flight_tracking_enabled": False}, {"flightaware_enabled": False},
     {"personal_travel_cards_visible": False}])

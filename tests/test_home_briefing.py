@@ -185,6 +185,31 @@ def test_detailed_host_refresh_retries_missing_message_section_once(tmp_path):
         assert fetch.call_count == 3
 
 
+def test_pending_guest_requests_prioritize_urgent_and_clear_on_failed_check(tmp_path):
+    config = CFG | {"guest_ops_details_enabled": True, "guest_message_summaries_enabled": True}
+    source = HomeBriefing(tmp_path, lambda: config)
+    (tmp_path / "hospitable.key").write_text("test-credential", encoding="utf-8")
+    now = NOW - timedelta(hours=2)
+    pending = {"date": "2026-11-27", "kind": "pending"}
+    reply = {"topic": "parking", "action": "reply"}
+    rows = [pending | {"message_brief": {"topic": "checked_out", "action": "notice"}},
+            pending | {"date": "2026-11-18", "message_brief": reply},
+            pending | {"message_brief": reply},
+            pending | {"message_brief": reply | {"urgent": True}}]
+    with patch("flightwall.home_briefing.PUBLIC_SECTIONS", {}), \
+            patch("flightwall.home_briefing.fetch_host_operations",
+                  side_effect=[{"guest_ops": [], "guest_messages": rows}, OSError, {"guest_messages": []}]) as fetch:
+        source.refresh(now)
+        shown = source.snapshot(now, config)["guest_messages"]["rows"]
+        assert len(shown) == 3 and shown[0]["message_brief"]["urgent"] is True
+        assert shown[-1]["message_brief"]["action"] == "notice"
+        later = now + timedelta(minutes=15)
+        source.refresh(later)
+        assert "guest_messages" not in source.snapshot(later, config)
+        source.refresh(later + timedelta(seconds=90))
+        assert fetch.call_count == 3
+
+
 def test_guest_text_summary_requires_opt_in_and_stays_out_of_voice_projection(tmp_path):
     config = CFG | {"guest_ops_details_enabled": True, "guest_message_summaries_enabled": True}
     callback = Mock()

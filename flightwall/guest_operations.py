@@ -391,18 +391,23 @@ def _latest_guest_message(opener, token, identity, listed_at, now, message_summa
         return None
     brief = None
     if latest_body:
-        from .guest_message_brief import message_brief, message_facts, message_resolution
+        from .guest_message_brief import message_brief, message_facts, message_resolution, operational_brief
 
         if message_resolution(latest_body):
             return None
+        facts = message_facts(latest_body)
         if message_text_summary is not None:
             brief = message_brief(message_text_summary(latest_body, private_labels))
-        if brief is None:
-            facts = message_facts(latest_body)
-            if facts:
-                # Text requests already had their chance to use the budget.
-                selected = message_summary(facts) if message_text_summary is None and message_summary is not None else facts[0]
-                brief = message_brief(selected)
+            # Don't let a polite sign-off make a reported outage or a
+            # specific unresolved question disappear from the action count.
+            if (brief and brief["action"] in {"notice", "review"} and facts
+                    and facts[0]["action"] in {"reply", "investigate"} and facts[0]["topic"] != "question"):
+                brief = None
+        if brief is None and facts:
+            # Text requests already had their chance to use the budget.
+            selected = message_summary(facts) if message_text_summary is None and message_summary is not None else facts[0]
+            brief = message_brief(selected)
+        brief = operational_brief(latest_body, brief)
     return guest, brief
 
 

@@ -290,7 +290,7 @@ def test_next_page_is_separate_for_each_query_and_account_change_discards_cursor
     assert feed.sync(NOW)["status"] == "ready"
     mail.calls.clear()
     assert feed.sync(NOW)["status"] == "ready"
-    assert [c[2]["pageToken"] for c in mail.calls] == ["airline-page", "reservation-page"]
+    assert [c[2].get("pageToken") for c in mail.calls] == [None, None, "airline-page", "reservation-page"]
     assert feed.sync(NOW)["status"] == "ready"
     mail.auth = "new-authorization"
     assert feed.status()["status"] == "waiting"

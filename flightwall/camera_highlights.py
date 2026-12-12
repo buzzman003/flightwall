@@ -13,7 +13,7 @@ from PIL import Image
 
 from .config import private_json
 from .echo_timers import _private, _utc_stamp, read_private_exchange, read_private_exchange_bytes
-from .highlight_player import EXCHANGE, HA_BASE, MAIN_EXCHANGE, HighlightPlayer
+from .highlight_player import EXCHANGE, EXCERPT_SECONDS, HA_BASE, MAIN_EXCHANGE, PLAY_SECONDS, HighlightPlayer
 
 
 VIEW = "camera_highlights"
@@ -21,6 +21,22 @@ DATA_DIR = Path("/userdata/system/configs/flightwall")
 MAX_ROWS = 400
 MAX_AGE = timedelta(minutes=15)
 EVENT_WINDOW = timedelta(hours=48)
+REEL_WINDOW = timedelta(hours=24)
+REEL_LIMIT = 12
+ACTIVITY_FILE = "camera-activities.json"
+# Only these codes may cross from the model into the private event store.
+# Display words always come from this local vocabulary.
+ACTIVITIES = {
+    "carrying_box": "CARRYING A BOX",
+    "carrying_bag": "CARRYING A BAG",
+    "bending_down": "BENDING DOWN",
+    "with_bicycle": "WITH BICYCLE",
+    "with_dog": "WITH DOG",
+    "near_vehicle": "NEAR VEHICLE",
+    "at_door": "AT DOOR",
+    "walking": "WALKING",
+    "standing": "STANDING",
+}
 PAGE_SIZE = 5
 REQUEST_TIMEOUT = 65
 VIDEO_BOX = (23, 59, 466, 163)
@@ -31,6 +47,49 @@ THUMB_BYTES = 256 * 1024
 _ID = re.compile(r"[0-9a-f]{32}")
 _BAD_SAMPLE = (OSError, ValueError, OverflowError, RecursionError)
 _BAD_IMAGE = _BAD_SAMPLE + (Image.DecompressionBombError, Image.DecompressionBombWarning)
+
+
+def _read_activities(directory):
+    """Optional local sidecar keeps the established count and HA index protocols intact."""
+    if directory is None:
+        return {}
+    try:
+        document = read_private_exchange(directory, ACTIVITY_FILE, 512 * 1024)
+        if (not isinstance(document, dict) or set(document) != {"schema", "events"}
+                or type(document["schema"]) is not int or document["schema"] != 1
+                or not isinstance(document["events"], dict) or len(document["events"]) > 2048):
+            return {}
+        for identifier, item in document["events"].items():
+            if (not _ID.fullmatch(identifier) or not isinstance(item, dict) or set(item) != {"at", "activity"}
+                    or not isinstance(item["activity"], str) or item["activity"] not in ACTIVITIES):
+                return {}
+            _utc_stamp(item["at"])
+        return document["events"]
+    except _BAD_SAMPLE:
+        return {}
+
+
+def _reel(rows, representatives, counts, activities):
+    """Prefer new observations and group sizes, then spread the remaining slots across the day."""
+    selected, sizes, scenes, periods = set(), {}, {}, {}
+    for at, _, event_id in rows:
+        code = activities.get(event_id)
+        if code:
+            # An activity can change within a single same-size burst.
+            scenes.setdefault(code, event_id)
+        if event_id in representatives:
+            if not selected:
+                selected.add(event_id)
+            if event_id in counts:
+                sizes.setdefault(counts[event_id], event_id)
+            periods.setdefault((at.date(), at.hour // 2), event_id)
+    for candidates in (sizes.values(), scenes.values(), periods.values(),
+                       (row[2] for row in rows if row[2] in representatives)):
+        for event_id in candidates:
+            if len(selected) >= REEL_LIMIT:
+                break
+            selected.add(event_id)
+    return tuple(row for row in rows if row[2] in selected)
 
 
 def _read_index(exchange, now, zone):
@@ -95,8 +154,9 @@ def _installed_exchange():
 
 class CameraHighlights:
     def __init__(self, data_dir=None, *, exchange=None, player=None):
+        self.data_dir = Path(data_dir) if isinstance(data_dir, (str, os.PathLike)) else None
         self.exchange = exchange
-        if exchange is None and isinstance(data_dir, (str, os.PathLike)) and Path(data_dir) == DATA_DIR:
+        if exchange is None and self.data_dir == DATA_DIR:
             self.exchange = _installed_exchange()
         self.player = player if player is not None else HighlightPlayer()
         self.sample = None
@@ -104,6 +164,10 @@ class CameraHighlights:
         self.next_read = float("-inf")
         self.selected = 0
         self.show_all = self.has_groups = False
+        self.show_reel = False
+        self._reel_snapshot = None
+        self._reel_cache = None
+        self._activities = {}
         self._playlist = None
         self._playlist_total = self._playlist_skipped = 0
         self.pending = None
@@ -140,6 +204,7 @@ class CameraHighlights:
 
     def stop(self):
         self._playlist = None
+        self._reel_snapshot = None
         self._playlist_total = self._playlist_skipped = 0
         self._close_clip()
         self.message = ""
@@ -165,18 +230,35 @@ class CameraHighlights:
         self.sample = self._index = None
         self.selected = 0
         self.show_all = self.has_groups = False
+        self.show_reel = False
+        self._activities = {}
+        self._reel_cache = None
 
-    def update(self, tick, now, zone, *, permitted):
+    def update(self, tick, now, zone, *, permitted, activity_enabled=False):
         if not permitted or self.exchange is None:
             self._clear()
             self.next_read = float("-inf")
             return False
+        if activity_enabled is not True and self._activities:
+            self._activities = {}
+            self._reel_cache = None
+            if self.show_reel:
+                self.stop()
+                self.clear_thumbnail()
         if tick >= self.next_read:
             self.next_read = tick + 2
             try:
                 if not self._allowed_directory():
                     raise ValueError("Camera exchange is unavailable")
                 self._index = _read_index(self.exchange, now, zone)
+                self._reel_cache = None
+                if activity_enabled is True:
+                    saved = _read_activities(self.data_dir)
+                    self._activities = {
+                        event_id: saved[event_id]["activity"]
+                        for at, _, event_id in self._index[1]
+                        if event_id in saved and _utc_stamp(saved[event_id]["at"]) == at
+                    }
             except _BAD_SAMPLE:
                 self._clear()
                 return False
@@ -190,19 +272,36 @@ class CameraHighlights:
         return True
 
     def _eligible_rows(self, now):
-        cutoff = now - EVENT_WINDOW
-        return tuple(row for row in self._index[1] if cutoff < row[0] <= now)
+        cutoff = now - (REEL_WINDOW if self.show_reel else EVENT_WINDOW)
+        rows = tuple(row for row in self._index[1] if cutoff < row[0] <= now)
+        if not self.show_reel:
+            return rows
+        if self._reel_snapshot is not None:
+            # Keep the chosen clips in order as new events arrive. Drop expired or withdrawn clips.
+            return tuple(row for row in rows if (row[2], row[0]) in self._reel_snapshot)
+        if self._reel_cache is None or self._reel_cache[0] != rows:
+            self._reel_cache = rows, _reel(rows, self._index[2], self._index[3], self._activities)
+        return self._reel_cache[1]
 
     def _project_rows(self, now):
         stamp, _, representatives, _ = self._index
         eligible = self._eligible_rows(now)
-        self.has_groups = any(row[2] not in representatives for row in eligible)
+        self.has_groups = not self.show_reel and any(row[2] not in representatives for row in eligible)
         if self.has_groups and not (self.show_all or self._playlist is not None):
             playing_id = self.rows[self.selected][2] if self.rows and self.active else None
             eligible = tuple(row for row in eligible if row[2] in representatives or row[2] == playing_id)
         if eligible != self.rows:
             self._update_selection(eligible)
         self.sample = stamp, eligible
+
+    def toggle_reel(self, now):
+        if self._index is not None:
+            self.stop()
+            self.clear_thumbnail()
+            self.show_reel = not self.show_reel
+            self.show_all = False
+            self.selected = 0
+            self._project_rows(now)
 
     def toggle_all(self, now):
         if self._index is not None and self.has_groups:
@@ -252,7 +351,10 @@ class CameraHighlights:
             self._project_rows(now)
             return
         if self.rows:
-            self._request_clip(self.rows[self.selected][2], tick, now)
+            if self.show_reel:
+                self._reel_snapshot = {(row[2], row[0]) for row in self.rows}
+            if not self._request_clip(self.rows[self.selected][2], tick, now):
+                self._reel_snapshot = None
 
     def toggle_playlist(self, tick, now, *, selected_id=None):
         if self._playlist is not None:
@@ -271,6 +373,8 @@ class CameraHighlights:
             self.message = "SELECTED CLIP UNAVAILABLE"
             return
         self._playlist = deque(row[2] for row in eligible[start:])
+        if self.show_reel:
+            self._reel_snapshot = {(row[2], row[0]) for row in eligible}
         self._playlist_total = len(self._playlist)
         self._project_rows(now)
         self._start_next_clip(tick, now)
@@ -299,8 +403,10 @@ class CameraHighlights:
         try:
             if not self._allowed_directory():
                 raise ValueError("Camera exchange is unavailable")
-            private_json(self.exchange / "request.json",
-                         {"schema": 1, "id": event_id, "nonce": nonce, "requested_at": now.isoformat()})
+            request = {"schema": 1, "id": event_id, "nonce": nonce, "requested_at": now.isoformat()}
+            if self.show_reel and self._playlist is not None:
+                request["excerpt"] = True
+            private_json(self.exchange / "request.json", request)
         except _BAD_SAMPLE:
             self.message = "CLIP UNAVAILABLE"
             return False
@@ -319,12 +425,21 @@ class CameraHighlights:
                     reply = read_private_exchange(self.exchange, "playback.json", 2048)
                 except _BAD_SAMPLE:
                     return None
-                if (not isinstance(reply, dict) or set(reply) != {"schema", "id", "nonce", "status"}
+                fields = {"schema", "id", "nonce", "status"}
+                options = {}
+                if (isinstance(reply, dict) and "excerpt_start_ms" in reply
+                        and self.show_reel and self._playlist is not None and reply.get("status") == "ready"):
+                    offset = reply["excerpt_start_ms"]
+                    if type(offset) is not int or not 0 <= offset <= (PLAY_SECONDS - EXCERPT_SECONDS) * 1000:
+                        return None
+                    fields.add("excerpt_start_ms")
+                    options["excerpt_start_ms"] = offset
+                if (not isinstance(reply, dict) or set(reply) != fields
                         or type(reply["schema"]) is not int or reply["schema"] != 1
                         or reply["id"] != event_id or reply["nonce"] != nonce
                         or reply["status"] not in ("ready", "unavailable")):
                     return None
-                if reply["status"] == "ready" and self.player.start(self.exchange / ("clip-" + nonce + ".mp4")):
+                if reply["status"] == "ready" and self.player.start(self.exchange / ("clip-" + nonce + ".mp4"), **options):
                     self.pending = None
                     self.message = "STARTING VIDEO"
                 elif self.player.status == "busy" and reply["status"] == "ready":
@@ -341,6 +456,8 @@ class CameraHighlights:
 
     def _end_clip(self, message):
         self._close_clip()
+        if self._playlist is None:
+            self._reel_snapshot = None
         if message and self._playlist is not None:
             self._playlist_skipped += 1
         self.message = message
@@ -392,6 +509,8 @@ class CameraHighlights:
         counts = self._index[3] if self._index is not None else {}
         return {"rows": [(instant.astimezone(zone), name) for instant, name, _ in page],
                 "people_counts": [counts.get(event_id) for _, _, event_id in page],
+                "activities": [self._activities.get(event_id) for _, _, event_id in page],
+                "show_reel": self.show_reel,
                 "selected": self.selected - start, "first": start + 1, "count": len(self.rows),
                 "show_all": self.show_all, "has_groups": self.has_groups,
                 "playlist": (self._playlist_total - len(self._playlist), self._playlist_total)
@@ -415,13 +534,19 @@ def draw_highlights(draw, state, now):
     data = state.get("camera_highlights", {})
     rows = data.get("rows", ())
     playlist = data.get("playlist")
-    _header(draw, state, now, "CAMERA HIGHLIGHTS / LAST 48 HOURS")
+    reel = data.get("show_reel") is True
+    activities = data.get("activities", ())
+    _header(draw, state, now, "CAMERA REEL / LAST 24 HOURS" if reel else "CAMERA HIGHLIGHTS / LAST 48 HOURS")
     if data.get("playing"):
         control = f"A STOP / {playlist[0]}/{playlist[1]}" if playlist else "V STOP"
-        _text(draw, (15, 234), control + " / " + data.get("clip_label", ""), CYAN, max_width=440)
+        # Keep the time and camera above playback, clear of the shopping ticker.
+        _text(draw, (497, 40), control, AMBER, align="right")
+        _text(draw, (15, 50), data.get("clip_label", ""), WHITE, max_width=475)
         return
+    _text(draw, (497, 40), "R BACK TO 48H" if reel else "R 24H REEL", AMBER, align="right")
     if not rows:
-        _text(draw, (256, 123), "NO PERSON EVENTS CONFIRMED", MUTED, 2, align="center")
+        _text(draw, (256, 123), "NO HIGHLIGHTS IN LAST 24H" if reel else "NO PERSON EVENTS CONFIRMED",
+              MUTED, 2, align="center")
     else:
         counts = data.get("people_counts", ())
         people_labels = {1: "1 PERSON", 2: "2 PEOPLE", 3: "3+ PEOPLE"}
@@ -429,8 +554,15 @@ def draw_highlights(draw, state, now):
             y = 61 + index * 30
             selected = index == data["selected"]
             draw.rectangle((15, y, 263, y + 26), fill=PANEL, outline=CYAN if selected else LINE)
-            scale = 2 if _width(name, 2) <= 233 else 1
-            _text(draw, (23, y + (3 if scale == 2 else 6)), name, WHITE, scale, max_width=233)
+            code = activities[index] if index < len(activities) else None
+            label = ACTIVITIES.get(code) if isinstance(code, str) else None
+            width = 233
+            if label:
+                hint = "AI " + label
+                _text(draw, (255, y + 5), hint, AMBER, align="right")
+                width -= _width(hint) + 8
+            scale = 2 if not label and _width(name, 2) <= width else 1
+            _text(draw, (23, y + (3 if scale == 2 else 5)), name, WHITE, scale, max_width=width)
             detail = format_time(clock, date_format="%a %m/%d", include_zone=True)
             if index < len(counts) and counts[index] in people_labels:
                 detail += " / " + people_labels[counts[index]]
@@ -442,7 +574,9 @@ def draw_highlights(draw, state, now):
             else:
                 prompt = "LOADING PREVIEW" if data.get("thumbnail_loading") else "NO PREVIEW"
             _text(draw, (384, 123), prompt, MUTED, align="center")
-        controls = f"A STOP / {playlist[0]}/{playlist[1]}" if playlist else "V PLAY ONE / A PLAY FROM HERE"
+        controls = "V PLAY ONE / A PLAY REEL FROM HERE" if reel else "V PLAY ONE / A PLAY FROM HERE"
+        if playlist:
+            controls = f"A STOP / {playlist[0]}/{playlist[1]}"
         _text(draw, (384, 194), controls, CYAN, align="center")
         first, count = data["first"], data["count"]
         _text(draw, (497, 217), f"{first}-{first + len(rows) - 1} / {count}", MUTED, align="right")

@@ -191,6 +191,9 @@ def entry_render_state(status, config, entry, now=None):
              "selected_card": item if view in {"message", "inspiration", "health", "layover", "local_visit", "flight_watch", "personal_travel", "personal_tracking"} else None,
              "selected_layover": item if view == "layover" else None,
              "setup": (item or status.get("setup") or {}) if view == "setup" else None}
+    if view == "buzz_board":
+        state["active_layovers"] = status.get("layovers", [])
+        state["recent_vps_arrival"] = status.get("recent_vps_arrival")
     if view == "civic_alert" and item:
         state["civic_alert"] = next((row for row in visible_civic_alerts(status, config, now)
                                      if row["id"] == item.get("id")), None)
@@ -284,6 +287,40 @@ class RotationCursor:
         return max(0, min(1, 1 - elapsed / entry["duration_seconds"]))
 
 
+def _featured_photos(entries, focus, wall_now):
+    """Only rearrange already eligible slots. Keep the original deck for decode errors."""
+    if not isinstance(focus, dict) or focus.get("mode") not in ("more", "only"):
+        return entries
+    try:
+        if not 0 < (parse_time(focus["until"]) - wall_now).total_seconds() <= 86400:
+            return entries
+    except (KeyError, ValueError, TypeError, OverflowError, AttributeError):
+        return entries
+    photo = next((entry for entry in entries if entry["view"] == COUPLE_PHOTOS), None)
+    if not photo:
+        return entries
+    rest = [entry for entry in entries if entry["view"] != COUPLE_PHOTOS]
+    if focus["mode"] == "only":
+        return [dict(photo, key=f"album-{idx}") for idx in range(2)]
+    deck = []
+    for i in range(0, len(rest), 3):
+        deck.append(dict(photo, key=f"featured-{i}"))
+        deck.extend(rest[i:i+3])
+    return deck or entries
+
+
+def _select_rotation_entry(entries, cursor, photos, now, automatic, *, fallback=None):
+    entry = cursor.tick(entries, now, automatic)
+    showing_photo = entry["view"] == COUPLE_PHOTOS
+    if showing_photo and getattr(cursor, "photo_key", None) != entry["key"]:
+        photos.select(False)
+    cursor.photo_key = entry["key"] if showing_photo else None
+    if photos.select(showing_photo) is None and showing_photo:
+        entries = [slot for slot in (fallback or entries) if slot["view"] != COUPLE_PHOTOS]
+        entry = cursor.tick(entries, now, automatic)
+    return entries, entry
+
+
 class AnalogNavigation:
     """One navigation step per horizontal stick excursion, per controller."""
     def __init__(self):
@@ -310,7 +347,7 @@ ANIMATED_VIEWS = frozenset({
     "flight_status", "personal", "local_visit",
 })
 CARD_EFFECTS = ("wipe_left", "wipe_right", "wipe_up", "wipe_down")
-WEATHER_MOTION_VIEWS = frozenset({"weather", "airport_today", "trip_weather"})
+WEATHER_MOTION_VIEWS = frozenset({"weather", "airport_today", "trip_weather", "buzz_board"})
 HEADER_MOTION_VIEWS = WEATHER_MOTION_VIEWS | {"home", "details", "schedule", "map", "trip_summary", "trip_map"}
 
 
@@ -1293,7 +1330,7 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
                         change_setting(-1 if event.key == pygame.K_LEFT else 1)
                     elif (camera_card_active and not (settings_open or help_open)
                           and event.key in {pygame.K_UP, pygame.K_DOWN, pygame.K_PAGEUP, pygame.K_PAGEDOWN,
-                                            pygame.K_v, pygame.K_a, pygame.K_b}):
+                                            pygame.K_v, pygame.K_a, pygame.K_b, pygame.K_r}):
                         camera_actions.append(event.key)
                     elif event.key in {pygame.K_LEFT, pygame.K_RIGHT}:
                         (cursor.advance if event.key == pygame.K_RIGHT else cursor.retreat)(entries, time.monotonic())
@@ -1339,9 +1376,14 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
             playlist_start_id = None
             if camera_actions and camera_actions[0] == pygame.K_a and highlights.rows:
                 playlist_start_id = highlights.rows[highlights.selected][2]
-            if highlights.update(now, wall_now, zone, permitted=private_display_ready and not sleeping and not error):
+            if highlights.update(now, wall_now, zone, permitted=private_display_ready and not sleeping and not error,
+                                 activity_enabled=(config.get("camera_activity_enabled") is True and
+                                                   config.get("camera_group_count_enabled") is True)):
                 entries = [*entries, {"key": CAMERA_HIGHLIGHTS, "view": CAMERA_HIGHLIGHTS,
                                       "duration_seconds": config.get("rotation_seconds", 15)}]
+            original_entries = entries
+            if photos_permitted and not highlights.active:
+                entries = _featured_photos(entries, current_status.get("photo_focus"), wall_now)
             camera_controls = cursor.key == CAMERA_HIGHLIGHTS and not (settings_open or help_open or sleeping or error)
             if camera_controls and highlights.sample is not None:
                 for action in camera_actions:
@@ -1351,7 +1393,9 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
                         highlights.toggle_playlist(now, wall_now, selected_id=playlist_start_id)
                         playlist_start_id = None
                     else:
-                        if action == pygame.K_b:
+                        if action == pygame.K_r:
+                            highlights.toggle_reel(wall_now)
+                        elif action == pygame.K_b:
                             highlights.toggle_all(wall_now)
                         elif action in {pygame.K_PAGEUP, pygame.K_PAGEDOWN}:
                             highlights.move_page(1 if action == pygame.K_PAGEDOWN else -1)
@@ -1361,12 +1405,9 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
                             cursor.hold_until = now + 45
             else:
                 highlights.stop()
-            entry = cursor.tick(entries, now, automatic and not highlights.active)
+            entries, entry = _select_rotation_entry(entries, cursor, couple_photos, now,
+                                                    automatic and not highlights.active, fallback=original_entries)
             show_couple_photo = entry["view"] == COUPLE_PHOTOS
-            if couple_photos.select(show_couple_photo) is None and show_couple_photo:
-                entries.pop()
-                entry = cursor.tick(entries, now, automatic and not highlights.active)
-                show_couple_photo = False
             camera_card_active = entry["view"] == CAMERA_HIGHLIGHTS
             video = highlights.video_frame(now, wall_now) if camera_card_active and camera_controls else None
             thumbnail = highlights.thumbnail_frame(now, wall_now, visible=camera_card_active and photos_permitted and not error)

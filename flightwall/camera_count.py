@@ -1,4 +1,4 @@
-"""Count visible people in bounded samples from the private camera exchange."""
+"""Count people and optionally label visible activity in the same private sample."""
 
 from base64 import b64decode, b64encode
 from contextlib import suppress
@@ -11,7 +11,7 @@ import stat
 
 from PIL import Image
 
-from .camera_highlights import DATA_DIR, _installed_exchange, _read_index
+from .camera_highlights import ACTIVITIES, ACTIVITY_FILE, DATA_DIR, _installed_exchange, _read_activities, _read_index
 from .config import private_json
 from .dinner_options import request_json
 from .echo_timers import _private, _utc_stamp, read_private_exchange, read_private_exchange_bytes
@@ -57,19 +57,26 @@ def _clean_frame(encoded):
             return "data:image/jpeg;base64," + b64encode(clean.getvalue()).decode("ascii")
 
 
-def _payload(frames):
-    content = [{"type": "input_text", "text": (
+def _payload(frames, *, activity=False):
+    instructions = (
         "Estimate the highest number of clearly visible, simultaneous people in any one of the supplied frames. "
-        "Count each image independently. Do not combine across images or compare, describe, identify, recognize, "
-        "track, or infer anything about people. Ignore people pictured on screens or signs, and ignore reflections. "
-        "Return 1, 2, or 3 (meaning three or more). Return null if no people are visible or the count is uncertain.")}]
+        "Count each image independently. Do not combine across images, identify, recognize, track, or compare "
+        "people. Ignore text, screens, signs and reflections. Never infer personal traits, intent or risk. "
+        "Return 1, 2, or 3 (meaning three or more). Return null if no people are visible or the count is uncertain.")
+    properties = {"people": {"type": ["integer", "null"], "enum": [None, 1, 2, 3]}}
+    if activity:
+        instructions += (
+            " In a frame with that count, choose the most specific clearly visible activity in the list. "
+            "For example, a person holding a box near a car is carrying_box. Do not guess a person's role, "
+            "destination or what happened before or after. Use null if unclear or the count is null.")
+        properties["activity"] = {"type": ["string", "null"], "enum": [None, *ACTIVITIES]}
+    content = [{"type": "input_text", "text": instructions}]
     content.extend({"type": "input_image", "image_url": image, "detail": "low"} for image in frames)
     return {"model": MODEL, "store": False, "service_tier": "default", "max_output_tokens": MAX_OUTPUT_TOKENS,
             "input": [{"role": "user", "content": content}], "text": {"format": {
                 "name": "visible_group_size", "type": "json_schema", "strict": True, "schema": {
-                    "type": "object", "properties": {"people": {"type": ["integer", "null"],
-                                                                "enum": [None, 1, 2, 3]}},
-                    "required": ["people"], "additionalProperties": False,
+                    "type": "object", "properties": properties,
+                    "required": list(properties), "additionalProperties": False,
                 },
             }}}
 
@@ -85,7 +92,7 @@ def _within_usage(result):
             and usage.get("total_tokens") == sum(figures))
 
 
-def _parse(result):
+def _parse(result, *, activity=False):
     if result.get("status") != "completed" or result.get("error") or result.get("incomplete_details"):
         return None
     messages = result.get("output")
@@ -101,17 +108,36 @@ def _parse(result):
     if not isinstance(text, str) or len(text) > 64:
         return None
     value = json.loads(text)
-    if isinstance(value, dict) and set(value) == {"people"} and _valid_size(value["people"]):
-        return value["people"]
+    expected = {"people", "activity"} if activity else {"people"}
+    if isinstance(value, dict) and set(value) == expected and _valid_size(value["people"]):
+        code = value.get("activity")
+        if code is None or (value["people"] is not None and isinstance(code, str) and code in ACTIVITIES):
+            return value["people"], code
     return None
 
 
+def _sync_activities(directory, ledger, event_id=None, code=None):
+    """Called under the reservation lock. Only keep labels for the exact current count records."""
+    saved = _read_activities(directory)
+    current = ledger["counts"]
+    events = {identifier: item for identifier, item in saved.items()
+              if identifier in current and current[identifier]["at"] == item["at"]}
+    if code is not None:
+        events[event_id] = {"at": current[event_id]["at"], "activity": code}
+    if events != saved:
+        if events:
+            private_json(directory / ACTIVITY_FILE, {"schema": 1, "events": events})
+        else:
+            (directory / ACTIVITY_FILE).unlink(missing_ok=True)
+
+
 def _ledger(directory, now):
+    """Return the validated monthly ledger and whether event counts have aged out."""
     month = now.strftime("%Y-%m")
     try:
         value = read_private_exchange(directory, LEDGER_FILE, MAX_LEDGER_BYTES)
     except FileNotFoundError:
-        return {"schema": 1, "month": month, "reserved_cents": 0, "halted": False, "counts": {}}
+        return {"schema": 1, "month": month, "reserved_cents": 0, "halted": False, "counts": {}}, False
     if (not isinstance(value, dict) or set(value) != {"schema", "month", "reserved_cents", "halted", "counts"}
             or type(value["schema"]) is not int or value["schema"] != 1
             or not isinstance(value["month"], str) or not _MONTH.fullmatch(value["month"]) or value["month"] > month
@@ -124,11 +150,13 @@ def _ledger(directory, now):
         if (not _ID.fullmatch(event_id) or not isinstance(item, dict) or set(item) != {"at", "people"}
                 or not _valid_size(item["people"])):
             raise ValueError("Camera analysis budget ledger is invalid")
-        if timedelta(0) <= now - _utc_stamp(item["at"]) < timedelta(hours=48):
+        # A clock correction must not discard a newer reservation and allow a repeat charge.
+        # The companion separately filters results to its current 48-hour window.
+        if now - _utc_stamp(item["at"]) < timedelta(hours=48):
             counts[event_id] = item
     if value["month"] != month:
         value.update(month=month, reserved_cents=0, halted=False)
-    return value | {"counts": counts}
+    return value | {"counts": counts}, len(counts) != len(value["counts"])
 
 
 def _can_reserve(ledger):
@@ -145,6 +173,7 @@ class CameraGroupCount:
         self.private_lock = private_lock
         self._policy = None
         self._counts = None
+        self._activity_enabled = None
 
     def _key(self):
         return read_private_exchange_bytes(self.data_dir, "openai.key", 600).decode("ascii").strip()
@@ -195,13 +224,31 @@ class CameraGroupCount:
     def poll(self, now=None):
         """Reserve before each one-shot request. Unknown, failed, and expired clips stay browsable."""
         now = datetime.now(timezone.utc) if now is None else now.astimezone(timezone.utc)
+        if self.exchange is None:
+            return
         try:
-            if self.exchange is None or not self._valid_exchange():
+            config = self.config_getter()
+            activity = config.get("camera_group_count_enabled") is True and config.get("camera_activity_enabled") is True
+            if not activity and self._activity_enabled is not False and (self.data_dir / ACTIVITY_FILE).exists():
+                with self.private_lock():
+                    (self.data_dir / ACTIVITY_FILE).unlink(missing_ok=True)
+            ledger, expired = _ledger(self.data_dir, now)
+            if expired or (activity and self._activity_enabled is not True):
+                # Prune even in guest mode, with no key, or if the companion is offline.
+                # Reload under the reservation lock before removing stale event metadata.
+                with self.private_lock():
+                    ledger, expired = _ledger(self.data_dir, now)
+                    if expired:
+                        private_json(self.data_dir / LEDGER_FILE, ledger)
+                    if activity:
+                        with suppress(*_BAD):
+                            _sync_activities(self.data_dir, ledger)
+            self._activity_enabled = activity
+            if not self._valid_exchange():
                 return
             if not self._enabled() or not _KEY.fullmatch(key := self._key()):
                 self.close()
                 return
-            ledger = _ledger(self.data_dir, now)
             self._publish(now, ledger)
         except _BAD:
             self.close()
@@ -214,7 +261,7 @@ class CameraGroupCount:
             event_id, at, frames = sample
             result = {"at": at, "people": None}
             with self.private_lock():
-                ledger = _ledger(self.data_dir, now)
+                ledger, _ = _ledger(self.data_dir, now)
                 if not _can_reserve(ledger) or event_id in ledger["counts"] or not self._enabled() or self._key() != key:
                     return
                 ledger["reserved_cents"] += RESERVE_CENTS
@@ -224,14 +271,21 @@ class CameraGroupCount:
                 return
             # At 4.1 mini standard rates, 2,400 input and 128 output tokens are below 1 cent.
             # The fixed prompt and 2 × 512 × 288 patch-based images fit this envelope.
-            response = request_json("/v1/responses", key, _payload(frames), max_request_bytes=MAX_REQUEST_BYTES)
+            activity = activity and self.config_getter().get("camera_activity_enabled") is True
+            response = request_json("/v1/responses", key, _payload(frames, activity=activity),
+                                    max_request_bytes=MAX_REQUEST_BYTES)
             with self.private_lock():
-                ledger = _ledger(self.data_dir, now)
+                ledger, _ = _ledger(self.data_dir, now)
+                code = None
                 if not _within_usage(response):
                     ledger["halted"] = True
                 elif self._enabled():
-                    ledger["counts"][event_id] = {"at": at, "people": _parse(response)}
+                    people, code = _parse(response, activity=activity) or (None, None)
+                    ledger["counts"][event_id] = {"at": at, "people": people}
                 private_json(self.data_dir / LEDGER_FILE, ledger)
+                if code is not None and self.config_getter().get("camera_activity_enabled") is True:
+                    with suppress(*_BAD):
+                        _sync_activities(self.data_dir, ledger, event_id, code)
             if self._enabled():
                 self._publish(now, ledger)
             else:

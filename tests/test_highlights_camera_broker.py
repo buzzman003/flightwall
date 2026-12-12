@@ -282,6 +282,62 @@ def test_thumbnail_prefers_archive_still_and_extracts_near_trigger_when_missing(
     assert list(tmp_path.iterdir()) == []
 
 
+@pytest.mark.parametrize(("offset", "positions"), [
+    (45, [45.5, 47.5]),  # A long pre-roll should not yield empty frames from the start.
+    (59, [59.5, 57.5]),  # Keep both samples inside the clip, even for a late trigger.
+    (-1, [0.5, 2.5]),
+])
+def test_cached_thumbnail_and_count_sample_match_the_person_trigger(monkeypatch, tmp_path, offset, positions):
+    from integrations.home_assistant.custom_components.flightwall_highlights import counts
+
+    row = _row()
+    start = CLIP_AT - timedelta(seconds=offset)
+    row.times_near = lambda _stamp, _zone: (start, start + timedelta(seconds=60))
+    tags = highlights._person_evidence(_event(), {("Station", "Driveway")}, NOW)
+    selected = highlights._match(CAMERA, "Fixture", row, NOW, ZONE, tags)
+    cached = tmp_path / "sample.mp4"
+    captured, sampled, requests = [], [], []
+
+    @asynccontextmanager
+    async def timeout(_seconds):
+        yield
+
+    async def executor(func, *args):
+        return func(*args)
+
+    async def extract(_hass, source, target, position):
+        assert source == cached
+        captured.append(position)
+        Image.new("RGB", (32, 18), "red").save(target)
+
+    async def sample(_command, source, position):
+        assert source == cached
+        sampled.append(position)
+        return "test-frame"
+
+    monkeypatch.setitem(sys.modules, "eufy_home_security.events", Value(is_station_still_path=lambda _path: False))
+    monkeypatch.setitem(sys.modules, "eufy_home_security.exceptions", Value(EufySecurityError=ValueError))
+    monkeypatch.setitem(sys.modules, "custom_components.eufy_home_security.snapshots",
+                        Value(ffmpeg_command=lambda _hass: ["test"]))
+    monkeypatch.setattr(highlights.asyncio, "timeout", timeout)
+    monkeypatch.setattr(highlights, "_extract_frame", extract)
+    monkeypatch.setattr(counts, "_sample_frame", sample)
+    monkeypatch.setattr(counts, "datetime", Value(now=lambda _zone: NOW))
+    hass = Value(async_add_executor_job=executor)
+    exchange = Value(root=tmp_path, cache_enabled=lambda: True, cached_clip=lambda *_: cached,
+                     write=lambda _file, payload: requests.append(payload))
+    worker = counts.GroupCounts(hass, exchange)
+    worker.accepting = True
+    monkeypatch.setattr(worker, "_snapshot", lambda _now: (True, True, {}))
+    with pytest.raises(StopIteration):
+        highlights._capture_thumbnail(hass, exchange, selected).send(None)
+    with pytest.raises(StopIteration):
+        worker.sample(selected, cached).send(None)
+    assert captured == positions[:1]
+    assert sampled == positions
+    assert len(requests) == 1 and len(requests[0]["frames"]) == 2
+
+
 def test_broker_stages_only_an_explicit_request_for_a_known_clip_in_window(monkeypatch):
     staged, replies = [], []
     request = highlights._Request("a" * 32, "b" * 32)
@@ -323,6 +379,36 @@ def test_broker_stages_only_an_explicit_request_for_a_known_clip_in_window(monke
     play()
     assert staged == [(request, chosen)]
     assert replies[-1] == request.reply("ready")
+
+
+@pytest.mark.parametrize("offset,duration,expected_ms", ((45.125, 60, 43125), (59, 60, 52000), (-3, 14, 0), (3, 4, 0)))
+def test_reel_seeks_around_confirmed_trigger_and_binds_excerpt_to_request(monkeypatch, tmp_path,
+                                                                        offset, duration, expected_ms):
+    raw = {"schema": 1, "id": "a" * 32, "nonce": "b" * 32, "requested_at": NOW.isoformat(), "excerpt": True}
+    request = highlights._Request.fresh(raw, NOW)
+    assert request.excerpt and request.matches(raw) and not request.matches(raw | {"excerpt": False})
+    assert highlights._Request.fresh(raw | {"excerpt": 1}, NOW) is None
+    replies = []
+    exchange = highlights._Exchange(tmp_path)
+    monkeypatch.setattr(exchange, "clear_media", lambda: None)
+    monkeypatch.setattr(exchange, "request", lambda: raw)
+    monkeypatch.setattr(exchange, "write", lambda path, data: replies.append((path, data)))
+
+    async def executor(func, *args):
+        return func(*args)
+
+    async def stage(_hass, _exchange, submitted, selected):
+        assert submitted == request and selected.at == CLIP_AT
+
+    monkeypatch.setattr(highlights, "_stage_media", stage)
+    broker = highlights._Broker(Value(async_add_executor_job=executor), exchange, ZONE)
+    broker.sampled = NOW
+    broker.selected[request.id] = Value(at=CLIP_AT, trigger_offset=offset, duration=duration)
+    with pytest.raises(StopIteration):
+        broker._play(request, NOW).send(None)
+    assert replies == [("playback.json", request.reply("ready") | {"excerpt_start_ms": expected_ms})]
+    exchange.respond(request, "unavailable", expected_ms)
+    assert replies[-1] == ("playback.json", request.reply("unavailable"))
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Broker runs in Linux Home Assistant")

@@ -56,6 +56,7 @@ TIMER_CANCEL_PHRASES = {"cancel", "cancel that", "cancel timer", "cancel the tim
                         "stop timer", "stop the timer", "never mind", "nevermind"}
 AIRLINES = {"delta": "DL", "delta air lines": "DL", "delta airlines": "DL", "dl": "DL",
             "american": "AA", "american airlines": "AA", "aa": "AA",
+            "breeze": "MX", "breeze airways": "MX", "breeze airlines": "MX",
             "united": "UA", "united airlines": "UA", "ua": "UA",
             "allegiant": "G4", "allegiant air": "G4", "g4": "G4", "g four": "G4",
             "frontier": "F9", "frontier airlines": "F9", "f9": "F9", "f nine": "F9",
@@ -776,6 +777,15 @@ def _saved_personal_response(result, kind, context):
         return _speech("That entry was already replaced or cancelled. I have not restored it.", end=True)
     saved = "Already saved" if result.get("created") is False else "Saved"
     duplicate = " No duplicate was added." if result.get("created") is False else ""
+    recipe = ""
+    if kind == "dinner" and isinstance(result.get("recipe_status"), str):
+        recipe = {
+            "queued": " Recipe email queued.",
+            "accepted": " Gmail already accepted the recipe email.",
+            "unconfirmed": " I can't confirm the recipe email.",
+            "expired": " The recipe email expired before it could be sent.",
+            "unavailable": " I couldn't queue the recipe email.",
+        }.get(result["recipe_status"], "")
     try:
         title = _text(item["title"])
         zone = ZoneInfo(item["timezone"])
@@ -792,7 +802,7 @@ def _saved_personal_response(result, kind, context):
             if display_end <= _now():
                 return _speech(f"{saved} {title} for dinner on {_human_date(actual_day)}. "
                                "Its display window has already ended, so it will not appear. "
-                               "I have not moved it to tomorrow." + duplicate + hidden, end=True)
+                               "I have not moved it to tomorrow." + duplicate + recipe + hidden, end=True)
             sides = " with " + _sides(item["sides"]) if item.get("sides") else ""
             ready = ""
             if item.get("ready_at"):
@@ -808,7 +818,7 @@ def _saved_personal_response(result, kind, context):
                              + " and " + _human_time(until.astimezone(zone).strftime("%H:%M")))
             policy = " Menus show afternoons when Kids are Home." if context.get("dinner_requires_kids_home") is True else ""
             return _complete(f"{saved} {title}{sides} for dinner {_dinner_day_words(actual_day, zone)}."
-                             + (ready.rstrip(".") + "." if ready else "") + duplicate + hidden + policy)
+                             + (ready.rstrip(".") + "." if ready else "") + duplicate + recipe + hidden + policy)
         minutes = int((end.astimezone(timezone.utc) - start.astimezone(timezone.utc)).total_seconds() / 60)
         until = _human_time(local_end.strftime("%H:%M"))
         if local_end.date() != local_start.date():
@@ -818,7 +828,7 @@ def _saved_personal_response(result, kind, context):
                        f"Its display window is from midnight that day until {until}, when the appointment ends."
                        + duplicate + hidden)
     except (KeyError, TypeError, ValueError, ZoneInfoNotFoundError):
-        return _complete(f"{saved} the entry. Check the board for its actual display window." + duplicate + hidden)
+        return _complete(f"{saved} the entry. Check the board for its actual display window." + duplicate + recipe + hidden)
 
 
 def _authorized(event):
@@ -987,7 +997,7 @@ def _confirm_flight(pending):
 
 def _flight_prompt(pending):
     if not pending.get("airline"):
-        return _speech("Which airline? Say, the airline is Delta, American, United, Allegiant, Frontier, or an airline code.", pending)
+        return _speech("Which airline? You can say Delta, Breeze, or an airline code.", pending)
     if not pending.get("flight_number"):
         return _speech("What is the flight number? Say, the flight number is one hundred twenty three.", pending)
     if not pending.get("date"):

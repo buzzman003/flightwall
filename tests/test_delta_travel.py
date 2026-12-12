@@ -148,6 +148,16 @@ def test_overlapping_partner_aliases_are_rejected():
         parse_listing(payload(), NAMES, NOW, SALT, lisa_names=["ALEX MORGAN"])
 
 
+def test_middle_initial_in_html_only_requires_both_exact_approved_names():
+    booking = payload(passenger="ALEX R MORGAN")
+    booking["parts"][0]["parts"][0] = part("text/plain", dash_body(passenger="ALEX MORGAN"))
+    with pytest.raises(DeltaReview):
+        parse_listing(booking, ["ALEX R MORGAN"], NOW, SALT)
+    result = parse_listing(booking, NAMES, NOW, SALT)
+    assert len(result["records"]) == 2
+    assert {row["traveler"] for row in result["records"]} == {"chris"}
+
+
 @pytest.mark.parametrize("change", ["clock", "passenger", "locator"])
 def test_inconsistent_mime_alternatives_are_rejected(change):
     value = payload()
@@ -231,8 +241,38 @@ def test_success_keeps_only_narrow_records_private_hmac_and_aggregate_status(tmp
     assert 'subject:"Non Revenue Listing"' in feed.client.calls[0][1]["q"]
     before, touched = feed.travel.storage.path.read_bytes(), feed.travel.storage.path.stat().st_mtime_ns
     feed.sync(NOW)
+    assert [params.get("format") for _, params in feed.client.calls[4:]] == [None, "metadata"]
+    for sensitive in ("ALEX", "MORGAN", "123456789", "ZXCV12", "fictional1", "Employee"):
+        assert sensitive not in repr(feed._parsed_listings)
     assert feed.travel.storage.path.read_bytes() == before
     assert feed.travel.storage.path.stat().st_mtime_ns == touched
+
+
+@pytest.mark.parametrize("change", ["profile", "account", "date", "new_id", "trash", "disabled"])
+def test_delta_reuse_requires_current_authorized_metadata(tmp_path, change):
+    feed, cfg = enabled(tmp_path)
+    assert feed.sync(NOW)["status"] == "ready"
+    feed.client.calls.clear()
+    if change == "profile":
+        cfg["delta_travel_owner_names"] = '["TERRY TAYLOR"]'
+    elif change == "account":
+        feed.client._token = lambda: {"client_id": "different", "refresh_token": "other"}
+    elif change == "date":
+        feed.client.messages = [(metadata(received=NOW - timedelta(minutes=1)), payload())]
+    elif change == "new_id":
+        feed.client.messages = [(metadata(identifier="new"), payload())]
+    elif change == "trash":
+        feed.client.messages = [(metadata(labelIds=["TRASH"]), payload())]
+    else:
+        cfg["delta_travel_enabled"] = False
+    result = feed.sync(NOW)
+    if change in {"trash", "disabled"}:
+        assert not feed._parsed_listings
+        assert not any(p.get("format") == "full" for _, p in feed.client.calls)
+    else:
+        assert sum(p.get("format") == "full" for _, p in feed.client.calls) == 2
+    if change == "profile":
+        assert result["status"] == "review_needed" and not feed._parsed_listings
 
 
 def test_sync_can_import_partner_only_from_chris_mailbox_without_lisa_oauth(tmp_path):

@@ -16,10 +16,21 @@ from .mycrew import airport_zone
 
 
 _SCHEMA = re.compile(r"https?://schema\.org/([A-Za-z]+)")
+# Known large multipart templates have their own limits, scoped to the issuing domain.
+BREEZE_TOTAL = 192 * 1024
+ALLEGIANT_PART = 192 * 1024
+ALLEGIANT_TOTAL = 224 * 1024
+_STANDBY = re.compile(
+    r"\bNRSA\b|\b(?:fare|status|ticket type|booking type)\s*:\s*(?:space[- ]available|stand[- ]?by|listed|non[- ]?rev(?:enue)?)\b"
+    r"|\b(?:you are|you['’]re|passenger is) (?:listed (?:as|for|on) |on )?stand[- ]?by\b", re.I
+)
+_JUMPSEAT = re.compile(r"\b(?:fare|status|ticket type|booking type)\s*:\s*jump[- ]?seat\b"
+                       r"|\bjump[- ]?seat (?:requested|request received|listing)\b", re.I)
+_LISTING_SUBJECT = re.compile(r"\b(?:stand[- ]?by|space[- ]available|non[- ]?rev(?:enue)?)\b", re.I)
 _VOID = frozenset("area base br col embed hr img input link meta param source track wbr".split())
 _FIELDS = frozenset(("reservationNumber", "reservationStatus", "underName", "name",
                      "givenName", "additionalName", "familyName", "reservationFor",
-                     "airline", "iataCode", "flightNumber", "departureAirport",
+                     "airline", "provider", "iataCode", "flightNumber", "departureAirport",
                      "arrivalAirport", "departureTime", "arrivalTime"))
 
 
@@ -28,6 +39,18 @@ def _term(value):
         return None
     match = _SCHEMA.fullmatch(value)
     return match[1] if match else value
+
+
+def text_limit(issuer):
+    if issuer == "t.allegiant.com":
+        return ALLEGIANT_TOTAL
+    return BREEZE_TOTAL if issuer in {"flybreeze.com", "myidtravel.com"} else MAX_TEXT
+
+
+def airline_key(booking_salt, issuer, locator):
+    """Keep the issuer boundary and the receipt associations from older versions."""
+    value = ("airline-reservation-v2\0" + issuer + "\0" + locator).encode()
+    return hmac.new(booking_salt, value, hashlib.sha256).hexdigest()
 
 
 def _put(target, prop, value):
@@ -48,9 +71,13 @@ class _Markup(HTMLParser):
         self.microdata = []
         self.script = None
         self.frames = []
+        self.text = []
+        self.hidden = False
 
     def handle_starttag(self, tag, attributes):
         attrs = dict(attributes)
+        if tag in {"script", "style"}:
+            self.hidden = True
         if tag == "script" and (attrs.get("type") or "").lower().strip() == "application/ld+json":
             self.script = []
         parent = self.frames[-1][1] if self.frames else None
@@ -86,6 +113,8 @@ class _Markup(HTMLParser):
             self.handle_endtag(tag)
 
     def handle_data(self, data):
+        if not self.hidden:
+            self.text.append(data)
         if self.script is not None:
             self.script.append(data)
         elif self.frames:
@@ -97,6 +126,8 @@ class _Markup(HTMLParser):
                     break
 
     def handle_endtag(self, tag):
+        if tag in {"script", "style"}:
+            self.hidden = False
         if tag == "script" and self.script is not None:
             self.json_documents.append("".join(self.script))
             self.script = None
@@ -178,10 +209,15 @@ def _instant(value, station):
 
 def _flight(flight, received):
     flight = _typed(flight, "Flight")
-    carrier = _text(_typed(flight.get("airline"), "Airline").get("iataCode"), 2).upper()
+    carriers = {_text(_typed(flight[k], "Airline").get("iataCode"), 2).upper()
+                for k in ("airline", "provider") if k in flight}
+    if len(carriers) != 1:
+        raise DeltaReview(REVIEW)
+    carrier = carriers.pop()
     if not re.fullmatch(r"[A-Z0-9]{2}", carrier) or carrier.isdigit():
         raise DeltaReview(REVIEW)
-    number = _text(flight.get("flightNumber"), 12).upper()
+    value = flight.get("flightNumber")
+    number = str(value) if type(value) is int else _text(value, 12).upper()
     match = re.fullmatch(r"(?:" + carrier + r"\s*)?(\d{1,4})", number, re.ASCII)
     if not match or int(match[1]) == 0:
         raise DeltaReview(REVIEW)
@@ -198,7 +234,7 @@ def _flight(flight, received):
             "updated_at": received.isoformat(), "traveler": "lisa"}
 
 
-def _itinerary(nodes, aliases, received, allow_cancellation):
+def _itinerary(nodes, aliases, received, allow_cancellation, listing_status):
     locator = None
     records = {}
     if len(nodes) > MAX_LEGS * 8:
@@ -212,31 +248,39 @@ def _itinerary(nodes, aliases, received, allow_cancellation):
             continue
         status = _term(node.get("reservationStatus"))
         cancelled = status in {"ReservationCancelled", "ReservationCanceled"}
-        if status != "ReservationConfirmed" and not (allow_cancellation and cancelled):
+        if (status != "ReservationConfirmed" and not (allow_cancellation and cancelled)
+                and not (status == "ReservationPending" and listing_status)):
             raise DeltaReview(REVIEW)
         code = _text(node.get("reservationNumber"), 32).upper()
         if not re.fullmatch(r"[A-Z0-9][A-Z0-9-]{2,31}", code) or locator not in {None, code}:
             raise DeltaReview(REVIEW)
         locator = code
-        row = _flight(node.get("reservationFor"), received)
-        if cancelled:
-            row["status"] = "cancelled"
-        identity = row["number"], row["origin"], row["destination"], row["start"]
-        if identity in records and records[identity] != row:
+        legs = node.get("reservationFor")
+        legs = legs if isinstance(legs, list) else [legs]
+        if not 1 <= len(legs) <= MAX_LEGS:
             raise DeltaReview(REVIEW)
-        records[identity] = row
+        for leg in legs:
+            row = _flight(leg, received)
+            row["status"] = "cancelled" if cancelled else listing_status or "confirmed"
+            identity = row["number"], row["origin"], row["destination"], row["start"]
+            if identity in records and records[identity] != row:
+                raise DeltaReview(REVIEW)
+            records[identity] = row
     if not 1 <= len(records) <= MAX_LEGS:
         raise DeltaReview(REVIEW)
     return locator, sorted(records.values(), key=lambda row: (row["start"], row["number"]))
 
 
-def parse_airline(payload, lisa_names, received, booking_salt, *, issuer="", allow_cancellation=False):
+def parse_airline(payload, lisa_names, received, booking_salt, *, issuer="", allow_cancellation=False,
+                  traveler="lisa", subject=""):
     """Extract explicit passenger, booking and leg states from verified markup."""
     if (not isinstance(received, datetime) or received.tzinfo is None or received.utcoffset() is None
             or not isinstance(booking_salt, bytes) or len(booking_salt) != 32):
         raise DeltaReview(REVIEW)
     aliases = set(owner_names(list(lisa_names)))
-    bodies = _bodies(payload)
+    if traveler not in {"chris", "lisa"}:
+        raise DeltaReview(REVIEW)
+    bodies = _bodies(payload, total_limit=text_limit(issuer))
     try:
         markup = _Markup()
         markup.feed(bodies.get("text/html", ""))
@@ -245,21 +289,33 @@ def parse_airline(payload, lisa_names, received, booking_salt, *, issuer="", all
             raise DeltaReview(REVIEW)
         nodes = [node for document in markup.json_documents
                  for node in _schema_nodes(json.loads(document, object_pairs_hook=_object))]
-        candidates = [_itinerary(group, aliases, received.astimezone(timezone.utc), allow_cancellation)
+        # Ignore generic policy links in a footer. Never treat a reservation
+        # confirmation as a seat assignment if the ticket is a listing.
+        text = " ".join((" ".join(markup.text) + " " + bodies.get("text/plain", "")).split())
+        listing = None
+        if re.search(r"\bjump[- ]?seat\b", subject, re.I) or _JUMPSEAT.search(text):
+            listing = "jumpseat_requested"
+        elif _LISTING_SUBJECT.search(subject) or _STANDBY.search(text):
+            listing = "listed"
+        candidates = [_itinerary(group, aliases, received.astimezone(timezone.utc), allow_cancellation, listing)
                       for group in (nodes, markup.microdata) if group]
     except (ValueError, TypeError, RecursionError, OverflowError):
         raise DeltaReview(REVIEW) from None
     if not candidates or any(result != candidates[0] for result in candidates[1:]):
         raise DeltaReview(REVIEW)
     locator, records = candidates[0]
-    # The same locator can be reused by unrelated airlines or agencies.
-    key = hmac.new(booking_salt, ("airline-reservation-v2\0" + issuer + "\0" + locator).encode(), hashlib.sha256)
-    return {"records": records, "booking_key": key.hexdigest()}
+    expected = {"flybreeze.com": "MX", "allegiantair.com": "G4"}.get(issuer)
+    for row in records:
+        if expected and not row["number"].startswith(expected):
+            raise DeltaReview(REVIEW)
+        row["traveler"] = traveler
+    return {"records": records, "booking_key": airline_key(booking_salt, issuer, locator)}
 
 
 # The ticket template sometimes prints an agency station label instead of an
 # IATA code. Accept verified spellings only; never geocode an ambiguous city.
-_CWT_STATIONS = {"FT WALTON BEACH,FL": "VPS", "CHARLOTTE, NC": "CLT", "ST LOUIS/LAMB,MO": "STL"}
+_CWT_STATIONS = {"FT WALTON BEACH,FL": "VPS", "CHARLOTTE, NC": "CLT", "ST LOUIS/LAMB,MO": "STL",
+                 "DALLAS/F.WORTH,TX": "DFW"}
 # Marketing names and IATA designators in US DOT airline reporting. Operated-by
 # text can name a different airline and is deliberately outside this grammar.
 _CWT_CARRIERS = {

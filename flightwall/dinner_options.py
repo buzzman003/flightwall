@@ -669,7 +669,7 @@ class DinnerOptions:
         except (OSError, ValueError, TypeError, KeyError, OverflowError, RecursionError):
             return None
 
-    def select(self, payload, now=None, *, on_selected=None):
+    def select(self, payload, now=None, *, on_selected=None, on_replay=None):
         now = _now(now)
         selectors = ({"option", "date", "generation", "request_id"},
                      {"title", "date", "generation", "request_id"})
@@ -714,6 +714,7 @@ class DinnerOptions:
                     self._save_picture(result["item"], option["image_data"], now)
                 except (OSError, ValueError, TypeError, KeyError, OverflowError, PersonalError):
                     pass
-            if result.get("created") and on_selected is not None:
-                on_selected(option, current["date"], current["generation"])
+            callback = on_selected if result.get("created") else on_replay
+            if callback is not None and not result["item"].get("cancelled"):
+                callback(option, current["date"], current["generation"])
             return result

@@ -7,8 +7,9 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from .briefing_public import HEADLINE_MAX_AGE, MAX_EVENT_ROWS, fetch_events, fetch_headline_candidates, select_headlines
 from .feeds import parse_time
+from .guest_message_brief import message_brief, message_priority
 from .guest_operations import (GUEST_CALENDAR_DAYS, GUEST_CALENDAR_STATES, LISTING_LABEL_LIMIT,
-                               MAX_CALENDAR_LISTINGS, fetch_host_operations, fetch_operations)
+                               MAX_CALENDAR_LISTINGS, MESSAGE_LOOKBACK_DAYS, fetch_host_operations, fetch_operations)
 
 
 SEED_FILE = "guest-ops-snapshot.json"
@@ -65,13 +66,14 @@ def _host_rows(section, rows, today):
             return None
         if section == "guest_messages" and (kind not in ("pending", "support") or day > today):
             return None
+        if section == "guest_messages" and kind == "pending" and (today - day).days > MESSAGE_LOOKBACK_DAYS:
+            continue
         item = {"date": day.isoformat()}
         if section != "guest_staying":
             item["kind"] = kind
         if section == "guest_messages" and kind == "support" and row.get("source") == "airbnb_mail":
             item["source"] = "airbnb_mail"
         if section == "guest_messages" and kind == "pending":
-            from .guest_message_brief import message_brief
             brief = message_brief(row.get("message_brief"))
             if brief is not None:
                 item["message_brief"] = brief
@@ -325,9 +327,12 @@ class HomeBriefing:
                 options["include_calendar"] = True
             sections = fetch_host_operations(token, today, now=now, **options)
         except (OSError, TypeError, ValueError, OverflowError, RecursionError):
-            return False
+            sections = None
         if not isinstance(sections, dict):
-            return False
+            # A new reply could have closed yesterday's task. Never keep
+            # prompting the host after an unsuccessful inbox refresh.
+            self.sections = {key: value for key, value in self.sections.items() if key != "guest_messages"}
+            return True
         rest = {key: value for key, value in self.sections.items() if key not in HOST_SECTIONS}
         for key in HOST_SECTIONS:
             if isinstance(sections.get(key), list):
@@ -417,4 +422,6 @@ class HomeBriefing:
                     pending["synced"] = min(pending["synced"], mail["synced"])
                 else:
                     result["guest_messages"] = mail
+        if "guest_messages" in result:
+            result["guest_messages"]["rows"].sort(key=message_priority)
         return result

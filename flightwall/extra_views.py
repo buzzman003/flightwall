@@ -380,8 +380,8 @@ def _aircraft_thumbnail_box(index, outer_count=0):
 
 def render_nearby(draw, image, state, config, now):
     from .aircraft_icons import representative_photo, thumbnail
-    from .render import AMBER, CYAN, LINE, MUTED, PANEL, WHITE, _header, _text, _width
-    from .flight_alerts import fresh_nearby_route
+    from .render import AMBER, CYAN, LINE, MUTED, PANEL, WHITE, _dt, _header, _text, _width
+    from .flight_alerts import NEARBY_ROUTE_MAX_AGE, fresh_nearby_route
     _header(draw, state, now, "NEARBY AIRCRAFT")
     rows, radius = _nearby_rows(state, config, now)
     outer = _nearby_outer_rows(state, config, now, radius) if not rows else []
@@ -413,7 +413,6 @@ def render_nearby(draw, image, state, config, now):
         y = _outer_aircraft_row_y(index, len(outer)) if outer else (60 + index * 54)
         aircraft = _aircraft_type(row)
         route = fresh_nearby_route(row, now) if config.get("nearby_enrichment_enabled") is True else None
-        route_shown = route_shown or route is not None
         label = _aircraft_label(row, route)
         if outer:
             # Ten legible one-line rows retain the identifying fields. Full
@@ -439,7 +438,18 @@ def render_nearby(draw, image, state, config, now):
             image.paste(icon, _aircraft_thumbnail_box(index)[:2], icon)
         route_label = f"{distance:.1f} MI"
         if route:
+            route_shown = True
             route_label = f"{route['origin']}>{route['destination']} {route_label}"
+        elif config.get("nearby_enrichment_enabled") is True:
+            checked = _dt(row.get("route_checked_at"))
+            outcome = row.get("route_outcome")
+            if checked and 0 <= (now - checked).total_seconds() <= NEARBY_ROUTE_MAX_AGE:
+                if outcome == "empty_response":
+                    route_shown = True
+                    route_label += " / NO RESULT"
+                elif outcome in ("no_verified_match", "ambiguous", "incomplete_response"):
+                    route_shown = True
+                    route_label += " / NO MATCH"
         _text(draw, (326, y + 18), route_label, CYAN, max_width=detail_width)
         _text(draw, (326, y + 29), altitude, WHITE, max_width=detail_width)
         _text(draw, (326, y + 40), "GS " + speed + " / TRK " + track, MUTED, max_width=detail_width)

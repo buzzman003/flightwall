@@ -197,6 +197,21 @@ class WatchFeedTests(unittest.TestCase):
             self.resolve(item)
             self.assertEqual(self.result(), {"status": "not_found"})
 
+    def test_public_watch_accepts_exact_icao_or_advertised_codeshare_on_the_requested_day(self):
+        for code, ident in (("G4", "AAY123"), ("MX", "MXY123")):
+            watch = self.watch | {"airline": code, "ident": code + "123"}
+            item = flight(ident=ident, ident_icao=ident, ident_iata=None)
+            call = self.poll({"flights": [item]}, watches=[watch])
+            self.assertEqual(call.call_count, 1)
+            self.assertEqual(self.result()["flight"]["number"], code + "123")
+            conflict = item | {"ident_iata": "G9123"}
+            self.assertEqual(self.feed._watch_flight({"flights": [conflict]}, watch), ("not_found", None))
+        share = flight(ident="RPA4321", ident_iata="YX4321", ident_icao="RPA4321", codeshares_iata=["DL123"])
+        self.assertEqual(self.feed._watch_flight({"flights": [share]}, self.watch)[0], "scheduled")
+        self.assertEqual(self.feed._watch_flight({"flights": [share, flight()]}, self.watch)[0], "ambiguous")
+        self.assertEqual(self.feed._watch_flight({"flights": [share | {"codeshares_iata": "DL123"}]},
+                                                self.watch), ("not_found", None))
+
     def test_multiple_legs_diversions_and_more_pages_are_ambiguous(self):
         for response in ({"flights": [flight(), flight(fa_flight_id="different-leg")]},
                          {"flights": [flight(), flight(destination={"code_iata": "JAX"})]},

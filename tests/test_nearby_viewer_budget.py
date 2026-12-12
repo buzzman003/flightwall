@@ -5,13 +5,25 @@ from unittest.mock import patch
 import pytest
 
 from flightwall.config import DEFAULTS
-from flightwall.feeds import FlightFeeds
+from flightwall.feeds import FlightFeeds, PRICING_CHECKED, PRICING_MAX_AGE_DAYS
 
 
 NOW = datetime(2026, 11, 17, 18, tzinfo=timezone.utc)
 CONFIG = DEFAULTS | {"demo": False, "flightaware_enabled": True, "nearby_enabled": True,
                      "nearby_enrichment_enabled": True, "home_latitude": 0.0,
                      "home_longitude": 0.0, "nearby_radius_miles": 5}
+
+
+def test_private_setup_shows_last_valid_pricing_day_without_a_lookup(tmp_path):
+    from flightwall.backend import Runtime
+
+    runtime = Runtime(tmp_path, tmp_path / "install")
+    with patch("flightwall.feeds.request_json") as network:
+        summary = runtime.setup_get()["nearby_route_diagnostics"]
+    network.assert_not_called()
+    last_day = PRICING_CHECKED + timedelta(days=PRICING_MAX_AGE_DAYS)
+    assert summary["pricing_valid_through"] == last_day.isoformat()
+    assert summary["attempts"] == 0
 
 
 def snapshot(now, ident="abc123", callsign="DAL123"):
@@ -30,6 +42,40 @@ def test_direct_metadata_lookup_is_fail_closed_without_explicit_boolean_visibili
         feed._poll_nearby_routes(CONFIG, NOW, visible=visible)
         paid.assert_not_called()
     assert feed._nearby_route_cache == {}
+
+
+@pytest.mark.parametrize("leave", ["expires", "changed_card"])
+def test_slow_free_poll_cannot_buy_route_after_display_lease_ends(tmp_path, leave):
+    from flightwall.backend import Runtime
+
+    (tmp_path / "flightaware.key").write_text("synthetic-key")
+    runtime = Runtime(tmp_path, tmp_path / "install")
+    with (patch("flightwall.feeds.utcnow", return_value=NOW) as clock,
+          patch("flightwall.feeds.time.monotonic", return_value=1000) as tick,
+          patch("flightwall.feeds.request_json") as network):
+        runtime.note_display_activity("nearby")
+
+        def slow_free_poll(url, *args):
+            if "api.adsb.lol/" in url:
+                clock.return_value = NOW + timedelta(seconds=6)
+                if leave == "expires":
+                    tick.return_value = 1006
+                else:
+                    runtime.note_display_activity("other")
+                return snapshot(clock.return_value)
+            return {"flights": []}
+
+        network.side_effect = slow_free_poll
+        runtime.feeds.poll(CONFIG, None, nearby_visible=runtime.nearby_view_is_active())
+        assert network.call_count == 1
+        assert not (tmp_path / "flightaware-usage.json").exists()
+        assert not runtime.feeds._nearby_route_cache
+        assert runtime.feeds.nearby_route_diagnostics()["attempts"] == 0
+        # A new lease on the same fresh observation can still use the allowance.
+        runtime.note_display_activity("nearby")
+        runtime.feeds.poll(CONFIG, None, nearby_visible=runtime.nearby_view_is_active())
+        assert network.call_count == 2
+        assert runtime.feeds.nearby_route_diagnostics()["attempts"] == 1
 
 
 def test_hidden_card_keeps_free_positions_independent_but_does_not_spend_nearby_budget(tmp_path):

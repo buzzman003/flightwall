@@ -1,3 +1,69 @@
+FLIGHT WALL 0.4.69 — FAMILY TRIPS AND BOOKING CHECKS
+
+Where’s Buzz? appears automatically with a fresh operating roster starting
+the day before duty, through matching layovers and for the hour after arrival.
+Check the schedule or confirmed event label above the clock. The artwork
+changes each month. S → Cards and Timing control visibility and duration.
+
+Phone controls
+1. In the private setup page, open Helpful connections → Family phone
+   companion. Choose the phone owner and create a pairing code.
+2. Open the displayed HTTPS address ending in /companion on that phone.
+   Enter the one-time code within ten minutes. Keep the code private.
+   Each person can have one browser. Pair again to replace it, or use
+   Disconnect browser to revoke it. Pairing lasts up to 90 days.
+3. Tap a meal, enter a custom dinner or appointment, start a timer, add
+   a shopping item or feature the existing photo album. Review and confirm.
+   Appointments create a board card only. Choosing a numbered dinner queues
+   the existing recipe email. Custom photos depend on dinner generation,
+   the kids' schedule, presence and the existing budget. A photo-only request
+   ends automatically or when the service restarts. Guest mode hides it.
+4. Optional dictation sends up to 20 seconds to OpenAI for transcription.
+   Preview request sends text for interpretation. Review and edit the form
+   before confirming. The two phones share 24 such API calls per UTC day.
+   Quick controls work without these calls. Use the saved API key with
+   access to audio transcription and Responses. The microphone needs a
+   compatible browser, HTTPS and microphone permission on that phone.
+
+Camera Highlights
+Press R on this card to switch between the 48-hour list and a 24-hour
+reel of up to 12 highlights. A plays from the selection, V plays one full
+clip. With the updated Home Assistant component, A in reel mode uses short
+excerpts near the event. In Helpful connections, enable anonymous headcounts
+and optional activity labels for new samples. The existing camera cap applies.
+
+Guest messages
+The private queue highlights explicit urgency and reply deadlines. Resolved
+threads, acknowledgments and stale messages can drop off the card. Review
+the original in Hospitable before acting. Flight Wall sends no guest replies.
+
+The ten-day family board includes full layover days when an active, timed
+Flight Brief stop matches the arrival airport, arrival and next report on
+consecutive duties. “Buzz gone” describes the trip. Phone presence and
+the separate leave-home clock still use their own sources.
+
+In Setup → Your Google accounts → My flight reservations,
+enter each exact passenger spelling on its own line. Include the spelling
+without a middle name if the airline uses it. Select the imports you want,
+confirm consent and save. Choose the across-airlines option for supported
+airline and agency confirmations. Keep Delta employee listings enabled
+separately. For Breeze alone, use the narrower switch instead. Lisa’s
+separate airline option uses her own account and exact spellings.
+Both accounts can read supported Allegiant, Breeze and myIDTravel receipts.
+Only Lisa’s optional agency ticket importer can read supported PDFs.
+Standby and jumpseat listings do not establish boarding. A new airline
+or a different receipt layout may need review before flights can appear.
+
+Setup → Helpful connections → Nearby aircraft routes shows session totals
+and the last day covered by Flight Wall's pricing check. On the TV,
+NO RESULT means the provider returned no flights. NO MATCH means Flight Wall
+could not verify a route for this aircraft. Positions can still be available.
+
+With the matching Alexa update, selecting a numbered meal reports whether
+its recipe email was queued. Gmail acceptance does not confirm delivery.
+The separate Home Assistant highlights component 1.0.6 samples cached clips
+near the person event, including clips with a long lead-in.
+
 FLIGHT WALL 0.4.68 — COUNCIL WATCH
 
 Council Watch joins the rotation when the local watch has verified a major

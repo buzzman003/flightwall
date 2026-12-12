@@ -46,6 +46,24 @@ def _number(value, low, high):
     return type(value) in (int, float) and math.isfinite(value) and low <= value <= high
 
 
+def _gate_estimate(row, now):
+    """Only a fresh, matched gate-in estimate can supplement the ticket time."""
+    provider = row["provider"]
+    if (provider.get("status") != "fresh" or provider.get("phase") not in
+            ("scheduled", "departed_gate", "airborne", "landed")
+            or provider.get("diverted") is True or provider.get("cancelled") is True):
+        return None
+    try:
+        times = provider["times"]
+        forecast = stamp(times["estimated_in"])
+        if (not times.get("actual_in") and now < forecast <= stamp(row["flight"]["end"]) + timedelta(days=1)
+                and forecast > stamp(row["flight"]["start"])):
+            return forecast
+    except (TypeError, ValueError, KeyError, OverflowError):
+        pass
+    return None
+
+
 def _arrival_clock(row, now):
     """A past touchdown/gate arrival remains a fact after position fixes expire."""
     provider = row["provider"]
@@ -97,7 +115,11 @@ def render_personal_tracking(draw, image, state, config, now):
     draw.rectangle((15, 209, 497, 229), fill=BG)
     start, end = _dt(flight["start"]), _dt(flight["end"])
     schedule = "PLANNED ROUTE / SCHED " + format_time(start.astimezone(zone)) + " - " + format_time(end.astimezone(zone), include_zone=True)
-    _text(draw, (16, 211), schedule, MUTED, max_width=480)
+    estimate = _gate_estimate(row, now)
+    _text(draw, (16, 211), schedule, MUTED, max_width=278 if estimate else 480)
+    if estimate:
+        when = format_time(estimate.astimezone(zone), date_format="%a", include_zone=True)
+        _text(draw, (496, 211), "GATE ETA " + when, CYAN, align="right", max_width=196)
     arrival = _arrival_clock(row, now)
     if arrival:
         event, when = arrival

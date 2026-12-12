@@ -13,6 +13,7 @@ from .messages import GmailClient, MessageError, _address, _iso
 CATEGORIES = ("legal", "military", "medical")
 MAX_SENDERS = 30
 MAX_THREADS = 24
+MAX_PAGES = 2
 MAX_THREAD_MESSAGES = 500
 LOOKBACK = timedelta(days=7)
 POLL_INTERVAL = timedelta(minutes=5)
@@ -145,15 +146,24 @@ class HomeActionMail:
         match = " ".join(f'from:"{address}"' for address in sorted(rules))
         query = f"in:inbox after:{int(start.timestamp())} before:{int(now.timestamp()) + 1} {{{match}}}"
         parameters = {"q": query, "labelIds": ["INBOX"], "includeSpamTrash": "false",
-                      "maxResults": MAX_THREADS, "fields": "threads(id)"}
-        summaries = self.client.api("/threads", parameters).get("threads", [])
-        if not isinstance(summaries, list):
-            raise MessageError("Gmail returned an invalid Home Today thread list.")
+                      "maxResults": MAX_THREADS, "fields": "threads(id),nextPageToken,resultSizeEstimate"}
+        summaries = []
+        for _ in range(MAX_PAGES):
+            page = self.client.api("/threads", dict(parameters))
+            batch = page.get("threads", [])
+            if not isinstance(batch, list):
+                raise MessageError("Gmail returned an invalid Home Today thread list.")
+            summaries.extend(batch[:MAX_THREADS])
+            cursor = page.get("nextPageToken")
+            if (not isinstance(cursor, str) or not 0 < len(cursor) <= 2048
+                    or cursor == parameters.get("pageToken") or not 0 < len(batch) <= MAX_THREADS):
+                break
+            parameters["pageToken"] = cursor
         seen = set()
         counts = dict.fromkeys(CATEGORIES, 0)
         unread_counts = dict.fromkeys(CATEGORIES, 0)
         newest = {}
-        for summary in summaries[:MAX_THREADS]:
+        for summary in summaries:
             identifier = summary.get("id") if isinstance(summary, dict) else None
             if not isinstance(identifier, str) or not _THREAD_ID.fullmatch(identifier) or identifier in seen:
                 continue

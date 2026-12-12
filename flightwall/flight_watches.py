@@ -21,10 +21,45 @@ REQUEST_TTL = timedelta(days=30)
 _FIELDS = {"id", "airline", "flight_number", "ident", "date", "timezone", "source", "created_at"}
 _ALIASES = {
     "delta": "DL", "delta airlines": "DL", "delta air lines": "DL",
+    "breeze": "MX", "breeze airways": "MX", "breeze airlines": "MX",
     "american": "AA", "american airlines": "AA", "united": "UA", "united airlines": "UA",
-    "allegiant": "G4", "allegiant air": "G4", "frontier": "F9", "frontier airlines": "F9",
+    "allegiant": "G4", "allegiant air": "G4", "allegiant airlines": "G4",
+    "frontier": "F9", "frontier airlines": "F9",
     "air arabia": "G9",
 }
+
+# AeroAPI can return an ICAO flight identifier without its ticketing (IATA)
+# equivalent. Only use verified aliases for that case. No new API request.
+_ICAO = {"G4": "AAY", "MX": "MXY"}
+
+
+def matches_designator(item, requested):
+    """Match an exact public or ticketed flight number in one provider result."""
+    if requested in (item.get("ident"), item.get("ident_iata"), item.get("ident_icao")):
+        return True
+    # The ticket may name a marketing carrier rather than the operator.
+    marketed = item.get("codeshares_iata")
+    if isinstance(marketed, list) and requested in marketed:
+        return True
+    if item.get("ident_iata") is not None or not re.fullmatch(r"(?:[A-Z][A-Z0-9]|[0-9][A-Z])[1-9][0-9]{0,3}", requested):
+        return False
+    carrier, number = requested[:2], requested[2:]
+    if item.get("operator_iata") not in (None, carrier) or item.get("flight_number") not in (None, number):
+        return False
+    code = _ICAO.get(carrier)
+    if code is None:
+        # Other carriers must explicitly supply both operator codes and
+        # the same flight number. Never infer a carrier from digits alone.
+        code = item.get("operator_icao")
+        if (item.get("operator_iata") != carrier or item.get("flight_number") != number
+                or not isinstance(code, str) or not re.fullmatch("[A-Z]{3}", code)
+                or code in _ICAO.values()):
+            return False
+    elif item.get("operator_icao") not in (None, code):
+        return False
+    expected = code + number
+    reported = (item.get("ident_icao"), item.get("ident"))
+    return expected in reported and all(value in (None, expected) for value in reported)
 
 
 class FlightWatchError(ValueError):

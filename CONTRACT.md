@@ -1,3 +1,49 @@
+## 0.4.69 Family itinerary, receipt and camera reliability
+
+The family companion is an independent authenticated surface. Only an
+administrator can issue a ten-minute single-use code or revoke a browser.
+Keep only hashed browser credentials and expiry in private storage. Require
+the configured HTTPS origin, a distinct Strict HttpOnly Secure cookie and an
+explicit same-origin header for data calls. A phone may see only the short
+roster projection, menu and photo mode. No inbox, health, camera, admin,
+Alexa, location or maintenance credentials or tools belong on this surface.
+Reject Guest mode and demo. Transcription and text interpretation cannot
+perform actions. Require a confirmed structured selection from the fixed
+family action list. Never persist audio or AI drafts. Keep timers and ticker
+on the normal composition path, with photo eligibility rechecked each frame.
+
+Use the existing two-still camera request only. Optional, consented activity
+labels must come from the anonymous allowlist and expire with the clip.
+Keep 48-hour browsing and full playback available beside the 24-hour reel.
+The existing private guest gates still apply to urgency and reply deadlines.
+
+Derive missing full trip days only from active, timed, recognized brief stops
+with matching station-local dates, adjacent operating legs, arrival and report.
+Scope derived dates to the selected calendars and board zone. Never use them
+as phone observations or to infer a VPS leave time. Keep the brief text out
+of the cache.
+
+Chris's airline-wide and Breeze-only options both require explicit opt-in
+and read-only Gmail consent. Breeze alone accepts only authenticated
+flybreeze.com MX reservation markup. Scope each broader airline feed to
+its own mailbox and passenger spellings. Keep Lisa's ticket PDF permission
+separate. Bound direct Breeze text to 192 KiB total and 128 KiB per part.
+Only authenticated t.allegiant.com receipts may use 224 KiB total and
+192 KiB per part. Require an exact name and booking association for changes.
+Treat NRSA as listed. Delta can reuse only last-scan narrow successful parses,
+in memory, bound to the authorization, passenger rules, message and receipt
+timestamp. Recheck the eligible headers and labels each poll.
+
+Only fresh, matched, non-diverted and non-cancelled gate estimates may
+supplement the printed schedule. Recheck nearby display activity before
+requesting a paid route. Keep the session counters anonymous. Announce recipe
+queue status only for a selected meal, preserving idempotency on retries.
+
+Cached camera thumbnails and anonymous count samples seek to the detection
+within the matched recording. Keep the bounded prefix fallback for uncached
+thumbnails and prune aged counts even when the enabled worker has no new work.
+An unreadable family photo must leave unrelated camera slots intact.
+
 ## 0.4.68 Council Watch
 
 Read the latest council watch snapshot from local private storage. Accept

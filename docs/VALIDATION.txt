@@ -1,3 +1,60 @@
+0.4.69 FAMILY TRIPS AND BOOKING CHECKS
+
+Exercise the paired-browser flow through the actual loopback HTTP service
+using a fictional proxy origin. Check origin and CSRF, invitation expiry and
+reuse, device replacement, guest mode, administrator revocation, disallowed
+fields, 24-call limit, audio size, menu generation mismatch, duplicate meal
+selection, photo countdown and missing images. Audio and AI calls use mocks.
+Test an actual microphone on each phone over HTTPS after private pairing.
+No private phone content belongs in a test fixture or release.
+
+Check scheduled and confirmed Buzz scenes, date changes, motion disabled,
+hour-after-landing behavior and optional hotel gating. Confirm R on Camera
+Highlights toggles the 24-hour reel, A starts excerpts at the cursor with
+the new component, V plays a full clip and B still accesses original events.
+For guest operations verify urgency, ambiguous replies, closure and failed
+refresh. Review original messages before acting on a summary.
+
+Windows candidate run with the project packages, dummy SDL video/audio and
+synthetic test records passed 2,467 tests and 656 subtests. 64 tests skipped.
+These include Linux-only launcher, symlink, storage and camera broker tests
+and optional dependencies. Verify again on Linux before signing. This run
+did not build the Batocera executable or install the companion or Alexa code.
+At 390 CSS pixels wide, a browser preview using fictional data opened the
+two-hour photos form, numbered dinner review, appointment and custom dinner.
+No live microphone, Gmail delivery or paid request was tested in the preview.
+
+Check a full day between two consecutive operating duties with a matching
+timed brief. Shift the report, change the station, cancel the stop or switch
+calendars and verify the derived date vanishes. Confirm that no unrelated
+day, presence state, leave clock or hotel detail is inferred.
+
+Check both profiles with fictional Allegiant, myIDTravel, structured
+airline and agency receipts. Verify the direct Allegiant size exception
+cannot apply to other issuers, standby and jumpseat labels remain distinct
+from confirmed bookings, and the second mailbox cannot widen the first.
+Verify carrier aliases against matching departure, airports and flight
+number without adding paid queries. Reject ambiguous matches.
+
+Use fictional direct Breeze confirmations for both profiles, with approved
+exact spellings, a cross-zone flight, a space-available fare and a matching
+cancellation. Try a different name, issuer, carrier and disabled consent.
+Verify a repeated Delta poll rechecks metadata while skipping previously
+parsed bodies. Changing accounts or aliases must invalidate the reuse.
+
+Inspect Setup route totals, the UTC pricing date and visibility expiry during
+a slow free feed request. Check the personal gate ETA disappears on stale,
+diverted or cancelled updates. Use synthetic request counts and timestamps.
+No live paid tracking lookup was made as part of validation.
+
+Exercise dinner selection through the dedicated Alexa route with a simulated
+mail server. Check queued, previously accepted, full, ambiguous and repeated
+requests. Real Echo recognition and receipt in the destination inbox still
+need a live check. Confirm a broken family photo preserves the camera slot.
+With version 1.0.6 of the Home Assistant highlights component, check a cached
+person clip whose event starts late. Check cleanup after 48 hours and replay
+one uncached event from a separate network before relying on remote access.
+
 0.4.68 COUNCIL WATCH
 
 Test a verified hearing, a dated online comment window, a cancellation, an
