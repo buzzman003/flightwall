@@ -17,7 +17,7 @@ class ReleasePrivacyTests(unittest.TestCase):
         self.key = self.root / "not-created-signing.pem"
 
     def test_runtime_private_directories_rejected_even_nested_or_empty(self):
-        for name in ("accounts", "artwork", "couple-photos", "presence", "shopping", "phone-invites", "updates", "logs",
+        for name in ("accounts", "artwork", "couple-photos", "family-videos", "presence", "shopping", "phone-invites", "updates", "logs",
                      ".local-install", ".aws", ".ssh", ".codex", ".agents", "userdata", "secrets", "trip-weather"):
             with self.subTest(name=name):
                 folder = self.source / "_internal" / name
@@ -31,6 +31,8 @@ class ReleasePrivacyTests(unittest.TestCase):
                  "family-planner.json", ".family-planner.json-temp",
                  "family-pantry.json", ".family-pantry.json-temp",
                  "photo-rotation-cache.json", ".photo-rotation-cache.json-temp",
+                 "family-videos.json", ".family-videos.json123", ".family-video-tmp",
+                 "family-video-progress.json", ".family-video-progress.json123", "family-video-abc.mp4",
                  "dinner-recent.json", ".dinner-recent.json-temp",
                  "recipe-shopping.json", "recipe-ready.json", "recipe-add-enabled", "recipe-add-abc.json",
                  "recipe-result-def.json", "recipe-claim-abc", ".recipe-add-abc.json123",

@@ -32,6 +32,7 @@ from .household_policy import (HOME_BRIEFING_VIEWS, build_rotation, card_visible
 from .card_preferences import card_enabled
 from .couple_photos import (LocalPhotoDeck, VIEW as COUPLE_PHOTOS,
                             display_ready as couple_photos_display_ready, eligible as couple_photos_eligible)
+from .family_playback import FamilyVideos
 from .echo_timers import EchoTimers
 from .echo_alerts import EchoAlerts
 from .echo_shopping import EchoShopping
@@ -296,16 +297,16 @@ def _featured_photos(entries, focus, wall_now):
             return entries
     except (KeyError, ValueError, TypeError, OverflowError, AttributeError):
         return entries
-    photo = next((entry for entry in entries if entry["view"] == COUPLE_PHOTOS), None)
-    if not photo:
+    album = [entry for entry in entries if entry["view"] == COUPLE_PHOTOS]
+    if not album:
         return entries
     rest = [entry for entry in entries if entry["view"] != COUPLE_PHOTOS]
     if focus["mode"] == "only":
-        return [dict(photo, key=f"album-{idx}") for idx in range(2)]
+        return [dict(album[idx % len(album)], key=f"album-{idx}") for idx in range(2)]
     deck = []
     for i in range(0, len(rest), 3):
         # Keep the live view immediately beside its Where's Buzz? card.
-        copy = dict(photo, key=f"featured-{i}")
+        copy = dict(album[(i//3) % len(album)], key=f"featured-{i}")
         if deck and deck[-1]["view"] == "buzz_board" and rest[i]["view"] == "flight_scene":
             deck.insert(-1, copy)
         else:
@@ -314,8 +315,25 @@ def _featured_photos(entries, focus, wall_now):
     return deck or entries
 
 
-def _select_rotation_entry(entries, cursor, photos, now, automatic, *, fallback=None):
+def _select_rotation_entry(entries, cursor, photos, now, automatic, *, fallback=None, movies=None):
+    # Decoder progress owns the end of a video turn. Wall-clock rotation
+    # would cut off the last frames on slow starts and after a pause.
+    if movies is not None and movies.active is not None and cursor.stopped_at is None:
+        if any(e.get("family_video") and e["key"] == cursor.key for e in entries):
+            cursor.started_at = now
     entry = cursor.tick(entries, now, automatic)
+    if movies is not None:
+        playing = movies.update(now, bool(entry.get("family_video")), cursor.stopped_at is not None)
+        if entry.get("family_video"):
+            photos.select(False)
+            cursor.photo_key = None
+            if playing:
+                return entries, entry
+            cursor.advance(entries, now)
+            entry = entries[cursor.index]
+            if entry.get("family_video"):  # Only movie slots remain. Rebuild before choosing again.
+                entries = [e for e in (fallback or entries) if not e.get("family_video")]
+                entry = cursor.tick(entries, now, automatic)
     showing_photo = entry["view"] == COUPLE_PHOTOS
     if showing_photo and getattr(cursor, "photo_key", None) != entry["key"]:
         photos.select(False)
@@ -1287,6 +1305,7 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
     logo_key, logo_started = None, 0.0
     analog_navigation = AnalogNavigation()
     couple_photos = LocalPhotoDeck(getattr(connection, "data_dir", None))
+    movies = FamilyVideos(getattr(connection, "data_dir", None))
     highlights = CameraHighlights(getattr(connection, "data_dir", None))
     echo_timers = EchoTimers(getattr(connection, "data_dir", None))
     echo_alerts = EchoAlerts(getattr(connection, "data_dir", None))
@@ -1462,10 +1481,13 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
             photos_permitted = not (settings_open or help_open or sleeping) and private_display_ready
             zone = ZoneInfo(config.get("timezone", "UTC"))
             photo_day = wall_now.astimezone(zone).date() if photos_permitted else None
-            if couple_photos.refresh(now, photos_permitted, photo_day,
-                                     presence_eligible=couple_photos_eligible(current_status, config)):
+            album_presence = couple_photos_eligible(current_status, config)
+            if couple_photos.refresh(now, photos_permitted, photo_day, presence_eligible=album_presence):
                 entries = [*entries, {"key": COUPLE_PHOTOS, "view": COUPLE_PHOTOS,
                                       "duration_seconds": config.get("rotation_seconds", 15)}]
+            movie = movies.slot(now, photos_permitted and not error, photo_day, album_presence)
+            if movie:
+                entries = [*entries, movie]
             # The visible selection may change if the index refreshes before A is handled.
             playlist_start_id = None
             if camera_actions and camera_actions[0] == pygame.K_a and highlights.rows:
@@ -1500,8 +1522,10 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
             else:
                 highlights.stop()
             entries, entry = _select_rotation_entry(entries, cursor, couple_photos, now,
-                                                    automatic and not highlights.active, fallback=original_entries)
-            show_couple_photo = entry["view"] == COUPLE_PHOTOS
+                                                    automatic and not highlights.active, fallback=original_entries,
+                                                    movies=movies)
+            showing_movie = entry.get("family_video", False)
+            show_couple_photo = entry["view"] == COUPLE_PHOTOS and not showing_movie
             camera_card_active = entry["view"] == CAMERA_HIGHLIGHTS
             video = highlights.video_frame(now, wall_now) if camera_card_active and camera_controls else None
             thumbnail = highlights.thumbnail_frame(now, wall_now, visible=camera_card_active and photos_permitted and not error)
@@ -1515,6 +1539,11 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
                 deck = [slot for slot in entries if not slot.get("manual_only")]
             state["deck_count"], state["deck_index"] = len(deck), deck.index(entry)
             state["card_remaining"] = cursor.remaining(entry, now)
+            if showing_movie:
+                state["family_video"] = movies.label()
+                if movies.picture is None:
+                    state["movie_wait"] = "PAUSED" if cursor.stopped_at is not None else "LOADING VIDEO"
+                state["card_remaining"] = (movies.end - movies.position) / (movies.end - movies.start)
             state["rotation_paused"] = not automatic
             state["rotation_hold_seconds"] = max(0, math.ceil(cursor.hold_until - now))
             state["defer_display_overlays"] = True
@@ -1535,7 +1564,10 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
                     and not (settings_open or help_open or sleeping or error or config.get("guest_mode"))):
                 state["scene_elapsed"] = max(0., now - logo_started) if animations_allowed else 0.
             frame = render_frame(state, config)
-            if video is not None:
+            if showing_movie and movies.picture is not None:
+                # Same aspect-preserving full-resolution presentation in GL and software.
+                frame.info["camera_highlight_video"] = ((14, 54, 484, 170), movies.picture)
+            elif video is not None:
                 frame.info["camera_highlight_video"] = (VIDEO_BOX, video)
             elif thumbnail is not None:
                 frame.info["camera_highlight_thumbnail"] = (THUMB_BOX, thumbnail)
@@ -1639,7 +1671,7 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
             animated_radar = (state.get("view") == "national_radar"
                               and card_enabled("national_radar", config)
                               and isinstance(state.get("national_radar", {}).get("animation"), dict))
-            if video is not None or ("flight_scene" in frame.info and animations_allowed
+            if (showing_movie and movies.job is not None) or video is not None or ("flight_scene" in frame.info and animations_allowed
                                      and not getattr(screen, "scene_unavailable", False)):
                 clock.tick(30)
             elif current_names and not state["shopping_ticker_paged"]:
@@ -1648,6 +1680,7 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
                 clock.tick((30 if screen.gl else 12) if transitioning else
                            (12 if screen.gl or animated_radar or logo_sweep else 8 if weather_motion else 4))
     finally:
+        movies.close()
         highlights.stop()
         highlights.clear_thumbnail()
         if max_frames is None and activity_view != "other":

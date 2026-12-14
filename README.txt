@@ -1,11 +1,16 @@
-FLIGHT WALL 0.4.75 — AIRPORT VIEWS, FAMILY PHOTOS AND PANTRY
+FLIGHT WALL 0.4.76 — FAMILY MOVIES AND FLIGHT VIEWS
 
 During an operating flight, look immediately after Where’s Buzz? for Buzz
 in 3D. The card needs a matching, recent FlightAware position. It can start
 on taxi out and ends at touchdown. S → Cards lets you hide it. In S →
 Timing, choose 20 seconds for a full orbit and a right-seat view.
 
-The plane is an illustrated 737-900. The reported position, time, altitude,
+The illustrated plane switches to a shorter 737-800 for a matching B738
+report. Otherwise the artwork uses the 737-900. A line connects featured
+landmarks to the view, with photos available offline. Near the destination,
+the camera can follow the plane toward the airport below about 2,500 feet
+above the field and show a low flypast. Airport elevation is only a visual
+reference. The reported position, time, altitude,
 groundspeed and direction drive the scene where available. The cabin view,
 lights, clouds and aircraft configuration are artistic. A labeled weather
 station refers to a nearby surface observation. The small map switches to
@@ -85,13 +90,20 @@ Phone controls
    mean you changed your mind. Confirm purchases here. Tap We made this
    in today's recipe and tell Flight Wall if you'd like a leftover idea.
    Estimates cannot verify food freshness, safety or quantities.
-9. In Family photos open Add photos from this device. Choose up to eight
-   photos and tap Send to TV. The newest 28 device photos stay separate
+9. In Family photos & videos tap Choose photos & videos. Select up to
+   eight items, tap Send to TV and keep the page open while it prepares
+   each one. New uploads get priority. The newest 28 device photos stay separate
    from the 100 album slots. Use ordinary JPEGs if the browser cannot
    open a photo. Copies lose embedded metadata. Photos can appear up to
    three times per local day, including in photo-only mode. If all reach
    their limit, other eligible cards continue until a fresh photo arrives
    or the date changes.
+   Use MP4 or MOV videos up to 10 minutes and 256 MiB each. The TV keeps
+   the latest 24 shared videos on the mini PC. Keep the originals. In My
+   videos you can remove your own uploads. In Video playback choose 10-second
+   steps or Full video, switch sound on if wanted, set the volume and tap
+   Save for all family videos. The board starts muted with 30 seconds per
+   turn and picks up each clip where it left off on its next turn.
    The Quick control for a shopping item edits the separate Flight Wall
    list. Recipe shopping needs the optional bridge in docs/ALEXA-SETUP.txt.
 

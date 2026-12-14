@@ -19,6 +19,13 @@ docs
 .agents
 accounts
 artwork
+couple-photos
+family-videos
+family-videos.json
+.family-videos.json*
+family-video-*.mp4
+.family-video-*
+family-video-progress.json
 presence
 shopping
 phone-invites

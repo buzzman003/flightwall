@@ -26,7 +26,7 @@ if __name__ == "__main__":
 
 from flightwall.flight_cockpit import _night_chart, _relief_patch
 from flightwall.flight_scene import FlightSceneRenderer
-from flightwall.flight_surface import airfield, _sample_path
+from flightwall.flight_surface import airfield, _elevations, _sample_path
 from flightwall.operating_map import ASSETS, _airports, _along, _world, _wrap, distance_miles
 from flightwall.render import great_circle
 
@@ -66,9 +66,9 @@ def scenes(origin, destination):
     length = distance_miles(a, b)
     march = datetime(2026, 3, 20, tzinfo=timezone.utc)
     for label, fraction, local_hour, feet, speed, second in (
-        ("Departure", min(.17, 2.4/length), 9.2, 1100, 160, 4.2),
+        ("Departure", min(.17, 2.4/length), 9.2, _elevations().get(origin, 0) + 1100, 160, 4.2),
         ("Cruise", .5, 17.32, min(35000, max(3000, round(length/6)*1000)), 443, 1.32),
-        ("Approach", max(.78, 1-4.2/length), 14.6, 1450, 149, 19.66),
+        ("Approach", max(.78, 1-4.2/length), 14.6, _elevations().get(destination, 0) + 1450, 149, 2.0),
         ("Right seat", .58, 11.2, min(35000, max(3000, round(length/6)*1000)), 443, 10.3),
     ):
         lon, lat = _along(a, b, fraction)

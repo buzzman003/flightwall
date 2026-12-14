@@ -13,6 +13,34 @@ from PIL import Image, ImageDraw, ImageFont
 from .operating_map import ASSETS, distance_miles
 
 
+@lru_cache(maxsize=1)
+def _elevations():
+    """Public reference elevations in feet. Never substitute sea level."""
+    try:
+        path = ASSETS / "airport-elevations.json"
+        if path.stat().st_size <= 350_000:
+            rows = json.loads(path.read_bytes())
+            if isinstance(rows, dict) and len(rows) <= 20_000:
+                return {k: v for k, v in rows.items() if re.fullmatch("[A-Z]{3}", k)
+                        and type(v) is int and -2000 <= v <= 20000}
+    except (OSError, ValueError, RecursionError):
+        pass
+    return {}
+
+
+def field_height(scene):
+    """Visual reference above the nearby field, not radar or terrain AGL."""
+    altitude = scene.get("altitude_feet")
+    if altitude is None or "origin_lonlat" not in scene or "destination_lonlat" not in scene:
+        return None, None
+    here = scene["longitude"], scene["latitude"]
+    side = min(("origin", "destination"), key=lambda k: distance_miles(here, scene[k+"_lonlat"]))
+    elevation = _elevations().get(scene[side])
+    if elevation is None or distance_miles(here, scene[side+"_lonlat"]) > 24:
+        return None, None
+    return side, altitude-elevation
+
+
 @lru_cache(maxsize=8)
 def airfield(code):
     if not isinstance(code, str) or not re.fullmatch("[A-Z]{3}", code):

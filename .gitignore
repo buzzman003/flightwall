@@ -30,6 +30,13 @@ signing-*
 accounts/
 artwork/
 couple-photos/
+family-videos/
+family-videos.json
+.family-videos.json*
+family-video-progress.json
+.family-video-progress.json*
+family-video-*.mp4
+.family-video-*
 *-token.txt
 gmail-*.json
 household-cache.json

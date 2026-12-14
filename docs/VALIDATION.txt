@@ -1,3 +1,19 @@
+0.4.76 FAMILY MEDIA AND LANDMARK VIEWS
+
+Desktop browser checks used synthetic uploads and phone and tablet viewports.
+On Batocera a synthetic clip was converted, played for 10 seconds and resumed
+in a new player for the remaining 2.5 seconds. The audio track was silent.
+Verify an actual phone gallery upload and audible HDMI volume with a short
+personal clip before relying on either. Keep the original on the phone.
+Try leaving the card mid-clip and confirm the sound stops. The newest uploads
+rotate with the shared album and have a limit of three complete plays per day.
+
+The Atlanta to Nassau preview uses synthetic positions and simulated scenes.
+Windows rendering checks do not validate a real flight, route, runway, gate
+or cabin view. The arrival camera uses altitude relative to published field
+elevation and requires a fresh fix nearby. A sparse track can skip a shot.
+Landmark images are photographs of places, independent of flight conditions.
+
 0.4.75 AIRPORT SCENES, PANTRY AND THE PRIVATE ALBUM
 
 Windows OpenGL samples use artificial position, time, weather and gate

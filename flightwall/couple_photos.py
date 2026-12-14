@@ -276,6 +276,9 @@ class LocalPhotoDeck:
             entries = list(self._entries)
             if len(entries) > 2:
                 random.Random(week).shuffle(entries)
+            # Break ties between unseen photos in favor of phone uploads.
+            # Once shown, the normal least-recently-seen rule takes over.
+            entries.sort(key=lambda item: -item[2][-1] if item[0] > ALBUM_SLOTS else 0)
             self._order = tuple(entries)
         # Finish displaying a third showing, including a paused frame.
         available = self._journal_ok and (self._file in self._order or any(map(self._available, self._order)))

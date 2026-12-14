@@ -1,4 +1,4 @@
-"""Mapped terminal and hangar footprints for the taxi-out panorama.
+"""Mapped terminal and hangar footprints for airport panoramas.
 
 Only the floor plans come from the field tiles. Heights, glazing and lights
 are illustrations. The GPU holds at most one field's geometry per context.
@@ -23,7 +23,7 @@ void main() {
     height = gl_Vertex.y;
     float z = dot(offset,lookV);
     gl_Position = vec4(dot(offset,rightV)/fov.x,dot(offset,upV)/fov.y,
-                       1.0005*z-1.,z);
+                       1.00006*z-1.,z);
 }
 """
 
@@ -78,7 +78,8 @@ void main() {
     }
     vec3 color = paint*(.16+day*(.51+.46*direct))+light*(1.-day);
     vec3 haze = mix(vec3(.04,.07,.11),vec3(.68,.79,.85),day);
-    gl_FragColor = vec4(brightness*mix(color,haze,.35*smoothstep(150.,2000.,distanceM)),1.);
+    float cover = .35*smoothstep(150.,2000.,distanceM)+.65*smoothstep(2400.,15500.,distanceM);
+    gl_FragColor = vec4(brightness*mix(color,haze,cover),1.);
 }
 """
 
@@ -162,17 +163,19 @@ class Terminals:
             gl.glBufferData(gl.GL_ARRAY_BUFFER, len(mesh)*4, mesh.tobytes(), gl.GL_STATIC_DRAW)
         self.count, self.site = len(mesh)//9, code
 
-    def draw(self, gl, scene, camera, sun, dim):
-        if scene.get("phase") != "taxi_out":
+    def draw(self, gl, scene, camera, sun, dim, *, site=None):
+        if scene.get("phase") != "taxi_out" and not site:
             return
-        code = scene.get("origin")
+        code = site or scene.get("origin")
         field = airfield(code)
         if not field or not any(field["ways"].get(k) for k in ("terminal", "hangar")):
             return
         lon, lat = field["origin"]
         x = (scene["longitude"]-lon)*111195.*math.cos(math.radians(lat))
         z = (lat-scene["latitude"])*111195.
-        if math.hypot(x, z) > field["radius"]+2100:
+        dx, dz = camera.get("drift", (0.,0.)) if camera else (0.,0.)
+        x, z = x+dx, z+dz
+        if math.hypot(x, z) > field["radius"]+(2100 if scene["phase"]=="taxi_out" else 10000):
             return
         ex, ey, ez = camera["eye"]
         previous = int(gl.glGetIntegerv(gl.GL_CURRENT_PROGRAM))

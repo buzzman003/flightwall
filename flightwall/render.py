@@ -2047,7 +2047,12 @@ def render_frame(state, config, size=BASE_SIZE):
             state = dict(state, view="home")
             _home(draw, state, config, now)
     elif view == "couple_photos":
-        _header(draw, state, now, "TOGETHER")
+        movie = state.get("family_video")
+        _header(draw, state, now, "TOGETHER  /  VIDEO" if movie else "TOGETHER")
+        if movie:
+            _text(draw, (497, 40), movie, CYAN, align="right", max_width=266)
+            if state.get("movie_wait"):
+                _text(draw, (256, 135), state["movie_wait"], MUTED, align="center")
     elif view == "camera_highlights":
         from .camera_highlights import draw_highlights
         draw_highlights(draw, state, now)

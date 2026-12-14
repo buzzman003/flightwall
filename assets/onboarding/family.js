@@ -9,6 +9,7 @@ let data, current, requestId, pending, capture, busy=false, session=0, menu, rec
 let pantryDirty=false, extraChecks=0, checkingPantry=false;
 function clearPage() {
   session++;
+  window.familyMedia?.reset();
   data=null;menu=undefined;current=null;
   window.showInspirationNudge?.(null);
   $('expiry').hidden=true;$('pairing').open=false;$('renewCode').value='';
@@ -235,6 +236,7 @@ function drawLibrary() {
   }
 }
 function draw(next) {
+  if(data && (data.person!==next.person || data.session.device!==next.session.device)) clearPage();
   const previous=data;
   data=next;
   $('pair').hidden=true; $('home').hidden=false;
@@ -292,7 +294,8 @@ function draw(next) {
       next.menuSource==='generated'?'From Flight Wall':'Family cookbook')+' · Serves '+next.options[0].servings+
     (today&&next.todayClosed?' · Dinner closed. Recipes only.':next.menuSource==='local'?' · Fixed recipes. Check ingredients.':' · Preview before you choose.'):
     'Meal ideas are off. You can still set your own dinner.';
-  $('focus').textContent=next.photos ? (next.photos.mode==='only'?'Photos only':'Extra photos')+' until '+at(next.photos.until):'Usual rotation';
+  $('focus').textContent=next.photos ? (next.photos.mode==='only'?'Album only':'Extra album time')+' until '+at(next.photos.until):'Usual rotation';
+  window.familyMedia?.draw(next.media);
 }
 async function refresh(images=false, day=menu) {
   if(busy) return;
@@ -339,7 +342,7 @@ async function edit(action, values={}) {
     if(!data || data.menuDate!==values.day)return tell('Check the selected menu day.');
   }
   const names={appointment:'Add an appointment',timer:'Start a TV timer',shopping:'Add to shopping list',
-    dinner:'Set dinner',option:'Choose dinner',only:'Photos only',more:'More family photos',normal:'Resume usual rotation'};
+    dinner:'Set dinner',option:'Choose dinner',only:'Album only',more:'More album time',normal:'Resume usual rotation'};
   if(action==='buzz') { $('buzz').scrollIntoView();return refresh(); }
   if(!Object.hasOwn(names,action)) return tell('Try one family request at a time, or use a quick control.');
   const chosen=values.saved || data.options.find(m=>m.number===values.number);
@@ -360,7 +363,7 @@ async function edit(action, values={}) {
     (dessert?' · Dessert':''):'Review change';
   $('heading').textContent=action==='option'?chosen.title:names[action];
   $('sub').textContent=action==='option'?[chosen.sides,chosen.minutes+' min','Serves '+chosen.servings].filter(Boolean).join(' · '):
-    moreToday?'Increase photo frequency until midnight.':'';
+    moreToday?'Show family photos and videos more often until midnight.':'';
   $('what').textContent=({dinner:'Main dish',shopping:'Item',timer:'Timer name'})[action]||'Name and activity';
   $('when').textContent=action==='dinner'?'Ready time (optional)':'Start time';
   $('title').required=visible.title;
@@ -383,7 +386,7 @@ async function edit(action, values={}) {
     dinner:'Replaces dinner for this date. A photo is requested when the kids are home and generation is available.',
     timer:'Runs on Flight Wall.',shopping:'Uses the shared Flight Wall shopping list.',
     only:'The usual rotation returns automatically. Timers stay visible.',
-    normal:'End the temporary photo request.'})[action]||'The normal photo privacy rules still apply.';
+    normal:'End the temporary album request.'})[action]||'The usual family album privacy settings still apply.';
   $('apply').textContent=action==='option'?'Choose & email':'Send to TV';
   $('apply').hidden=closed;
   $('apply').disabled=action==='option';

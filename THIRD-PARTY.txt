@@ -1,5 +1,9 @@
 THIRD-PARTY SOFTWARE AND DATA
 
+The illustrated flight uses 17 offline landmark photos from Wikimedia
+Commons. See assets/maps/landmarks/CREDITS.txt for individual authors,
+source pages, reuse terms and links to the licenses for those pictures.
+
 Application code and original 5 x 7 bitmap font: MIT (LICENSE.txt).
 Natural Earth, OurAirports and U.S. Census Bureau TIGERweb road data: public
 domain. Source details and download URLs are recorded in assets/maps/README.txt.

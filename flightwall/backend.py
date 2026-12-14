@@ -566,7 +566,7 @@ class Runtime:
                                    "option_count": len(ideas.get("options", []))}
         status.pop("flight_context", None)
         status.pop("brief_focus", None)
-        for name in ("gate_origin", "gate_destination", "changes"):
+        for name in ("gate_origin", "gate_destination", "changes", "aircraft_type"):
             status["operating_status"].pop(name, None)
         return status
 

@@ -63,15 +63,9 @@ def _decoder_available():
         return False
 
 
-def _decoder_args(fd, excerpt_start_ms=None):
+def _video_args(fd, seek, length):
+    """Both private decoders read one checked MOV descriptor, never an input URL."""
     width, height = FRAME_SIZE
-    seek = []
-    length = PLAY_SECONDS
-    if excerpt_start_ms is not None:
-        if type(excerpt_start_ms) is not int or not 0 <= excerpt_start_ms <= (PLAY_SECONDS - EXCERPT_SECONDS) * 1000:
-            raise ValueError("Invalid excerpt position")
-        seek = ["-ss", f"{excerpt_start_ms / 1000:.3f}"]
-        length = EXCERPT_SECONDS
     filters = (f"fps={FPS},scale={width}:{height}:force_original_aspect_ratio=decrease:flags=bilinear,"
                f"setsar=1,pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:black")
     return [str(DECODER), "-hide_banner", "-loglevel", "error", "-nostdin",
@@ -80,6 +74,14 @@ def _decoder_args(fd, excerpt_start_ms=None):
             "-max_pixels", "16777216", "-threads", "2", "-f", "mov", "-fd", str(fd), *seek, "-i", "fd:",
             "-map", "0:v:0", "-an", "-sn", "-dn", "-t", str(length),
             "-vf", filters, "-pix_fmt", "rgb24", "-threads", "1", "-f", "rawvideo", "pipe:1"]
+
+
+def _decoder_args(fd, excerpt_start_ms=None):
+    if excerpt_start_ms is None:
+        return _video_args(fd, [], PLAY_SECONDS)
+    if type(excerpt_start_ms) is not int or not 0 <= excerpt_start_ms <= (PLAY_SECONDS - EXCERPT_SECONDS) * 1000:
+        raise ValueError("Invalid excerpt position")
+    return _video_args(fd, ["-ss", f"{excerpt_start_ms / 1000:.3f}"], EXCERPT_SECONDS)
 
 
 def _decoder_env():
@@ -102,18 +104,20 @@ class _Job:
     status: str = "loading"
     picture: Image.Image | None = None
     excerpt_start_ms: int | None = None
+    frames: int = 0
 
 
-def _play(job, fd):
+def _play(job, fd, *, args=None, seconds=None):
     process = None
     outcome = "failed"
     try:
         if job.stop.is_set():
             return
-        seconds = PLAY_SECONDS if job.excerpt_start_ms is None else EXCERPT_SECONDS
-        process = subprocess.Popen(_decoder_args(fd, job.excerpt_start_ms), pass_fds=(fd,), env=_decoder_env(),
+        if args is None:
+            seconds = PLAY_SECONDS if job.excerpt_start_ms is None else EXCERPT_SECONDS
+            args = _decoder_args(fd, job.excerpt_start_ms)
+        process = subprocess.Popen(args, pass_fds=(fd,), env=_decoder_env(),
                                    stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-        frames = 0
         next_frame_at = time.monotonic()
         deadline = next_frame_at + seconds + 8
         buffer = bytearray()
@@ -124,7 +128,7 @@ def _play(job, fd):
                     continue
                 chunk = os.read(process.stdout.fileno(), min(65536, FRAME_BYTES - len(buffer)))
                 if not chunk:
-                    if not buffer and frames and process.wait(timeout=.5) == 0:
+                    if not buffer and job.frames and process.wait(timeout=.5) == 0:
                         outcome = "finished"
                         job.stop.wait(max(0, next_frame_at - time.monotonic()))
                     break
@@ -135,8 +139,8 @@ def _play(job, fd):
                     job.picture = Image.frombytes("RGB", FRAME_SIZE, bytes(buffer))
                     job.status = "playing"
                     buffer.clear()
-                    frames += 1
-                    if frames == FPS * seconds:
+                    job.frames += 1
+                    if job.frames >= FPS * seconds:
                         outcome = "finished"
                         job.stop.wait(1 / FPS)
                         break

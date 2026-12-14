@@ -1,10 +1,12 @@
 """High-resolution title and data rail for the flight illustration."""
 import math
 from functools import lru_cache
-from PIL import Image, ImageDraw, ImageFont
+from typing import NamedTuple
+from PIL import Image, ImageDraw, ImageFont, ImageOps
 
 from .flight_cockpit import cruise_disk
-from .flight_surface import nearest_field, surface_map
+from .flight_place_images import picture
+from .flight_surface import field_height, nearest_field, surface_map
 from .operating_map import _runways, distance_miles
 
 ICE = (228, 245, 255)
@@ -33,13 +35,74 @@ PLACES = (
 )
 
 
+class Landmark(NamedTuple):
+    miles: float
+    name: str
+    area: str
+    lon: float
+    lat: float
+
+
 def _place(point):
     candidates = []
     for name, where, lon, lat, limit in PLACES:
         miles = distance_miles(point, (lon,lat))
         if miles <= limit:
-            candidates.append((miles, name, where))
+            candidates.append(Landmark(miles, name, where, lon, lat))
     return min(candidates, default=None)
+
+
+def _relation(scene, place):
+    """Direction from this fix. Never claim actual visibility through a window."""
+    if place.miles < .25:
+        return "NEARBY"
+    x = ((place.lon-scene["longitude"]+180) % 360-180)*math.cos(math.radians(scene["latitude"]))
+    y = place.lat-scene["latitude"]
+    bearing = math.degrees(math.atan2(x, y)) % 360
+    heading = scene.get("heading_degrees")
+    if heading is None:
+        return ("N", "NE", "E", "SE", "S", "SW", "W", "NW")[round(bearing/45) % 8]
+    angle = (bearing-heading+180) % 360-180
+    return "AHEAD" if abs(angle) < 15 else "BEHIND" if abs(angle) > 165 else (
+        str(round(abs(angle)))+"° "+("RIGHT" if angle > 0 else "LEFT"))
+
+
+def _range(scene, place):
+    return (f"{place.miles:.1f}" if place.miles < 10 else f"{place.miles:.0f}")+" MI   /   "+_relation(scene, place)
+
+
+def _postcard(base, scene, place, u, text, *, compact=False):
+    """The matching pin and its leader move in GL. Rasterize the card once."""
+    art = picture(place.name)
+    x, bottom, width = u(44), base.height-u(112), u(310)
+    y = bottom-u(89)
+    top = y
+    if art is not None:
+        if compact:
+            thumb = u(127)
+            width += thumb
+        else:
+            top -= min(u(228), round(width*art.height/art.width))
+    box = (x, top, x+width, bottom)
+    draw = ImageDraw.Draw(base)
+    draw.rounded_rectangle(box, u(13), fill=(4, 19, 32, 242))
+    if art is not None:
+        photo_size = (thumb, bottom-top) if compact else (width, y-top)
+        crop = ImageOps.fit(art, photo_size, method=Image.Resampling.LANCZOS)
+        mask = Image.new("L", crop.size)
+        m = ImageDraw.Draw(mask)
+        m.rounded_rectangle((0, 0, width-1, crop.height-1), u(13), fill=255)
+        if compact:
+            m.rectangle((u(13), 0, thumb, crop.height), fill=255)
+        else:
+            m.rectangle((0, u(13), width, crop.height), fill=255)
+        base.paste(crop, (x, top), mask)
+        if compact:
+            x += thumb
+    draw.rounded_rectangle(box, u(13), outline=(109, 220, 224), width=max(1, u(1.5)))
+    text(x+u(16), y+u(17), place.area+"    /    FILE PHOTO" if art else place.area, 13, AQUA)
+    text(x+u(16), y+u(43), place.name, 23, ICE, bold=True)
+    text(x+u(16), y+u(70), _range(scene, place), 16, GOLD)
 
 
 @lru_cache(maxsize=24)
@@ -81,7 +144,7 @@ def _inset(draw, scene, airport, x, y, r, s):
     label((x,y+r*.84),scene[airport],14,ICE)
 
 
-def hud(scene, size, inside, night):
+def hud(scene, size, inside, night, *, shot=None):
     # Cache the texture for the duration of the shot, not each frame.
     w = min(3840, max(960, size[0]))
     h = round(w*size[1]/size[0])
@@ -110,10 +173,13 @@ def hud(scene, size, inside, night):
     text(left+u(144),u(74),scene['destination'],38,bold=True)
     d.line((left+u(106),u(74),left+u(131),u(74)),fill=ICE,width=u(2))
     d.line([(left+u(123),u(67)),(left+u(131),u(74)),(left+u(123),u(81))],fill=ICE,width=u(2))
-    text(left+u(248),u(75),scene["number"],24,ICE)
+    model = {"B738":"737-800", "B739":"737-900"}.get(scene.get("aircraft_type"))
+    aircraft = "   /   "+model if scene.get("weather") and model else ""
+    text(left+u(248),u(75),scene["number"]+aircraft,24,ICE)
     note = "SAMPLE FLIGHT" if scene.get("preview") else "ILLUSTRATED VIEW"
     text(right,u(35),note,17,GOLD,anchor="rm",bold=True)
-    view = "RIGHT SEAT" if inside else "EXTERIOR"
+    view = {"airport": "AIRPORT VIEW", "spotter": "FROM THE GROUND",
+            "landmark": "LANDMARK"}.get(shot, "RIGHT SEAT" if inside else "EXTERIOR")
     age = int(scene["position_age_seconds"])
     freshness = "JUST NOW" if age<15 else (f"{age//15*15}s+" if age < 60 else f"{age//60} MIN AGO")
     text(right,u(65),view+("   /   SIMULATED" if scene.get("preview") else "   /   FIX "+freshness),16,ICE,"rm")
@@ -124,8 +190,10 @@ def hud(scene, size, inside, night):
         text(w//2,pos,flag,23,GOLD,"mm",True)
     here = scene["longitude"], scene["latitude"]
     near = min(("destination","origin"),key=lambda k:distance_miles(here, scene[k+"_lonlat"]))
+    _, height = field_height(scene)
+    height = scene.get("altitude_feet") if height is None else height
     local = scene["phase"] == "taxi_out" or (distance_miles(here,scene[near+"_lonlat"]) < 19
-             and scene.get("altitude_feet") is not None and scene["altitude_feet"] <= 5000)
+             and height is not None and height <= 5000)
     detail = None
     if local:
         wide = scene["phase"] == "taxi_out"
@@ -141,8 +209,19 @@ def hud(scene, size, inside, night):
         text(right,h-u(105),"© OpenStreetMap contributors",13,ICE,"rm")
     # Geographical caption with a little drawn silhouette and range.
     place = _place(here)
-    if place and not inside:
-        miles, name, where = place
+    if shot == "airport":
+        y = h-u(152)
+        d.rounded_rectangle((left,y-u(38),left+u(310),y+u(38)),u(13),fill=INK,outline=AQUA)
+        text(left+u(16),y-u(12),scene["destination"]+"   /   AIRPORT AREA",21,ICE,bold=True)
+        text(left+u(16),y+u(15),"ILLUSTRATED APPROACH",15,GOLD)
+    elif place and shot == "landmark":
+        _postcard(base, scene, place, u, text)
+    elif place and not inside and local and shot != "spotter":
+        # A geographically close place may be behind the plane or beyond
+        # the ground observer's horizon. Keep the bearing without a pin.
+        _postcard(base, scene, place, u, text, compact=True)
+    elif place and not inside and shot != "spotter":
+        name = place.name
         y = h-u(152)
         boxw = max(u(268), _font(u(24)).getlength(name)+u(112))
         d.rounded_rectangle((left,y-u(38),left+boxw,y+u(38)),u(15),fill=INK,outline=(126,175,189,137),width=1)
@@ -168,7 +247,7 @@ def hud(scene, size, inside, night):
             for j in (-1,0,1):
                 d.line([(x+u(i),y+u(10*j+4*math.sin(i/6))) for i in range(-22,23)],fill=AQUA,width=max(1,u(2)))
         text(x+u(38),y-u(13),name,23,ICE,bold=True)
-        text(x+u(38),y+u(14),f"{where}   /   {round(miles)} MI",14,AQUA)
+        text(x+u(38),y+u(14),_range(scene, place),14,AQUA)
     fields = [("ALTITUDE", "altitude_feet", " FT"),("GROUND SPEED","groundspeed_knots"," KT"),
               ("HEADING","heading_degrees","°"),("TO "+scene['destination'],"remaining_miles"," MI")]
     metrics = []
@@ -181,7 +260,7 @@ def hud(scene, size, inside, night):
     if scene.get("weather"):
         metrics.append((scene['weather_station']+" METAR",scene['weather'].upper()))
     else:
-        metrics.append(("AIRCRAFT MODEL","737-900"))
+        metrics.append(("AIRCRAFT TYPE", model) if model else ("ILLUSTRATION", "737-900"))
     d.line((left,h-u(92),right,h-u(92)),fill=(160,210,239,117),width=1)
     for i,(name,value) in enumerate(metrics):
         x = left+round((right-left)*(.205*i))

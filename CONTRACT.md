@@ -1,3 +1,16 @@
+## 0.4.76 Family video and flight illustration
+
+Keep paired uploads local. Derive ownership from the validated family session.
+Apply origin, guest and session checks to uploads, removal and shared preferences.
+Never ship the family-videos directory, media index, owner tokens or playback
+journal. No original filenames, source metadata or playable URLs in responses.
+Bound video bytes, duration and slots. Stop decoding and sound when a clip
+leaves the screen. Camera highlights retain their own muted player policy.
+
+Use matched aircraft types only. Field elevation drives the illustrative
+arrival camera. Never imply runway assignment, terrain clearance or an
+actual camera feed. Keep landmark art local and credit its sources.
+
 ## 0.4.75 Airport scenery, pantry estimates and private photos
 
 The illustrated flight uses the same visibility and position checks as

@@ -3,7 +3,7 @@
 
 No downloads or user configuration are read. Supply the published airports.csv
 and runways.csv from https://ourairports.com/data/. All data is public-domain.
-Only matching bundled airport identifiers and runway endpoint geometry survive.
+Only matching identifiers, airport elevations and runway endpoint geometry survive.
 """
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ from pathlib import Path
 import re
 
 
-def extract(airports_csv, runways_csv, references):
+def extract(airports_csv, runways_csv, references, *, elevations=None):
     chosen = {}
     priorities = {"large_airport": 3, "medium_airport": 2, "small_airport": 1}
     for row in csv.DictReader(airports_csv):
@@ -33,8 +33,12 @@ def extract(airports_csv, runways_csv, references):
             continue
         priority = priorities[row["type"]]
         if code not in chosen or priority > chosen[code][0]:
-            chosen[code] = (priority, identifier, row["ident"])
+            chosen[code] = (priority, identifier, row["ident"], row.get("elevation_ft") or "")
     stations = {code: value[1] for code, value in sorted(chosen.items())}
+    if elevations is not None:
+        for code, (_, _, _, feet) in chosen.items():
+            if re.fullmatch(r"-?[0-9]{1,5}", feet) and -2000 <= int(feet) <= 20000:
+                elevations[code] = int(feet)
     by_identifier = {value[2]: code for code, value in chosen.items()}
     runways = {}
     for row in csv.DictReader(runways_csv):
@@ -67,13 +71,15 @@ def main():
     for path in (args.airports_csv, args.runways_csv):
         if path.stat().st_size > 20_000_000:
             raise SystemExit("Public reference CSV exceeds its size bound")
+    elevations = {}
     with args.airports_csv.open(encoding="utf-8-sig", newline="") as airports, args.runways_csv.open(encoding="utf-8-sig", newline="") as runways:
-        stations, geometry = extract(airports, runways, references)
-    if not stations or not geometry:
+        stations, geometry = extract(airports, runways, references, elevations=elevations)
+    if not stations or not geometry or not elevations:
         raise SystemExit("No usable public airport references; existing assets were not replaced")
-    for name, data in (("airport-weather-stations.json", stations), ("airport-runways.json", geometry)):
+    for name, data in (("airport-weather-stations.json", stations), ("airport-runways.json", geometry),
+                       ("airport-elevations.json", elevations)):
         (args.assets_dir / name).write_bytes((json.dumps(data, sort_keys=True, separators=(",", ":")) + "\n").encode())
-    print(json.dumps({"stations": len(stations), "runway_airports": len(geometry)}))
+    print(json.dumps({"stations": len(stations), "runway_airports": len(geometry), "elevations": len(elevations)}))
 
 
 if __name__ == "__main__":

@@ -7,6 +7,7 @@ from PIL import Image
 import pytest
 
 from flightwall.operating_map import distance_miles
+from flightwall.flight_surface import field_height
 
 
 PREVIEW = runpy.run_path(str(Path(__file__).resolve().parents[1] / "scripts" / "preview-airports.py"))
@@ -33,6 +34,13 @@ def test_preview_scenes_are_synthetic_direct_references():
             assert distance_miles(a, point)+state["remaining_miles"] == pytest.approx(
                 distance_miles(a, b), abs=.15)
         assert PREVIEW["chart"](*codes).size == PREVIEW["PANE"]
+
+
+def test_preview_arrival_uses_field_height_at_high_airports():
+    shots = list(PREVIEW["scenes"]("SEA", "DEN"))
+    _, elapsed, approach = shots[2]
+    assert field_height(approach) == ("destination", 1450)
+    assert 0 < elapsed < 8.25
 
 
 @pytest.mark.parametrize("field", ["ATL", "GRR", "CHS", "NAS"])

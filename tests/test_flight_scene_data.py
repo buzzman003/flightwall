@@ -47,6 +47,16 @@ def test_gate_labels_are_short_provider_values_only():
     assert "gate_origin" not in flight_scene(sample(taxi=True), NOW)
 
 
+def test_model_only_comes_from_the_matching_operating_provider():
+    state = sample()
+    state["nearby"] = [{"aircraft_type": "B738"}]
+    assert "aircraft_type" not in flight_scene(state, NOW)
+    state["operating_status"]["aircraft_type"] = "B739"
+    assert flight_scene(state, NOW)["aircraft_type"] == "B739"
+    state["operating_status"]["aircraft_type"] = "private-data"
+    assert "aircraft_type" not in flight_scene(state, NOW)
+
+
 def test_scene_uses_exact_fix_and_no_private_records_or_extrapolation():
     state = sample()
     state.update(live={"latitude": 47}, presence={"chris": {"name": "private-phone"}})

@@ -9,7 +9,7 @@ import math
 
 from .buzz_board import buzz_summary
 from .card_preferences import card_enabled
-from .flight_alerts import provider_gate, stamp
+from .flight_alerts import provider_gate, scene_aircraft, stamp
 from .household_policy import _operating_map_available
 from .operating_map import distance_miles, route_endpoints
 from .trip_weather import CACHE_MAX_AGE, MAX_TRIP_AIRPORTS, METAR_MAX_AGE, _decode_token, _references
@@ -123,6 +123,8 @@ def flight_scene(state, now, config=None):
             gate = provider_gate(provider.get(key))
             if gate:
                 scene[key] = gate
+        if aircraft := scene_aircraft(provider.get("aircraft_type")):
+            scene["aircraft_type"] = aircraft
     except (TypeError, KeyError, AttributeError, ValueError, OverflowError):
         return None
     try:

@@ -1,9 +1,9 @@
-"""Original 737-900ER illustration for the flight scene.
+"""Original 737-800 and 737-900ER illustrations for the flight scene.
 
 Local metres, right-handed: starboard +X, sky +Y, nose -Z. Each independent
 triangle carries position, normal and sRGB in that order. Bake once per GL
 context. Overall dimensions and station positions guided by Boeing
-D6-58325-7, section 2.2.8 (737-900ERW). All panels are original geometry.
+D6-58325-7, sections 2.2.5 and 2.2.8. All panels are original geometry.
 """
 from math import cos, hypot, sin, tau
 
@@ -20,6 +20,10 @@ _DARK = (.105, .129, .181)
 _BLACK = (.048, .055, .071)
 _UP = (0, 1, 0)
 _DOWN = (0, -1, 0)
+# Difference in wheelbases (17.17 - 15.60 m) and the balance of the
+# length difference (42.10 - 39.47 m) in the aft cabin.
+FORWARD_PLUG = 1.57
+_AFT_PLUG = 1.06
 
 
 def _sub(a, b):
@@ -213,17 +217,22 @@ def _lettering(out, sign):
     shape(_NAVY, (5., 1), (5.17, 1), (5.57, 0), (5.37, 0))
 
 
-def _cabin(out, sign):
+def _cabin(out, sign, short):
     _lettering(out, sign)
+    exits = (-2.92, -1.91) if short else (-2.92, -1.91, 9.19)
     for j in range(55):
         z = -15.05+j*.505
-        if min(abs(z-door) for door in (-2.92, -1.91, 9.19)) < .48:
+        if short and j in (15, 16, 17, 45, 46):
+            continue
+        if min(abs(z-door) for door in exits) < .48:
             continue
         _hatch(out, sign, _SILVER, z, .272, .288, .402, .009)
         _hatch(out, sign, _GLASS, z, .272, .242, .35, .019)
         _hatch(out, sign, (.31, .435, .576), z, .37, .176, .069, .029, .032)
     for z, height, width in ((-16.08, 1.82, .92), (-2.92, 1.08, .71),
                               (-1.91, 1.08, .71), (9.19, 1.63, .79), (13.43, 1.82, .91)):
+        if short and z == 9.19:
+            continue
         mid = .91-height/2
         if z > 13:
             mid += .32
@@ -480,21 +489,30 @@ def _undercarriage(out):
             _rod(out, _DARK, axle(1.04), axle(1.072), radius*.195)
 
 
-def aircraft_parts() -> dict[str, list[tuple[float, ...]]]:
+def aircraft_parts(aircraft_type="B739") -> dict[str, list[tuple[float, ...]]]:
     """Build once. Body includes both wings, engines, tail and all cabin trim."""
     batches = {name: [] for name in ("body", "gear", "stowed", "flaps", "departure", "slats", "red", "green",
                                       "beacon", "strobe", "landing")}
     body = batches["body"]
+    short = aircraft_type == "B738"
     _skin(body, _BODY, 0., sides=72)
     _rod(body, _STEEL, (0, 1.56, 19.48), (0, 1.56, 19.68), .294, .249, 24)
     _rod(body, _BLACK, (0, 1.56, 19.68), (0, 1.56, 19.70), .202, .202, 24)
     for sign in (-1, 1):
-        _cabin(body, sign)
-        _wing(batches, sign)
+        _cabin(body, sign, short)
         _tailplane(body, sign)
         _fin(body, sign)
-        _fan(body, sign)
         _rod(batches["beacon"], (1, .055, .03), (0, sign*1.95, -2.32),
              (0, sign*2.096, -2.32), .125, .088)
     _undercarriage(batches["gear"])
+    if short:
+        # Remove straight cabin sections between windows. Keep cockpit,
+        # tail, doors, windows, overwing exits and gear at original scale.
+        for vertices in (body, batches["gear"]):
+            for i, (x, y, z, *attributes) in enumerate(vertices):
+                if z < -7.5 or z > 7.5:
+                    vertices[i] = (x, y, z + (FORWARD_PLUG if z < 0 else -_AFT_PLUG), *attributes)
+    for sign in (-1, 1):
+        _wing(batches, sign)
+        _fan(body, sign)
     return batches

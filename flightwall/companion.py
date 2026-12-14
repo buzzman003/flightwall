@@ -7,11 +7,13 @@ import hmac
 import json
 import re
 import secrets
+import subprocess
 import threading
 import time
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
+from . import family_media
 from .buzz_board import buzz_summary
 from .companion_voice import PhoneAI, MAX_PCM, PCM_RATE
 from .config import private_json
@@ -259,6 +261,7 @@ class Companion:
                 pass  # Estimates are optional, including when the private file needs repair.
         return {"person": person, "today": str(day), "tomorrow": str(day + timedelta(days=1)),
                 "pantry": pantry,
+                "media": family_media.summary(self.parent.data_dir, person, config.get("couple_photos_enabled") is True),
                 "favoritePick": favorite, "desserts": library["desserts"] if library else {},
                 "dates": [str(day + timedelta(days=i)) for i in range(7)], "library": library,
                 "menuDate": str(target), "todayClosed": closed, "menuSource": ideas.get("source"),
@@ -275,6 +278,11 @@ class Companion:
         action = body.get("action")
         fields = {k: v for k, v in body.items() if k not in ("id", "confirm", "action")}
         args = {"request_id": request}
+        if action in ("video_settings", "remove_video"):
+            if self.parent.config_getter().get("couple_photos_enabled") is not True:
+                raise SetupError("Family media is unavailable.")
+            family_media.change(self.parent.data_dir, person, action, fields)
+            return {"saved": True, "media": family_media.summary(self.parent.data_dir, person, True)}
         if action in ("pantry", "clear_idea"):
             if self.callbacks["companion_dinner_options"](now, now.date(), preview=True)["status"] != "ready":
                 raise ValueError
@@ -391,6 +399,45 @@ class Companion:
             raise ValueError
         return value
 
+    def _video(self, handler, slot, origin):
+        headers = handler.headers
+        if (headers.get_all("Origin") != [origin] or headers.get_all("X-Flight-Wall") != ["family"]
+                or len(headers.get_all("Cookie", [])) != 1 or len(headers.get_all("Host", [])) != 1
+                or headers.get_all("Authorization")):
+            return 403, {"error": "Use your paired family browser."}
+        lengths = headers.get_all("Content-Length", [])
+        if (headers.get("Transfer-Encoding") is not None or headers.get("Content-Encoding") is not None
+                or len(lengths) != 1 or not re.fullmatch(r"[0-9]{1,9}", lengths[0])
+                or not 1 <= int(lengths[0]) <= family_media.MAX_UPLOAD
+                or headers.get_all("Content-Type", []) != ["application/octet-stream"]):
+            return 400, {"error": "Choose a video up to 256 MiB."}
+        person = BROWSER_OWNERS[slot]
+
+        def check_access():
+            config = self.parent.config_getter()
+            if (self._browser_slot(handler) != slot or self.parent._origin(handler) != (origin, True)
+                    or config.get("demo") is not False or config.get("guest_mode") is not False
+                    or config.get("couple_photos_enabled") is not True):
+                raise family_media.Unavailable
+
+        try:
+            # Large uploads and conversion must not hold the family mutation lock.
+            check_access()
+            with family_media.prepare(self.parent.data_dir, person, handler.rfile, int(lengths[0]),
+                                      check_access=check_access) as save:
+                with self.lock:
+                    check_access()
+                    save()
+            return 200, {"saved": True, "media": family_media.summary(self.parent.data_dir, person, True)}
+        except family_media.Busy:
+            return 409, {"error": "Another video is being prepared. Try again in a few minutes."}
+        except family_media.Unavailable:
+            return 403, {"error": "Video uploads are unavailable on this board."}
+        except (ValueError, KeyError, TypeError, subprocess.SubprocessError):
+            return 400, {"error": "Choose a playable H.264 or HEVC MP4 or MOV up to 10 minutes and 256 MiB."}
+        except OSError:
+            return 503, {"error": "Couldn’t save this video. Check the connection and available disk space."}
+
     def handle(self, handler, method, path):
         def reply(code, data, **kw):
             self.parent._reply(handler, code, data, **kw)
@@ -431,6 +478,8 @@ class Companion:
                 if len(recent) == recent.maxlen and time.monotonic() - recent[0] < 60:
                     return reply(429, {"error": "Wait a minute and try again."})
                 recent.append(time.monotonic())
+            if endpoint == "video":
+                return reply(*self._video(handler, slot, origin))
             if endpoint == "photo":
                 from .couple_photos import MAX_UPLOAD, save_jpeg
                 headers = handler.headers

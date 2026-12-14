@@ -1,0 +1,371 @@
+"""Private family video library. The TV opens local files, never browser URLs."""
+from contextlib import contextmanager, suppress
+from dataclasses import dataclass
+import hashlib
+import json
+import math
+import os
+from pathlib import Path
+import re
+import secrets
+import shutil
+import stat
+import subprocess
+import tempfile
+import threading
+import time
+
+from .config import private_json
+from .couple_photos import _album, _identity, _read_file
+from .highlight_player import DECODER, _decoder_available, _decoder_env
+
+_PROBE = Path("/usr/bin/ffprobe")
+MAX_SECONDS = 600
+MAX_UPLOAD = 256 * 1024 * 1024
+MAX_SLOTS = 24
+_RESERVE = 1024 ** 3
+_FOLDER = "family-videos"
+_INDEX = "family-videos.json"
+_DEFAULTS = {"seconds": 30, "muted": True, "volume": 30}
+_OWNERS = ("chris", "lisa")
+_UPLOAD = threading.Lock()
+_WRITE = threading.RLock()
+
+
+class Busy(Exception):
+    pass
+
+
+class Unavailable(Exception):
+    pass
+
+
+@dataclass(frozen=True)
+class Video:
+    key: str
+    path: Path
+    duration: float
+    added: float
+    has_audio: bool
+    identity: tuple
+
+
+def _available():
+    try:
+        info = _PROBE.stat()
+        return (_decoder_available() and stat.S_ISREG(info.st_mode)
+                and info.st_uid == 0 and not info.st_mode & 0o022 and os.access(_PROBE, os.X_OK))
+    except OSError:
+        return False
+
+
+def _check_private(info, directory=False):
+    if (not (stat.S_ISDIR if directory else stat.S_ISREG)(info.st_mode)
+            or (not directory and info.st_nlink != 1)
+            or (os.name == "posix" and (info.st_uid != os.geteuid() or info.st_mode & 0o077))):
+        raise ValueError("Invalid private video storage")
+    return info
+
+
+def _folder(data_dir, owner=None, *, create=False):
+    root = Path(data_dir) / _FOLDER
+    if owner is not None and owner not in _OWNERS:
+        raise ValueError
+    for path in ([root, root / owner] if owner else [root]):
+        if create:
+            path.mkdir(mode=0o700, exist_ok=True)
+        _check_private(path.lstat(), directory=True)
+    return path
+
+
+def _validate(prefs):
+    if (set(prefs) != set(_DEFAULTS) or type(prefs["seconds"]) is not int
+            or prefs["seconds"] not in range(0, MAX_SECONDS + 1, 10)
+            or type(prefs["muted"]) is not bool or type(prefs["volume"]) is not int
+            or not 0 <= prefs["volume"] <= 100):
+        raise ValueError
+    return prefs
+
+
+def _index(data_dir):
+    path = Path(data_dir) / _INDEX
+    try:
+        info = _check_private(path.lstat())
+    except FileNotFoundError:
+        return {"settings": dict(_DEFAULTS), "items": []}
+    if not 0 < info.st_size <= 32768:
+        raise ValueError
+    raw = _read_file(path, _identity(info), 32768)
+    if raw is None:  # The backend may have atomically published a new index.
+        raise ValueError
+    doc = json.loads(raw)
+    _validate(doc["settings"])
+    items = doc["items"]
+    if not isinstance(items, list) or len(items) > MAX_SLOTS:
+        raise ValueError
+    for row in items:
+        if (row["owner"] not in _OWNERS or not re.fullmatch("[a-f0-9]{32}", row["token"])
+                or not all(re.fullmatch("[a-f0-9]{64}", row[k]) for k in ("key", "source"))
+                or type(row["size"]) is not int or not 0 < row["size"] <= MAX_UPLOAD
+                or type(row["added"]) is not int or row["added"] < 0
+                or type(row["duration"]) not in (int, float) or not 0 < row["duration"] <= MAX_SECONDS
+                or type(row["audio"]) is not bool):
+            raise ValueError
+    if any(len({r[k] for r in items}) != len(items) for k in ("token", "key", "source")):
+        raise ValueError
+    return doc
+
+
+def _path(data_dir, row):
+    return _folder(data_dir, row["owner"]) / ("family-video-" + row["key"] + ".mp4")
+
+
+def _video(data_dir, row):
+    path = _path(data_dir, row)
+    info = _check_private(path.lstat())
+    if info.st_size != row["size"]:
+        raise ValueError
+    return Video(row["key"], path, row["duration"], row["added"], row["audio"], _identity(info))
+
+
+def open_video(video):
+    """Revalidate the inventoried file before passing an owned descriptor to ffmpeg."""
+    path = video.path
+    if (_folder(path.parents[2], path.parent.name) != path.parent
+            or path.name != "family-video-" + video.key + ".mp4"):
+        raise ValueError
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    try:
+        if _identity(_check_private(os.fstat(fd))) != video.identity:
+            raise ValueError
+        return fd
+    except BaseException:
+        os.close(fd)
+        raise
+
+
+_INVALID = (OSError, ValueError, TypeError, KeyError, RecursionError)
+
+
+def videos(data_dir, presence_eligible=False):
+    """Called only after the same display readiness checks as family photos."""
+    try:
+        if not data_dir or not _album(Path(data_dir), presence_eligible):
+            return ()
+        result = []
+        for row in _index(data_dir)["items"]:
+            with suppress(OSError, ValueError):
+                result.append(_video(data_dir, row))
+        return tuple(result)
+    except _INVALID:
+        return ()
+
+
+def settings(data_dir):
+    try:
+        return _index(data_dir)["settings"]
+    except _INVALID:
+        return dict(_DEFAULTS)
+
+
+def summary(data_dir, owner, enabled):
+    """No filenames, original names, media bytes, other owners' records or hashes."""
+    result = dict(_DEFAULTS, enabled=False, videoEnabled=False, count=0, slots=MAX_SLOTS, uploads=[])
+    if not enabled or not _album(Path(data_dir), True):
+        return result
+    result["enabled"] = True
+    try:
+        doc = _index(data_dir)
+        items = doc["items"]
+        result.update(doc["settings"], videoEnabled=_available(), count=len(items), uploads=[
+            {"key": row["token"], "added": row["added"], "duration": row["duration"],
+             "hasAudio": row["audio"]} for row in items if row["owner"] == owner])
+    except _INVALID:
+        pass
+    return result
+
+
+def change(data_dir, owner, action, fields):
+    """The caller has rechecked pairing and holds the Companion mutation lock."""
+    if owner not in _OWNERS or not _album(Path(data_dir), True):
+        raise ValueError
+    with _WRITE:
+        doc = _index(data_dir)
+        if action == "video_settings":
+            doc["settings"] = _validate(fields)
+            private_json(Path(data_dir) / _INDEX, doc)
+        elif action == "remove_video" and set(fields) == {"key"}:
+            row = next((r for r in doc["items"] if r["owner"] == owner and r["token"] == fields["key"]), None)
+            if not row:
+                raise ValueError
+            path = _path(data_dir, row)
+            doc["items"].remove(row)
+            private_json(Path(data_dir) / _INDEX, doc)
+            path.unlink(missing_ok=True)
+        else:
+            raise ValueError
+
+
+def _input(fd):
+    # MOV demuxer only. Ignore external references, network streams and playlists.
+    return ["-protocol_whitelist", "fd", "-enable_drefs", "0", "-use_absolute_path", "0",
+            "-max_streams", "12", "-threads", "2", "-f", "mov", "-fd", str(fd), "-i", "fd:"]
+
+
+def _probe(stream):
+    stream.seek(0)
+    fd = stream.fileno()
+    result = subprocess.run(
+        [str(_PROBE), "-v", "error", "-max_alloc", "134217728", "-show_entries",
+         "stream=codec_type,codec_name,width,height,duration:format=duration", "-of", "json",
+         *_input(fd)], pass_fds=(fd,), env=_decoder_env(), stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=15, check=True)
+    data = json.loads(result.stdout)
+    tracks = data["streams"]
+    movie = next((s for s in tracks if s["codec_type"] == "video"), None)
+    if (len(tracks) > 12 or not movie or movie["codec_name"] not in ("h264", "hevc")
+            or not 2 <= movie["width"] <= 4096 or not 2 <= movie["height"] <= 4096
+            or movie["width"] * movie["height"] > 4096 * 2160):
+        raise ValueError
+    length = float(data["format"]["duration"])
+    duration = float(movie.get("duration", length))
+    if not (0 < length <= MAX_SECONDS + .1 and 0 < duration <= MAX_SECONDS + .1):
+        raise ValueError
+    return min(duration, MAX_SECONDS), any(s["codec_type"] == "audio" for s in tracks)
+
+
+def _normalize(source, output):
+    """Decode and re-encode only picture and optional sound. Never publish the source."""
+    duration, _ = _probe(source)
+    source.seek(0)
+    source_fd, output_fd = source.fileno(), output.fileno()
+    filters = ("fps=30,scale=w='min(iw,if(gte(iw,ih),1920,1080))':"
+               "h='min(ih,if(gte(iw,ih),1080,1920))':force_original_aspect_ratio=decrease:"
+               "force_divisible_by=2:flags=bicubic,setsar=1")
+    subprocess.run(
+        [str(DECODER), "-y", "-hide_banner", "-loglevel", "error", "-nostdin", "-xerror",
+         "-max_alloc", "134217728", "-max_pixels", "8847360", "-filter_threads", "1",
+         *_input(source_fd), "-map", "0:v:0", "-map", "0:a:0?", "-sn", "-dn",
+         "-map_metadata", "-1", "-map_metadata:s", "-1", "-map_chapters", "-1",
+         "-t", str(duration), "-fs", str(MAX_UPLOAD), "-vf", filters,
+         "-c:v", "libx264", "-pix_fmt", "yuv420p", "-threads:v", "2", "-preset", "veryfast",
+         "-crf", "21", "-maxrate", "3000k", "-bufsize", "6M", "-g", "60",
+         "-c:a", "aac", "-b:a", "128k", "-ac", "2", "-ar", "48000",
+         "-f", "mp4", "-fd", str(output_fd), "fd:"],
+        pass_fds=(source_fd, output_fd), env=_decoder_env(), stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=900, check=True)
+    if not 0 < os.fstat(output_fd).st_size <= MAX_UPLOAD:
+        raise ValueError
+    actual, audio = _probe(output)
+    if not math.isclose(duration, actual, abs_tol=.25):
+        raise ValueError
+    return actual, audio
+
+
+def _receive(body, size, source):
+    digest = hashlib.sha256()
+    deadline = time.monotonic() + 600
+    read = getattr(body, "read1", body.read)
+    while size > 0:
+        block = read(min(size, 256 * 1024))
+        if not block or len(block) > size or time.monotonic() > deadline:
+            raise ValueError
+        source.write(block)
+        digest.update(block)
+        size -= len(block)
+    source.flush()
+    return digest.hexdigest()
+
+
+def _commit(data_dir, pending, entry):
+    with _WRITE:
+        if not _album(Path(data_dir), True):
+            raise Unavailable
+        doc = _index(data_dir)
+        for row in doc["items"]:
+            if row["key"] == entry["key"] or row["source"] == entry["source"]:
+                _video(data_dir, row)  # Never report a missing or inaccessible file as a success.
+                return
+        oldest = doc["items"].pop() if len(doc["items"]) == MAX_SLOTS else None
+        doc["items"].insert(0, entry)
+        target = _path(data_dir, entry)
+        os.replace(pending, target)
+        try:
+            private_json(Path(data_dir) / _INDEX, doc)
+        except BaseException:
+            target.unlink(missing_ok=True)
+            raise
+        if oldest:
+            _path(data_dir, oldest).unlink(missing_ok=True)
+
+
+@contextmanager
+def _upload_slot(data_dir):
+    """One encoder per board, including during a backend restart."""
+    if not _UPLOAD.acquire(blocking=False):
+        raise Busy
+    fd = None
+    try:
+        root = _folder(data_dir, create=True)
+        if os.name == "posix":
+            import fcntl
+            fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                raise Busy from None
+        # A shutdown during conversion can leave the unpublished output behind.
+        for owner in _OWNERS:
+            try:
+                folder = _folder(data_dir, owner)
+            except FileNotFoundError:
+                continue
+            for path in folder.glob(".family-video-*"):
+                if re.fullmatch(r"\.family-video-[a-z0-9_]{8}", path.name):
+                    _check_private(path.lstat())
+                    path.unlink()
+        yield
+    finally:
+        if fd is not None:
+            os.close(fd)
+        _UPLOAD.release()
+
+
+@contextmanager
+def prepare(data_dir, owner, body, size, *, check_access=None):
+    """Stream into private scratch on the HTTP worker. Commit only after reauthorization."""
+    if (owner not in _OWNERS or not _album(Path(data_dir), True) or not _available()):
+        raise Unavailable
+    if not 1 <= size <= MAX_UPLOAD:
+        raise ValueError
+    with _upload_slot(data_dir):
+        folder = _folder(data_dir, owner, create=True)
+        if shutil.disk_usage(folder).free < _RESERVE + size + MAX_UPLOAD:
+            raise OSError("Insufficient space")
+        with tempfile.TemporaryFile(dir=folder) as source:
+            source_key = _receive(body, size, source)
+            if check_access is not None:
+                check_access()
+            match = next((r for r in _index(data_dir)["items"] if r["source"] == source_key), None)
+            if match:
+                yield lambda: _video(data_dir, match)
+                return
+            output = tempfile.NamedTemporaryFile(dir=folder, prefix=".family-video-", delete=False)
+            pending = Path(output.name)
+            try:
+                with output:
+                    duration, audio = _normalize(source, output)
+                    output.flush()
+                    os.fsync(output.fileno())
+                    output.seek(0)
+                    digest = hashlib.sha256()
+                    for chunk in iter(lambda: output.read(1024 * 1024), b""):
+                        digest.update(chunk)
+                    entry = dict(key=digest.hexdigest(), source=source_key, size=output.tell(),
+                                 owner=owner, token=secrets.token_hex(16), added=int(time.time()),
+                                 duration=duration, audio=audio)
+                if not 0 < entry["size"] <= MAX_UPLOAD:
+                    raise ValueError
+                yield lambda: _commit(data_dir, pending, entry)
+            finally:
+                pending.unlink(missing_ok=True)

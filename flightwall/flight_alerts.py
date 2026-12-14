@@ -181,6 +181,15 @@ def provider_gate(value):
     return None
 
 
+def scene_aircraft(value):
+    """The two ICAO models we can actually illustrate. Never infer from a route."""
+    if isinstance(value, str) and len(value) <= 8:
+        code = value.strip().upper()
+        if code in ("B738", "B739"):
+            return code
+    return None
+
+
 def _operating_changes(current, previous, now):
     if (not isinstance(previous, dict) or previous.get("status") != "fresh"
             or previous.get("source") != SOURCE or not previous.get("provider_flight_id")
@@ -214,7 +223,7 @@ def _operating_changes(current, previous, now):
 
 
 def normalize_operating_status(item, selected, now, *, previous=None):
-    """Project only verified timestamps and booleans from one matched object."""
+    """Project only the fields used by the board from one matched object."""
     start = stamp(selected["start"])
     now = now.astimezone(UTC)
     times = {}
@@ -244,6 +253,8 @@ def normalize_operating_status(item, selected, now, *, previous=None):
     for field in ("gate_origin", "gate_destination"):
         if gate := provider_gate(item.get(field)):
             result[field] = gate
+    if aircraft := scene_aircraft(item.get("aircraft_type")):
+        result["aircraft_type"] = aircraft
     if changes := _operating_changes(result, previous, now):
         result["changes"] = changes
     return result
