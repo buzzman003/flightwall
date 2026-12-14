@@ -23,3 +23,22 @@ button:focus-visible,input:focus,textarea:focus{outline:2px solid var(--cyan)}.p
 #issue{color:#ffb4a5}dialog{margin:auto;width:min(92vw,460px);max-height:90dvh;overflow:auto;color:var(--ink)}
 dialog::backdrop{background:#030810bb}#sub{overflow-wrap:anywhere}#code{font:20px ui-monospace,monospace;text-transform:uppercase;letter-spacing:.1em}
 [hidden]{display:none!important}@media(max-width:365px){section{padding:14px}.quick{grid-template-columns:1fr}.metric{flex-wrap:wrap}}
+.identity{display:grid;text-align:right;font-size:14px}
+#expiry{color:var(--sun);min-height:32px;text-align:right;font-size:13px}
+#pairing{margin:20px 0 8px;padding:0 4px}#pairing summary{color:var(--cyan)}
+.dayTabs{border-radius:15px;background:#091829;padding:4px;gap:4px}
+.dayTabs button{border:0;background:transparent;color:#c4d6ea}
+.dayTabs button[aria-pressed=true]{background:#244865;color:var(--cyan)}
+.meal{background:linear-gradient(160deg,#193754,#122740);line-height:1.3}
+.meal.selected{border-color:var(--sun)}
+.meal em,.meal b{display:block;padding:0 11px;font-size:13px;font-style:normal}
+.meal em{color:#c4d6ea;font-weight:400;margin:6px 0 12px}
+.meal b{color:var(--cyan);margin-top:auto;padding-top:8px}
+.meal small{font-size:12px}#choices{margin:12px 0 0}
+#recipe{line-height:1.55;overflow-wrap:anywhere}
+#recipe h3{color:var(--cyan);margin:18px 0 6px;font-size:17px}
+#recipe ul,#recipe ol{margin:0 0 16px;padding-left:22px}
+#recipe li{margin:6px 0}#recipe li::marker{font-weight:bold;color:var(--sun)}
+#editor{overscroll-behavior:contain}#editor .row{margin-top:12px}
+#recipe:not([hidden])~.row{position:sticky;bottom:-20px;background:#102034;padding:10px 0;border-top:1px solid var(--line)}
+@media(max-width:365px){.identity{font-size:12px}.meal em,.meal b{padding:0 8px}.meal small,.meal span{margin-inline:8px}}

@@ -1,4 +1,4 @@
-FLIGHT WALL 0.4.70 — FAMILY PHONE AND TABLET PAIRING
+FLIGHT WALL 0.4.71 — FAMILY RECIPES AND YEARLY PAIRING
 
 Where’s Buzz? appears automatically with a fresh operating roster starting
 the day before duty, through matching layovers and for the hour after arrival.
@@ -12,7 +12,12 @@ Phone controls
    Enter the one-time code within ten minutes. Keep the code private.
    Each person can pair a phone and a tablet. Their existing browser stays
    paired as the phone. Pair again to replace a selected device, or use
-   Disconnect selected device. Pairing lasts up to 90 days.
+   Disconnect selected device. Pairing lasts up to 365 days. Open Companion
+   once in each existing paired browser before its old 90 days run out to
+   upgrade it. Clearing cookies or using a different browser requires pairing.
+   In the last 60 days tap the remaining time beside your name, or open
+   Paired until below the photo controls. Enter a new code for the same
+   name and device to renew early without disconnecting first.
 3. Tap a meal, enter a custom dinner or appointment, start a timer, add
    a shopping item or feature the existing photo album. Review and confirm.
    Appointments create a board card only. Choosing a numbered dinner queues
@@ -25,6 +30,15 @@ Phone controls
    Quick controls work without these calls. Use the saved API key with
    access to audio transcription and Responses. The microphone needs a
    compatible browser, HTTPS and microphone permission on that phone.
+5. In Family table, tap Today or Tomorrow, then View recipe. Reading a
+   recipe is free and sends no mail. Choose & email sets that day's dinner
+   and queues the full dated recipe for Lisa. If no generated menu exists,
+   four recipes from the rotating family cookbook for eight are available.
+   These use fixed ingredients and do not apply custom generation preferences.
+   At the dinner cutoff, Tomorrow opens first. Today's recipes stay readable.
+6. Lisa can dismiss her creative idea invitation or review it privately
+   in Setup, under Lisa's private space and Helpful connections. A saved
+   OpenAI key can be reused. Lisa chooses whether to enable inspiration.
 
 Camera Highlights
 Press R on this card to switch between the 48-hour list and a 24-hour

@@ -3,6 +3,7 @@ from datetime import datetime, timedelta, timezone
 import json
 from unittest.mock import patch
 
+from flightwall.config import DEFAULT_TEXT_MODEL
 from flightwall.host_operations_focus import OperationsFocus, operations_summary
 
 
@@ -45,6 +46,7 @@ def test_config_and_home_gate_then_only_relative_aggregate_counts_cross_the_boun
     def request(path, key, body):
         assert path == "/v1/responses" and key == "example-key"
         assert body["store"] is False and body["max_output_tokens"] == 256
+        assert body["model"] == DEFAULT_TEXT_MODEL and body["reasoning"] == {"effort": "none"}
         assert json.loads(source.path.read_text()) == {"day": "2026-11-27"}
         assert json.loads(body["input"]) == {
             "aggregate_counts": {
@@ -55,7 +57,8 @@ def test_config_and_home_gate_then_only_relative_aggregate_counts_cross_the_boun
             "available_actions": {"today": ["possible_turnovers", "pending_messages", "arrivals", "departures"],
                                   "tomorrow": ["arrivals"]},
         }
-        published = json.dumps(body)
+        # Only the model snapshot may contain a date.
+        published = json.dumps({key: value for key, value in body.items() if key != "model"})
         assert not any(value in published for value in ("Guest", "Listing", "Private Platform", "Confidential", "2026"))
         return _response()
 

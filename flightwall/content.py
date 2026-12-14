@@ -23,7 +23,7 @@ import xml.etree.ElementTree as ET
 
 from PIL import Image, ImageOps
 
-from .config import private_json
+from .config import DEFAULT_TEXT_MODEL, private_json
 from .feeds import parse_time
 from .personal import PersonalError, PersonalStore
 
@@ -399,7 +399,7 @@ class SourceContent:
             except (OSError, ValueError):
                 return {"generated": False, "message": "Save your OpenAI API key in setup first."}
             private_json(usage_path, {"date": now.date().isoformat(), "count": count+1})
-            payload = {"model": config.get("openai_model", "gpt-5-mini"), "store": False,
+            payload = {"model": config.get("openai_model", DEFAULT_TEXT_MODEL), "store": False,
                 "instructions": "Write one short, practical art or interior-design exercise. Use only the interests supplied. Do not infer private facts, discuss health, or mention current news. At most 50 words.",
                 "input": topics[:600], "max_output_tokens": 1200}
             try:

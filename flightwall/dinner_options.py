@@ -25,13 +25,17 @@ from zoneinfo import ZoneInfo
 
 from PIL import Image
 
-from .config import DINNER_MAX_MONTHLY_LIMIT_USD, private_json
+from .config import DEFAULT_TEXT_MODEL, DINNER_MAX_MONTHLY_LIMIT_USD, private_json
+from .family_cookbook import family_recipes
 from .household_policy import both_adults_away
-from .personal import PersonalError, PersonalStore, dinner_meal_date
+from .personal import PersonalError, PersonalStore, dinner_daily_window, dinner_meal_date
 
 UTC = timezone.utc
-TEXT_MODEL, IMAGE_MODEL = "gpt-5.4-mini-2026-03-17", "gpt-image-2"
+TEXT_MODEL, IMAGE_MODEL = DEFAULT_TEXT_MODEL, "gpt-image-2"
 BATCH_CENTS = 10
+# The retained 366 days can overlap parts of 14 UTC months. Include room
+# for a full picture key and indented JSON on every reservation.
+MAX_ATTEMPTS = 14 * (DINNER_MAX_MONTHLY_LIMIT_USD * 100 // BATCH_CENTS)
 MAX_STORE = 5_000_000
 MAX_IMAGE_BYTES = 12_000_000
 MAX_THUMB_URI = 1_100_000
@@ -304,14 +308,15 @@ class DinnerOptions:
 
     def _usage(self, now):
         month = now.strftime("%Y-%m")  # UTC budget month; ideas still use local dates.
-        usage = self._read(self.usage_path, 150_000)
+        usage = self._read(self.usage_path, 1024 + 300 * MAX_ATTEMPTS)
         if usage is None:
             return {"schema": 1, "month": month, "reserved_cents": 0, "attempts": {}}
         if (not isinstance(usage, dict) or set(usage) != {"schema", "month", "reserved_cents", "attempts"}
                 or usage["schema"] != 1 or not isinstance(usage["month"], str)
                 or not re.fullmatch(r"\d{4}-\d{2}", usage["month"]) or usage["month"] > month
-                or type(usage["reserved_cents"]) is not int or not 0 <= usage["reserved_cents"] <= 300
-                or not isinstance(usage["attempts"], dict) or len(usage["attempts"]) > 400):
+                or type(usage["reserved_cents"]) is not int
+                or not 0 <= usage["reserved_cents"] <= DINNER_MAX_MONTHLY_LIMIT_USD * 100
+                or not isinstance(usage["attempts"], dict) or len(usage["attempts"]) > MAX_ATTEMPTS):
             raise ValueError("Invalid meal allowance ledger")
         _day(usage["month"] + "-01")
         for day, attempt in usage["attempts"].items():
@@ -492,6 +497,32 @@ class DinnerOptions:
         except (OSError, ValueError, TypeError, KeyError, OverflowError, InvalidOperation, RecursionError):
             return self._empty("unavailable", now)
 
+    def companion_dinner_options(self, now, day, *, preview=False):
+        """Read the current batch or a local menu. Browsing never triggers generation."""
+        now = _now(now)
+        config = self.config_getter()
+        empty = {"status": "off", "date": day.isoformat(), "generation": None, "options": []}
+        if self._mode(config) != "enabled" or config.get("guest_mode") is not False:
+            return empty
+        today = now.astimezone(ZoneInfo(config["timezone"])).date()
+        if day not in (today, today + timedelta(days=1)):
+            return empty | {"status": "closed"}
+        if day == today:
+            window = dinner_daily_window(config, now)
+            if not window or (now >= window[1] and not preview):
+                return empty | {"status": "closed"}
+            current = self.status(now, include_recipes=True)
+            if current["status"] == "ready" and current["date"] == day.isoformat():
+                return current | {"source": "generated"}
+        # Use the same recipe, date, option and delivery checks as an AI menu.
+        # Binding the generation to the actual content invalidates stale previews
+        # after a cookbook update while keeping tomorrow's selection valid at dawn.
+        rows = _options(family_recipes(day), servings=8)
+        canonical = json.dumps([day.isoformat(), rows], sort_keys=True, ensure_ascii=True)
+        generation = hashlib.sha256(canonical.encode("ascii")).hexdigest()[:24]
+        return {"status": "ready", "source": "local", "date": day.isoformat(),
+                "generation": generation, "options": [row | {"image_data": None} for row in rows]}
+
     def voice_context(self, now=None):
         now = _now(now)
         result = self.status(now)
@@ -669,7 +700,7 @@ class DinnerOptions:
         except (OSError, ValueError, TypeError, KeyError, OverflowError, RecursionError):
             return None
 
-    def select(self, payload, now=None, *, on_selected=None, on_replay=None):
+    def select(self, payload, now=None, *, on_selected=None, on_replay=None, companion=False):
         now = _now(now)
         selectors = ({"option", "date", "generation", "request_id"},
                      {"title", "date", "generation", "request_id"})
@@ -688,11 +719,16 @@ class DinnerOptions:
         with self.storage._locked():
             try:
                 zone = ZoneInfo(self.config_getter().get("timezone", "UTC"))
-                if not 5 <= now.astimezone(zone).hour < 19:
+                if not companion and not 5 <= now.astimezone(zone).hour < 19:
                     raise PersonalError("Today's dinner choices are open from 5 AM until 7 PM.")
             except (KeyError, TypeError, ValueError):
                 raise PersonalError("Today's dinner choices are unavailable outside their local-time window.") from None
-            current = self.status(now, include_recipes=True)
+            if companion:
+                if title is not None:
+                    raise PersonalError("Choose a numbered dinner option.")
+                current = self.companion_dinner_options(now, _day(payload["date"]))
+            else:
+                current = self.status(now, include_recipes=True)
             if (current["status"] != "ready" or payload["date"] != current["date"]
                     or payload["generation"] != current["generation"]):
                 raise PersonalError("Those dinner options are no longer current. Refresh today's options before choosing.")

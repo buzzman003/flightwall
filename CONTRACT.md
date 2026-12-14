@@ -1,3 +1,18 @@
+## 0.4.71 Browser lifetime and dinner previews
+
+Each browser has an absolute 365-day lifetime from pairing. On the first
+authenticated state request, extend only a valid 90-day record by 275
+days, once. Never extend expired records. Renew with a fresh administrator
+code for that same person and device. The last 60 days show a browser-local
+reminder. No presence, Setup or voice credentials change.
+
+Paired family browsers can preview only a numbered recipe tied to today's
+or tomorrow's exact menu generation. Browsing never queues email. A confirmed
+selection revalidates the date, generation and household cutoff. The family
+cookbook fills missing menus without paid calls and leaves the TV and Alexa
+generation and activation windows unchanged. Never expose private topics or
+grant consent through the optional Lisa-only invitation.
+
 ## 0.4.69 Family itinerary, receipt and camera reliability
 
 The family companion is an independent authenticated surface. Only an

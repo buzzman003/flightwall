@@ -666,7 +666,7 @@ class Runtime:
             return {}
         return voice_summary(self.home_briefing.snapshot(now, config), now.astimezone(ZoneInfo(config["timezone"])).date())
 
-    def select_dinner_option(self, payload):
+    def select_dinner_option(self, payload, *, companion=False):
         from functools import partial
         from .card_preferences import card_enabled
 
@@ -683,7 +683,8 @@ class Runtime:
             except (OSError, ValueError, TypeError, KeyError, OverflowError, RecursionError, PersonalError):
                 pass  # A mail setup or queue error must never undo the saved meal.
 
-        result = self.dinner_options.select(payload, on_selected=queue, on_replay=partial(queue, create=False))
+        result = self.dinner_options.select(payload, on_selected=queue, on_replay=partial(queue, create=False),
+                                            companion=companion)
         if recipe_status is not None:
             result["recipe_status"] = recipe_status
         config = self.config.get()
@@ -1036,6 +1037,8 @@ class Runtime:
             "companion_photo_focus": self.set_photo_focus,
             "companion_key": self.dinner_options._key,
             "companion_meals": self.personal.list_items,
+            "companion_dinner_options": self.dinner_options.companion_dinner_options,
+            "companion_select_option": lambda payload: self.select_dinner_option(payload, companion=True),
             "companion_recipe": self.recipe_mail.selection_status,
             "update_presence": self.update_presence,
             "receive_notification": self.receive_notification,

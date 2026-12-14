@@ -27,6 +27,8 @@ def phone(tmp_path):
     calls = {"get_display_status": lambda: status, "companion_meals": runtime.personal.list_items,
              "companion_photo_focus": runtime.set_photo_focus, "companion_key": lambda: "synthetic",
              "companion_recipe": runtime.recipe_mail.selection_status,
+             "companion_dinner_options": runtime.dinner_options.companion_dinner_options,
+             "companion_select_option": lambda p: runtime.select_dinner_option(p, companion=True),
              "select_dinner_option": runtime.select_dinner_option, "create_personal_item": runtime.create_personal_item,
              "start_timer": runtime.start_timer, "add_shopping_item": lambda p: runtime._shopping_edit("add", p),
              "update_settings": Mock(side_effect=AssertionError), "setup_save": runtime.config.update}
@@ -185,6 +187,82 @@ def test_four_browser_slots_preserve_legacy_phone_and_disconnect_independently(p
         phone.router.companion.admin({"person": "chris", "device": "other", "action": "invite"})
 
 
+def test_device_year_is_absolute_and_migrates_each_unexpired_cookie_once(phone):
+    import time
+    from flightwall.companion import TTL
+    assert TTL == 365 * 86400
+    now = int(time.time())
+    join(phone, "chris", device="phone")
+    first = phone.cookie
+    join(phone, "chris", device="tablet")
+    path = phone.router.companion.path
+    old = json.loads(path.read_text())
+    for record in old.values():
+        record.pop("term")
+        record["expires"] = now + 80 * 86400
+    private_json(path, old)
+    with patch("flightwall.companion.time.time", return_value=now):
+        result = phone("state")
+        assert result.value()["session"] == {"device":"tablet","expires":now+355*86400,"remaining":355*86400}
+        assert f"Max-Age={355*86400}" in result.reply_headers["Set-Cookie"]
+        assert result.reply_headers["Set-Cookie"].startswith(phone.cookie + ";")
+        assert json.loads(path.read_text())["chris"] == old["chris"]
+    with patch("flightwall.companion.time.time", return_value=now+295*86400):
+        assert phone("state").value()["session"]["remaining"] == 60*86400
+        assert phone("state", Cookie=first).status == 401
+    with patch("flightwall.companion.time.time", return_value=now+355*86400):
+        assert phone("state").status == 401
+
+
+def test_early_renewal_only_accepts_same_owner_and_slot(phone):
+    join(phone, "chris", device="tablet")
+    old = phone.cookie
+    for person, device in [("lisa", "tablet"), ("chris", "phone")]:
+        code = phone.router.companion.admin(dict(action="invite",person=person,device=device))["code"]
+        assert phone("renew", {"code":code}).status == 400
+        assert phone("state").status == 200
+    code = phone.router.companion.admin(dict(action="invite",person="chris",device="tablet"))["code"]
+    answer = phone("renew", {"code":code})
+    assert answer.status == 200 and "Max-Age=31536000" in answer.reply_headers["Set-Cookie"]
+    assert phone("state", Cookie=old).status == 401
+    phone.cookie = answer.reply_headers["Set-Cookie"].split(";")[0]
+    assert phone("state").value()["session"]["device"] == "tablet"
+    assert phone("renew", {"code":code}).status == 400
+
+
+def test_menu_preview_then_confirm_tomorrow_and_guard_stale_recipe(phone, tmp_path):
+    join(phone)
+    state = phone("state", {"menu": "tomorrow"}).value()
+    assert state["menuDate"] == state["tomorrow"]
+    assert len(state["options"]) == 4 and state["menuSource"] == "local"
+    body = dict(option=3, date=state["tomorrow"], generation=state["generation"])
+    assert phone("recipe", body, Cookie="").status == 401
+    assert phone("recipe", body | {"generation": "a"*24}).status == 400
+    assert phone("recipe", body | {"option": True}).status == 400
+    assert phone("recipe", body | {"extra": 1}).status == 400
+    recipe = phone("recipe", body).value()
+    assert recipe["servings"] == 8 and recipe["ingredients"] and recipe["steps"]
+    assert not phone.runtime.personal.list_items() and not (tmp_path / "recipe-outbox.json").exists()
+    assert phone("apply", change("option", **body)).value()["saved"]
+    assert phone("state").value()["meals"][state["tomorrow"]]["title"] == state["options"][2]["title"]
+    phone.runtime.config.update({"guest_mode": True})
+    assert phone("recipe", body).status == 403
+
+
+def test_evening_switch_and_read_only_today(phone):
+    join(phone)
+    now = datetime.now(timezone.utc).replace(hour=19, minute=0, second=0)
+    with patch("flightwall.companion.datetime", wraps=datetime) as clock, \
+            patch("flightwall.dinner_options._now", side_effect=lambda value=None: value or now):
+        clock.now.return_value = now
+        default = phone("state").value()
+        assert default["todayClosed"] and default["menuDate"] == default["tomorrow"]
+        today = phone("state", {"menu": "today"}).value()
+        body = dict(option=1, date=today["today"], generation=today["generation"])
+        assert phone("recipe", body).status == 200
+        assert phone("apply", change("option", **body)).status == 400
+
+
 @pytest.mark.parametrize("attack", [change("settings"), change("shutdown"), change("calendar"),
     change("email"), change("only", minutes=241), change("dinner", title="A", source="alexa"),
     change("timer", minutes=True, title="Soup"), change("more", minutes=-1),
@@ -230,6 +308,7 @@ def test_numbered_selection_queues_once_and_only_exposes_status(phone, tmp_path)
         clock.now.return_value = now
         phone.board["dinner_options"] = phone.runtime.dinner_options.status(now)
         assert len(phone("state").value()["options"]) == 4
+        assert phone("recipe", {"option": 3, "date": day, "generation": "a"*24}).value()["steps"] == ["Private step"]
         select = change("option", option=3, date=day, generation="a"*24)
         assert phone("apply", select | {"generation": "b"*24}).status == 400
         for _ in range(2):

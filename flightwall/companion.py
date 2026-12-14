@@ -16,11 +16,13 @@ from .buzz_board import buzz_summary
 from .companion_voice import PhoneAI, MAX_PCM, PCM_RATE
 from .config import private_json
 from .onboarding import SetupError
-from .personal import dinner_meal_date
+from .personal import dinner_daily_window, dinner_meal_date
 
-TTL = 90 * 86400
+TTL = 365 * 86400
+LEGACY_TTL = 90 * 86400
 COOKIE = "FlightWallFamily"
 ASSETS = {"": ("family.html", "text/html"), "family.css": ("family.css", "text/css"),
+          "inspiration-nudge.js": ("inspiration-nudge.js", "text/javascript"),
           "family.js": ("family.js", "text/javascript"), "recorder.js": ("recorder.js", "text/javascript")}
 PEOPLE = ("chris", "lisa")
 BROWSER_OWNERS = {"chris": "chris", "lisa": "lisa", "chris-tablet": "chris", "lisa-tablet": "lisa"}
@@ -88,7 +90,7 @@ class Companion:
             self.failures.clear()
             return {"code": code, "url": root + "/companion", "expires_in": 600}
 
-    def _pair(self, body):
+    def _pair(self, body, *, expected_slot=None):
         if set(body) != {"code"} or not isinstance(body["code"], str):
             raise ValueError
         candidate = _hash(body["code"].replace(" ", "").replace("-", "").upper())
@@ -97,10 +99,11 @@ class Companion:
             if len(self.failures) >= self.failures.maxlen and now - self.failures[0] < 600:
                 return None
             for slot, (target, end) in self.codes.items():
-                if now < end and hmac.compare_digest(candidate, target):
+                if (now < end and expected_slot in (None, slot)
+                        and hmac.compare_digest(candidate, target)):
                     token = secrets.token_urlsafe(32)
                     devices = self._devices()
-                    devices[slot] = {"digest": _hash(token), "expires": int(time.time()) + TTL}
+                    devices[slot] = {"digest": _hash(token), "expires": int(time.time()) + TTL, "term": TTL}
                     private_json(self.path, devices)
                     del self.codes[slot]
                     return token
@@ -115,16 +118,54 @@ class Companion:
         return next((slot for slot, item in self._devices().items()
                      if hmac.compare_digest(digest, item["digest"])), None)
 
-    def _state(self, person, config, now, include_images):
+    def _session(self, handler, slot):
+        """Upgrade a still-valid old browser once. Never renew on routine use."""
+        with self.lock:
+            if self._browser_slot(handler) != slot:
+                raise SetupError("This device has been disconnected.")
+            devices = self._devices()
+            saved = devices[slot]
+            stamp = int(time.time())
+            if "term" not in saved and 0 < saved["expires"] - stamp <= LEGACY_TTL:
+                saved.update(expires=saved["expires"] + TTL - LEGACY_TTL, term=TTL)
+                private_json(self.path, devices)
+            remaining = saved["expires"] - stamp
+            if not 0 < remaining <= TTL or saved.get("term") != TTL:
+                raise ValueError
+            return {"device": "tablet" if slot.endswith("-tablet") else "phone",
+                    "expires": saved["expires"], "remaining": remaining}
+
+    def _recipe(self, body, now):
+        if (set(body) != {"option", "date", "generation"} or type(body["option"]) is not int
+                or not 1 <= body["option"] <= 4 or not isinstance(body["generation"], str)
+                or not re.fullmatch("[a-f0-9]{24}", body["generation"])):
+            raise ValueError
+        day = now.date()
+        if body["date"] == str(day + timedelta(days=1)):
+            day += timedelta(days=1)
+        if body["date"] != str(day):
+            raise ValueError
+        menu = self.callbacks["companion_dinner_options"](now, day, preview=True)
+        if (menu["status"] == "ready" and menu["date"] == body["date"]
+                and menu["generation"] == body["generation"]):
+            for row in menu["options"]:
+                if row["number"] == body["option"]:
+                    return {k: row[k] for k in ("ingredients", "steps", "servings", "minutes")}
+        raise SetupError("The menu changed. Refresh before choosing a recipe.")
+
+    def _state(self, person, config, now, include_images, menu_day=None):
         board = self.callbacks["get_display_status"]()
         if board.get("snapshot", {}).get("demo") is not False:
             raise ValueError
-        ideas = board.get("dinner_options", {})
         day = now.date()
+        window = dinner_daily_window(config, now)
+        closed = not window or now.astimezone(timezone.utc) >= window[1]
+        target = day + timedelta(days=1) if menu_day == "tomorrow" or (menu_day is None and closed) else day
+        ideas = self.callbacks["companion_dinner_options"](now, target, preview=True)
         options = []
-        if ideas.get("status") == "ready" and ideas.get("date") == str(day) and 5 <= now.hour < 19:
+        if ideas.get("status") == "ready" and ideas.get("date") == str(target):
             for choice in ideas.get("options", [])[:4]:
-                option = {k: choice.get(k) for k in ("number", "title", "minutes", "sides")}
+                option = {k: choice.get(k) for k in ("number", "title", "minutes", "sides", "servings")}
                 if include_images:
                     option["image"] = choice.get("image_data")
                 options.append(option)
@@ -136,16 +177,18 @@ class Companion:
                     if when in (day, day + timedelta(days=1)):
                         meals[str(when)] = {k: item.get(k) for k in ("title", "sides", "ready_at")}
         recipe = None
-        meal = meals.get(str(day), {})
+        meal = meals.get(str(target), {})
         selected = [o for o in ideas.get("options", []) if meal.get("title") == o.get("title")
                     and (meal.get("sides") or "") == (o.get("sides") or "")]
-        if (len(selected) == 1 and ideas.get("date") == str(day) and ideas.get("generation")
+        if (len(selected) == 1 and ideas.get("date") == str(target) and ideas.get("generation")
                 and callable(self.callbacks.get("companion_recipe"))):
-            recipe = self.callbacks["companion_recipe"](selected[0]["number"], str(day), ideas["generation"])
+            recipe = self.callbacks["companion_recipe"](selected[0]["number"], str(target), ideas["generation"])
         focus = board.get("photo_focus")
         if focus and datetime.fromisoformat(focus["until"]) <= now:
             focus = None
         return {"person": person, "today": str(day), "tomorrow": str(day + timedelta(days=1)),
+                "menuDate": str(target), "todayClosed": closed, "menuSource": ideas.get("source"),
+                "inspirationOffer": person == "lisa" and config.get("inspiration_enabled") is False,
                 "timezone": config["timezone"], "photos": focus, "buzz": buzz_summary(board, config, now),
                 "meals": meals, "options": options, "generation": ideas.get("generation") if options else None,
                 "recipe": recipe if recipe in RESULTS else None,
@@ -159,7 +202,7 @@ class Companion:
         fields = {k: v for k, v in body.items() if k not in ("id", "confirm", "action")}
         args = {"request_id": request}
         if action == "option" and set(fields) == {"option", "date", "generation"}:
-            result = self.callbacks["select_dinner_option"](args | fields)
+            result = self.callbacks["companion_select_option"](args | fields)
             status = result.get("recipe_status")
             return {"saved": True, "recipe": status if status in RESULTS else "unconfirmed",
                     "display": bool(result.get("display_enabled"))}
@@ -252,8 +295,26 @@ class Companion:
                     return reply(401, {"error": "Pair again."})
                 return reply(200, self.ai.run("audio", audio, now))
             body = self.parent._body(handler, 4096)
-            if endpoint == "state" and set(body) <= {"images"}:
-                return reply(200, self._state(person, config, now, body.get("images") is True))
+            if endpoint == "renew":
+                with self.lock:
+                    if self._browser_slot(handler) != slot:
+                        return reply(401, {"error": "Pair this browser again."})
+                    token = self._pair(body, expected_slot=slot)
+                if not token:
+                    raise SetupError("Use a fresh code for this person and device type.")
+                return reply(200, {"paired": True}, cookie=COOKIE + "=" + token + cookie + str(TTL))
+            if endpoint == "state" and set(body) <= {"images", "menu"}:
+                if body.get("menu") not in (None, "today", "tomorrow"):
+                    raise ValueError
+                state = self._state(person, config, now, body.get("images") is True, body.get("menu"))
+                session = self._session(handler, slot)
+                # Reissue the cookie with the remaining absolute lifetime, including
+                # when the first response after a legacy migration was interrupted.
+                token = SimpleCookie(handler.headers["Cookie"])[COOKIE].value
+                return reply(200, state | {"session": session},
+                             cookie=COOKIE + "=" + token + cookie + str(session["remaining"]))
+            if endpoint == "recipe":
+                return reply(200, self._recipe(body, now))
             if endpoint == "interpret" and set(body) == {"text"}:
                 return reply(200, self.ai.run("text", _line(body["text"], 600), now))
             if endpoint == "apply":

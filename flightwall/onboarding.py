@@ -19,7 +19,7 @@ import time
 from urllib.parse import parse_qs, urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
-from .config import private_json, validate
+from .config import DEFAULT_TEXT_MODEL, private_json, validate
 from .agenda_google_tasks import TasksClient
 
 WIZARD_SETTINGS = frozenset({
@@ -626,8 +626,12 @@ class OnboardingRouter:
                         value = (self.data_dir / "openai.key").read_text().strip()
                     except OSError:
                         raise SetupError("Save an API key before testing this optional connection.") from None
-                    response = _json_request(OPENAI_RESPONSES, payload={"model": self.config_getter().get("openai_model", "gpt-5-mini"), "input": "Reply with OK.", "max_output_tokens": 128, "store": False}, bearer=value)
-                    if not isinstance(response.get("id"), str):
+                    model = self.config_getter().get("openai_model", DEFAULT_TEXT_MODEL)
+                    payload = {"model": model, "input": "Reply with OK.", "max_output_tokens": 192, "store": False}
+                    if model == DEFAULT_TEXT_MODEL:
+                        payload["reasoning"] = {"effort": "low"}
+                    response = _json_request(OPENAI_RESPONSES, payload=payload, bearer=value)
+                    if not isinstance(response.get("id"), str) or response.get("status") != "completed":
                         raise SetupError("OpenAI did not return a completed API response.")
                     result = {"verified": True, "tested_at": int(time.time())}
                 elif route == "/setup/phone/pair":

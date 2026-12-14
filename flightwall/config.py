@@ -17,6 +17,7 @@ DEFAULT_INSTALL_DIR = "/userdata/roms/ports/.data/flightwall"
 FLIGHTAWARE_MAX_MONTHLY_LIMIT_USD = 15
 FLIGHTAWARE_MAX_NEARBY_MONTHLY_LIMIT_USD = 2
 DINNER_MAX_MONTHLY_LIMIT_USD = 5
+DEFAULT_TEXT_MODEL = "gpt-5.4-mini-2026-03-17"
 DEFAULTS = {
     **CARD_DEFAULTS,
     "calendar_name": "FC View", "calendar_id": "", "airline": "", "demo": True,
@@ -71,7 +72,7 @@ DEFAULTS = {
     "chris_notification_apps": "[]", "lisa_notification_apps": "[]",
     "inspiration_enabled": False, "inspiration_topics": "", "inspiration_sources": "[]",
     "health_enabled": False, "health_query": "", "health_max_age_hours": 168,
-    "openai_enabled": False, "openai_model": "gpt-5-mini", "openai_daily_limit": 5,
+    "openai_enabled": False, "openai_model": DEFAULT_TEXT_MODEL, "openai_daily_limit": 5,
     "brief_focus_enabled": False, "card_seconds": "{}", "commute_schedule_idents": "[]",
     "hotel_details_enabled": False,
     "brief_leave_times_enabled": False, "brief_leave_policy": "conflict",
@@ -284,8 +285,12 @@ def validate(key, value):
                     if url.scheme != "https" or not url.hostname or url.username or url.password or url.fragment:
                         raise ValueError("Inspiration feeds must use HTTPS URLs without credentials")
             value = json.dumps(list(dict.fromkeys(item.strip() for item in items)), ensure_ascii=True)
-        if key == "openai_model" and not re.fullmatch(r"[A-Za-z0-9._:-]{1,100}", value):
-            raise ValueError("Use an OpenAI model ID such as gpt-5-mini")
+        if key == "openai_model":
+            if not re.fullmatch(r"[A-Za-z0-9._:-]{1,100}", value):
+                raise ValueError(f"Use an OpenAI model ID such as {DEFAULT_TEXT_MODEL}")
+            # The old default returns model_not_found. Keep other explicit IDs.
+            if value == "gpt-5-mini":
+                value = DEFAULT_TEXT_MODEL
         if key in {"sleep_start", "sleep_end", "dinner_start", "dinner_end"}:
             try:
                 if not re.fullmatch(r"[0-9]{2}:[0-9]{2}", value):

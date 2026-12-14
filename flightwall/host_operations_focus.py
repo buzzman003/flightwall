@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from .config import private_json
+from .config import DEFAULT_TEXT_MODEL, private_json
 from .dinner_options import request_json
 from .guest_message_brief import actionable_message_brief
 from .home_briefing import permitted, visible_sections
@@ -102,8 +102,8 @@ def _payload(facts, choices):
     schema = {"type": "object", "additionalProperties": False, "required": list(_DAYS),
               "properties": {day: {"type": "string", "enum": list(choices[day])} for day in _DAYS}}
     return {
-        "model": "gpt-5-mini", "store": False, "max_output_tokens": 256,
-        "reasoning": {"effort": "minimal"},
+        "model": DEFAULT_TEXT_MODEL, "store": False, "max_output_tokens": 256,
+        "reasoning": {"effort": "none"},
         "instructions": (
             "Choose the most useful lead action for the lodging team for each relative day. "
             "A possible same-listing turnover is a coordination risk to check. "

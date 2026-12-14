@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import json
 
-from .config import private_json
+from .config import DEFAULT_TEXT_MODEL, private_json
 from .dinner_options import request_json
 from .home_actions import HOME_FOCUS_CODES, enabled as home_actions_enabled
 from .household_policy import both_adults_away
@@ -18,8 +18,8 @@ def _payload(codes, name, instructions):
     schema = {"type": "object", "additionalProperties": False, "required": ["focus"],
               "properties": {"focus": {"type": "string", "enum": list(codes)}}}
     return {
-        "model": "gpt-5-mini", "store": False, "max_output_tokens": 256,
-        "reasoning": {"effort": "minimal"},
+        "model": DEFAULT_TEXT_MODEL, "store": False, "max_output_tokens": 256,
+        "reasoning": {"effort": "none"},
         "instructions": instructions + " Return only one of the supplied categories. Do not produce advice or text.",
         "input": json.dumps({"available_categories": codes}),
         "text": {"format": {"type": "json_schema", "name": name, "strict": True, "schema": schema}},

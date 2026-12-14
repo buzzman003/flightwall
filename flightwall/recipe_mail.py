@@ -123,7 +123,8 @@ class RecipeMail:
                     status = rows[key].get("status")
                     return status if status in ("queued", "accepted", "expired", "unconfirmed") else "unconfirmed"
                 return "full" if create else "unconfirmed"
-            lines = [option['title'], f"Serves {option['servings']} · about {option['minutes']} minutes"]
+            lines = [option['title'], f"Dinner for {day}",
+                     f"Serves {option['servings']} · about {option['minutes']} minutes"]
             if option.get('sides'):
                 lines.append('Sides: ' + option['sides'])
             lines.extend(['', 'Ingredients', *('- ' + line for line in option['ingredients']), '', 'Directions',

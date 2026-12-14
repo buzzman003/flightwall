@@ -6,6 +6,7 @@ from unittest.mock import patch
 from PIL import Image, ImageDraw
 
 from flightwall.brief_focus import BriefFocus, HomeActionFocus, _parse
+from flightwall.config import DEFAULT_TEXT_MODEL
 from flightwall.display import entry_render_state
 from flightwall.flight_brief_view import brief_rows, render_brief
 from flightwall.flight_context import build_flight_context
@@ -27,6 +28,8 @@ def test_optional_selection_sends_only_category_codes_and_reserves_before_reques
     def request(path, key, payload):
         assert path == "/v1/responses" and key == "example-key"
         assert payload["store"] is False
+        assert payload["model"] == DEFAULT_TEXT_MODEL and payload["reasoning"] == {"effort": "none"}
+        assert payload["max_output_tokens"] == 256
         assert json.loads(payload["input"]) == {"available_categories": ["arrival_change", "leave_time"]}
         assert "DL123" not in json.dumps(payload)
         assert json.loads(focus.path.read_text())["categories"] == [["arrival_change", "leave_time"]]

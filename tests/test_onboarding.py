@@ -385,8 +385,12 @@ class OnboardingTests(unittest.TestCase):
         self.login()
         self.call("/setup/openai/key", {"value": "sk-example-private-api-key-123456789"})
         self.config.update({"health_query": "private-research-query"})
-        with patch("flightwall.onboarding._json_request", return_value={"id": "example-response"}) as request:
+        self.config.update({"openai_model": "gpt-5-mini"})
+        with patch("flightwall.onboarding._json_request", return_value={"id": "example-response", "status": "completed"}) as request:
             self.assertEqual(self.call("/setup/openai/test", {}).status, 200)
+        self.assertEqual(request.call_args.kwargs["payload"]["model"], "gpt-5.4-mini-2026-03-17")
+        with patch("flightwall.onboarding._json_request", return_value={"id": "partial", "status": "incomplete"}):
+            self.assertEqual(self.call("/setup/openai/test", {}).status, 400)
         self.assertEqual(request.call_args.kwargs["payload"]["input"], "Reply with OK.")
         self.assertFalse(request.call_args.kwargs["payload"]["store"])
         self.assertNotIn("private-research", json.dumps(request.call_args.kwargs["payload"]))

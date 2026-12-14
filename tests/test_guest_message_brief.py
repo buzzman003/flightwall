@@ -5,6 +5,7 @@ from unittest.mock import Mock, patch
 
 import pytest
 
+from flightwall.config import DEFAULT_TEXT_MODEL
 from flightwall.guest_message_brief import (
     MAX_DAILY_REQUESTS, GuestMessageSummaries, message_brief, message_brief_lines, message_facts, message_resolution,
     operational_brief,
@@ -124,6 +125,8 @@ def test_model_receives_only_codes_and_cannot_invent_a_new_topic(tmp_path):
         request.assert_called_once()
         path, key, body = request.call_args.args
         assert path == "/v1/responses" and key == "fixture" and body["store"] is False
+        assert body["model"] == DEFAULT_TEXT_MODEL and body["reasoning"] == {"effort": "none"}
+        assert body["max_output_tokens"] == 160
         assert json.loads(body["input"]) == list(facts[:2])
         assert not any(text in json.dumps(body) for text in ("Alice", "XY9876", "example.invalid", "minutes"))
     assert not any(text in helper.path.read_text() for text in ("Alice", "XY9876", "parking"))
@@ -204,6 +207,8 @@ def test_real_summary_uses_opt_in_and_only_redacted_latest_text(tmp_path):
         request.assert_called_once()
         payload = request.call_args.args[2]
         assert payload["store"] is False and "tools" not in payload
+        assert payload["model"] == DEFAULT_TEXT_MODEL and payload["reasoning"] == {"effort": "none"}
+        assert payload["max_output_tokens"] == 200
         sent = json.loads(payload["input"])["guest_message"]
         assert "folding fan at 6:30 PM" in sent and "[redacted]" in sent
         assert not any(private in sent for private in (

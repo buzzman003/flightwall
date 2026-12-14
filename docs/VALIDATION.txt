@@ -1,3 +1,13 @@
+0.4.71 YEARLY PAIRING AND RECIPES
+
+Check the 90-day browser migration, expired and replaced cookies, same-slot
+renewal and revocation. Use a synthetic session for the 60-day indicator.
+Validate day selection, closed dinner, stale generation, recipe preview and
+email deduplication with synthetic data. Confirm the Lisa invitation hides
+after dismissal. A browser can clear cookies earlier than the board expiry.
+Physical browser retention, actual speech and Gmail delivery require separate
+checks. A successful generic model test does not verify all endpoints.
+
 0.4.70 PHONE AND TABLET PAIRING
 
 Pair each of the four browser slots through the same private HTTPS origin.
