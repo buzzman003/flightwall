@@ -239,6 +239,7 @@ class RotationCursor:
         self.index, self.key, self.started_at = 0, None, now
         self.hold_until = 0
         self.stopped_at = None
+        self.following_arrival = False
         self.reconcile(entries, now)
 
     @staticmethod
@@ -273,17 +274,39 @@ class RotationCursor:
 
     def tick(self, entries, now, automatic=True):
         stopped = not automatic or now < self.hold_until
+        following = self.following_arrival and self.key == "flight_scene"
         self.reconcile(entries, now, automatic=not stopped)
         if stopped and self.stopped_at is None:
             self.stopped_at = now
         elif not stopped and self.stopped_at is not None:
             self.started_at += now - self.stopped_at
             self.stopped_at = None
-        if entries and not stopped and now - self.started_at >= entries[self.index]["duration_seconds"]:
+        # Follow only a scene that survived this frame's eligibility checks.
+        # Leave the animation clock running and the rest of the deck accessible.
+        # A manual step away gets its full turn. Pause, delay and explicit
+        # camera playback retain control until automatic rotation resumes.
+        arrival = next((i for i, slot in enumerate(entries) if slot.get("arrival_hold")
+                        and slot["key"] == "flight_scene"), None)
+        expired = bool(entries) and now - self.started_at >= entries[self.index]["duration_seconds"]
+        if arrival is None:
+            self.following_arrival = False
+            if following and not stopped:
+                buzz = next((i for i, slot in enumerate(entries) if slot["key"] == "buzz_board"), None)
+                if buzz is not None:
+                    self.select(entries, buzz, now)
+                    return entries[buzz]
+        elif not stopped and (not self.following_arrival or following or expired):
+            self.following_arrival = True
+            if self.index != arrival:
+                self.select(entries, arrival, now)
+            return entries[arrival]
+        if not stopped and expired:
             self.select(entries, self._automatic_index(entries, self.index + 1), now)
         return entries[self.index] if entries else None
 
     def remaining(self, entry, now):
+        if entry.get("arrival_hold"):
+            return 1.0  # This turn ends on a flight event, not a timer.
         elapsed = max(0, (self.stopped_at if self.stopped_at is not None else now) - self.started_at)
         return max(0, min(1, 1 - elapsed / entry["duration_seconds"]))
 

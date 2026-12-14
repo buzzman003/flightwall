@@ -1,3 +1,22 @@
+## 0.4.77 Follow the landing
+
+Only the operating flight can trigger faster provider checks. The first
+eligible fix must arrive on the normal schedule. Match the roster and
+provider identity, observed takeoff, destination, recent position and field
+elevation. While on final, target 15 s between position requests and 30 s
+between status requests. Check every request against existing spending and
+household policy. Rendering never issues queries. Leave the configured
+interval intact. No change to nearby, watches or reservation polling.
+
+Hold the eligible scene through approach and a bounded rollout. A reported
+touchdown can support an unmarked illustration for the first 90 s if
+surface data is missing. Show no borrowed approach readings. A matched
+post-touchdown fix may support the rollout for up to 180 s from touchdown.
+Stop holding on likely runway exit, gate-in, stale data, climb above the
+threshold, lost eligibility or expiry. The geometry test only controls the
+TV. Never assert clearance, taxi instructions or an actual gate time from it.
+These exceptions supersede the 0.4.74 and 0.4.75 arrival rules below.
+
 ## 0.4.76 Family video and flight illustration
 
 Keep paired uploads local. Derive ownership from the validated family session.

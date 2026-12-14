@@ -3,6 +3,7 @@
 Only an exact matching provider gate is highlighted on a live diagram.
 A sample taxi path is restricted to explicitly synthetic previews.
 """
+from datetime import datetime, timezone
 from functools import lru_cache
 import heapq
 import json
@@ -11,6 +12,28 @@ import re
 from PIL import Image, ImageDraw, ImageFont
 
 from .operating_map import ASSETS, distance_miles
+from .mycrew import airport_zone
+from .time_format import format_time
+
+
+def touchdown_clock(scene):
+    """Provider landing event, localized to the destination, never the schedule."""
+    try:
+        moment = datetime.fromisoformat(scene["touchdown_at"].replace("Z", "+00:00"))
+        if moment.utcoffset() is not None:
+            local = moment.astimezone(airport_zone(scene["destination"]) or timezone.utc)
+            return format_time(local, include_zone=True)
+    except (KeyError, AttributeError, TypeError, ValueError, OverflowError):
+        pass
+    return "--"
+
+
+def field_side(scene):
+    """A verified arrival always uses the destination, even for a short hop."""
+    if scene.get("phase") == "rollout" or scene.get("arrival_stage") == "approach":
+        return "destination"
+    here = scene["longitude"], scene["latitude"]
+    return min(("origin", "destination"), key=lambda k: distance_miles(here, scene[k+"_lonlat"]))
 
 
 @lru_cache(maxsize=1)
@@ -34,9 +57,10 @@ def field_height(scene):
     if altitude is None or "origin_lonlat" not in scene or "destination_lonlat" not in scene:
         return None, None
     here = scene["longitude"], scene["latitude"]
-    side = min(("origin", "destination"), key=lambda k: distance_miles(here, scene[k+"_lonlat"]))
+    side = field_side(scene)
     elevation = _elevations().get(scene[side])
-    if elevation is None or distance_miles(here, scene[side+"_lonlat"]) > 24:
+    limit = 35 if scene.get("arrival_stage") == "approach" else 24
+    if elevation is None or distance_miles(here, scene[side+"_lonlat"]) > limit:
         return None, None
     return side, altitude-elevation
 
@@ -64,7 +88,7 @@ def airfield(code):
 
 def nearest_field(scene):
     ll = scene["longitude"], scene["latitude"]
-    which = min(("origin", "destination"), key=lambda k: distance_miles(ll, scene[k+"_lonlat"]))
+    which = field_side(scene)
     if distance_miles(ll, scene[which+"_lonlat"]) > 24:
         return None
     code = scene[which]
@@ -179,7 +203,8 @@ def surface_map(scene, side, width, height):
     if len(marks)==1:
         x,y=at(next(iter(marks)))
         d.ellipse((x-6*u,y-6*u,x+6*u,y+6*u),fill=aqua,outline=(4,19,32),width=2)
-    _plane(d,*at((px,py)),16*u,scene.get("heading_degrees"))
+    if not scene.get("illustrative_rollout"):
+        _plane(d,*at((px,py)),16*u,scene.get("heading_degrees"))
     d.rectangle((0,0,w,42*u),fill=(8,33,50))
     text(16*u,22*u,code+"   /   SURFACE",18,aqua)
     text(w-30*u,22*u,("GATE "+gate+"     " if gate else "")+"N",16,gold,"rm")

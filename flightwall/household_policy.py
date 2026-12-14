@@ -437,7 +437,7 @@ def card_visible(view, card, context, config, now=None):
     return False
 
 
-def _operating_map_available(status, selected, config, now):
+def _operating_map_available(status, selected, config, now, *, allow_landed=False):
     """Only an independently fresh, exactly associated provider position."""
     from .flight_alerts import fresh_status
     current = fresh_status(status.get("operating_status"), now)
@@ -446,7 +446,8 @@ def _operating_map_available(status, selected, config, now):
             or (status.get("snapshot") or {}).get("demo") is not False
             or not isinstance(selected, dict) or selected.get("deadhead") or not isinstance(live, dict)
             or current.get("status") != "fresh" or current.get("source") != "FlightAware AeroAPI"
-            or current.get("phase") not in {"scheduled", "departed_gate", "airborne"}
+            or (current.get("phase") not in ("scheduled", "departed_gate", "airborne")
+                and not (allow_landed and current.get("phase") == "landed"))
             or current.get("cancelled") is True or current.get("diverted") is True
             or current.get("flight_id") != selected.get("id") or live.get("flight_id") != selected.get("id")
             or not current.get("provider_flight_id") or current["provider_flight_id"] != live.get("provider_flight_id")
@@ -503,10 +504,14 @@ def build_rotation(status, config, now=None, *, static_cards_open=True):
     buzz = buzz_summary(status, config, now)
     if buzz:
         add("buzz_board")
-        if buzz["phase"] in {"taxi_out", "airborne"} and card_enabled("flight_scene", config):
+        if buzz["phase"] in {"taxi_out", "airborne", "taxi_in"} and card_enabled("flight_scene", config):
             from .flight_scene_data import flight_scene
-            if flight_scene(status, now, config):
-                add("flight_scene")
+            scene = flight_scene(status, now, config)
+            if scene:
+                # Keep the scene in its normal position. Only the automatic
+                # cursor follows a final approach or a bounded landing view.
+                hold = scene.get("arrival_stage") in ("approach", "rollout")
+                add("flight_scene", **({"arrival_hold": True} if hold else {}))
     if not any(entry["view"] == "home" for entry in entries):
         from .home_actions import visible_actions
 

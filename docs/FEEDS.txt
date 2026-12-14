@@ -45,14 +45,22 @@ YOUR OWN FLIGHT: FLIGHTAWARE AEROAPI (OPTIONAL, BILLED SEPARATELY)
    0.4.5 defaults: status eligibility from four hours before scheduled departure
    to six hours after scheduled arrival. Position queries begin one hour before
    departure or once the provider reports departure. After initial association,
-   one request every120seconds alternates status/position (about4minutes each).
+   one request every 120 seconds alternates status/position (about 4 minutes each).
    Arrival-gate/tracking-ended/blocked reports stop further requests for that leg.
 
-   All operating/watch calls share the240-request UTC-day limit and a separate
-   $5 monthly app reservation limit at checked nominal fees. Set a lower local
-   limit if desired; the code rejects values above$5. This is not an account-wide
-   spending control and does not include other apps, taxes, fees or credits.
-   Rates expire after90days pending review. See RELEASE-0.4.5.txt for details.
+   From 0.4.77 the first qualifying operating fix on final triggers faster
+   checks when Buzz in 3D is enabled. A fix up to 120 seconds old must be
+   below 5,000 feet relative to the destination field and within 35 statute
+   miles, closer to the destination than the origin. Position requests then
+   target 15 seconds and status requests 30 seconds. There is no extra request
+   for the animation itself. Loss of eligibility or a climb out of the band
+   restores normal polling. A bounded rollout may continue after touchdown.
+   Missing ground fixes end accelerated requests. See README.txt.
+
+   All paid calls share the daily and monthly app limits. The defaults are
+   240 requests per UTC day and $5 per month. At the local reservation rates,
+   four positions and two status checks reserve $0.05 per minute. Check your
+   provider account for actual charges, taxes, credits and other app usage.
 
    /userdata/roms/ports/.data/flightwall/flightwall config --set flightaware_monthly_limit_usd 5
 

@@ -328,11 +328,23 @@ def _flight_scene_board(draw, state, now, scene):
     _text(draw, (497, 40), scene["number"], AMBER, 2, align="right", max_width=180)
     _text(draw, (15, 73), scene["origin"], WHITE, 6)
     _text(draw, (497, 73), scene["destination"], WHITE, 6, align="right")
-    _text(draw, (256, 71), "AIRBORNE" if scene["phase"] == "airborne" else "TAXI OUT",
-          CYAN, 2, align="center")
+    rollout = scene["phase"] == "rollout"
+    if rollout:
+        from .flight_surface import touchdown_clock
+        phase = "LANDED"
+        subtitle = "TOUCHDOWN " + touchdown_clock(scene)
+    else:
+        phase = ("APPROACH" if scene.get("arrival_stage") == "approach"
+                 else "AIRBORNE" if scene["phase"] == "airborne" else "TAXI OUT")
+        subtitle = f"{scene['remaining_miles']:,.0f} MI TO {scene['destination']}"
+    _text(draw, (256, 71), phase, CYAN, 2, align="center")
     _arrow(draw, 170, 99, 172)
-    _text(draw, (256, 111), f"{scene['remaining_miles']:,.0f} MI TO {scene['destination']}",
-          MUTED, align="center")
+    _text(draw, (256, 111), subtitle, MUTED, align="center")
+    if scene.get("illustrative_rollout"):
+        _text(draw, (256, 154), "TOUCHDOWN REPORTED", GREEN, 2, align="center")
+        _text(draw, (256, 184), "NO GROUND POSITION", MUTED, 2, align="center")
+        _text(draw, (15, 211), "FLIGHTAWARE / LANDING EVENT", MUTED)
+        return
     for index, (label, key, unit) in enumerate((("ALTITUDE", "altitude_feet", "FT"),
                                                ("GROUND SPEED", "groundspeed_knots", "KT"),
                                                ("HEADING", "heading_degrees", "DEG"))):

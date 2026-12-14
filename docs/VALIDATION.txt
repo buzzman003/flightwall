@@ -1,3 +1,15 @@
+0.4.77 AUTOMATIC APPROACH AND ROLLOUT
+
+Tests use simulated provider responses, field elevations, airport geometry
+and display clocks. Check normal polling on departure, descent below the
+field-relative threshold, the 15 s position and 30 s status targets, a
+go-around, held movement through touchdown, a slow position on and off
+the runway, and missing surface observations. Verify guest mode, stale data,
+limits, manual stepping, pause and the normal handoff to Where’s Buzz?
+No paid query or real flight was required to test this release. A normal
+poll may miss the entire descent. Backend work, network delay and provider
+coverage can limit updates. An off-runway estimate is for display only.
+
 0.4.76 FAMILY MEDIA AND LANDMARK VIEWS
 
 Desktop browser checks used synthetic uploads and phone and tablet viewports.

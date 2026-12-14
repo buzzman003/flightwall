@@ -164,7 +164,7 @@ class Terminals:
         self.count, self.site = len(mesh)//9, code
 
     def draw(self, gl, scene, camera, sun, dim, *, site=None):
-        if scene.get("phase") != "taxi_out" and not site:
+        if scene.get("illustrative_rollout") or (scene.get("phase") != "taxi_out" and not site):
             return
         code = site or scene.get("origin")
         field = airfield(code)
@@ -175,7 +175,7 @@ class Terminals:
         z = (lat-scene["latitude"])*111195.
         dx, dz = camera.get("drift", (0.,0.)) if camera else (0.,0.)
         x, z = x+dx, z+dz
-        if math.hypot(x, z) > field["radius"]+(2100 if scene["phase"]=="taxi_out" else 10000):
+        if math.hypot(x, z) > field["radius"]+(2100 if scene["phase"] in {"taxi_out","rollout"} else 10000):
             return
         ex, ey, ez = camera["eye"]
         previous = int(gl.glGetIntegerv(gl.GL_CURRENT_PROGRAM))

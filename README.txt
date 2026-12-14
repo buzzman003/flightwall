@@ -1,15 +1,29 @@
-FLIGHT WALL 0.4.76 — FAMILY MOVIES AND FLIGHT VIEWS
+FLIGHT WALL 0.4.77 — FOLLOW THE LANDING
 
 During an operating flight, look immediately after Where’s Buzz? for Buzz
-in 3D. The card needs a matching, recent FlightAware position. It can start
-on taxi out and ends at touchdown. S → Cards lets you hide it. In S →
+in 3D. The card can start on taxi out. S → Cards lets you hide it. In S →
 Timing, choose 20 seconds for a full orbit and a right-seat view.
+
+During automatic rotation the TV switches to Buzz in 3D and stays there
+when a recent matching fix is below 5,000 feet above the destination field
+and within 35 miles of it. A normal poll has to see that first low fix.
+During approach, Flight Wall requests positions about every 15 seconds and
+status every 30 seconds. Each call counts against the existing limits.
+FlightAware can return the same observation several times. Hiding Buzz in
+3D disables the faster checks. Manual navigation and pause still work.
+
+After a reported touchdown, a slow ground fix away from the mapped runways
+ends the automatic view. This is a visual estimate. If ground coverage stops,
+the TV can show an illustrated landing for up to 90 seconds from touchdown
+without a position marker. Ground tracking for this view lasts at most
+three minutes. The TV then returns to Where’s Buzz? and regular rotation.
+Gate checks continue at the usual interval when enabled.
 
 The illustrated plane switches to a shorter 737-800 for a matching B738
 report. Otherwise the artwork uses the 737-900. A line connects featured
 landmarks to the view, with photos available offline. Near the destination,
-the camera can follow the plane toward the airport below about 2,500 feet
-above the field and show a low flypast. Airport elevation is only a visual
+the camera can follow the plane toward the airport and show a low
+flypast. Airport elevation is only a visual
 reference. The reported position, time, altitude,
 groundspeed and direction drive the scene where available. The cabin view,
 lights, clouds and aircraft configuration are artistic. A labeled weather

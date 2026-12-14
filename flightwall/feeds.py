@@ -15,6 +15,7 @@ from email.utils import parsedate_to_datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+from .card_preferences import card_enabled
 from .config import DEFAULTS, FLIGHTAWARE_MAX_MONTHLY_LIMIT_USD, FLIGHTAWARE_MAX_NEARBY_MONTHLY_LIMIT_USD, private_json
 from .flight_watches import FlightWatchStore, day_bounds, matches_designator, tracking_available
 from .flight_alerts import (SOURCE as FLIGHT_SOURCE, NEARBY_ROUTE_MAX_AGE, choose_tracking_flight, flight_identity, fresh_status,
@@ -33,6 +34,8 @@ PRICING_MAX_AGE_DAYS = 90
 # Schema 2 stores nominal amounts in milli-USD. Earlier verified schedules
 # with those units can carry their recorded spend forward without repricing it.
 LEGACY_PRICING_DATES = {"2026-10-31"}
+ARRIVAL_POSITION_SECONDS = 15
+ARRIVAL_STATUS_SECONDS = 30
 
 
 class PaidLimitError(ValueError):
@@ -741,7 +744,7 @@ class FlightFeeds:
             break
 
     def poll(self, config, selected, *, on_duty=False, watches=None, personal_flights=None, nearby_visible=False,
-             nearby_fast=False):
+             nearby_fast=False, arrival_allowed=True):
         """Called by one backend thread; failures never erase the calendar."""
         self.error = None
         now = utcnow()
@@ -755,7 +758,7 @@ class FlightFeeds:
         paused = self._paid_pause_reason(config, now, purpose="household") is not None
         try:
             if not paused:
-                self._poll_live(config, selected, now)
+                self._poll_live(config, selected, now, arrival_allowed)
         except PaidRequestsPaused:
             paused = True
         except (ValueError, OSError, urllib.error.URLError, KeyError, TypeError, AttributeError, OverflowError) as error:
@@ -776,7 +779,10 @@ class FlightFeeds:
                 self.live = None
         # The operating flight always gets the first use of the existing shared
         # paid-request budget. Public requests never replace its live position.
-        self.personal_tracking.share_operating(config, selected, self.operating_status, self.live)
+        # Ground fixes after touchdown are only for the operating flight's
+        # brief rollout view. Passenger tracking keeps its gate-status policy.
+        self.personal_tracking.share_operating(config, selected, self.operating_status,
+                                               None if self.operating_status.get("phase") == "landed" else self.live)
         if not paused:
             self.personal_tracking.poll(config, personal_flights or [], now, time.monotonic(), operating=selected)
         self._poll_watches(config, watches or [], now)
@@ -1014,7 +1020,9 @@ class FlightFeeds:
             break
         self.watch_results = {watch["id"]: copy.deepcopy(self._watch_cache[watch["id"]]["result"]) for watch in safe}
 
-    def _poll_live(self, config, selected, now):
+    def _poll_live(self, config, selected, now, arrival_allowed=True):
+        from .arrival import arrival_stage, rollout_window
+
         if not config["flightaware_enabled"] or not selected or config["demo"] or selected.get("deadhead"):
             self.live = None
             self._selected, self._live_id = None, None
@@ -1054,17 +1062,32 @@ class FlightFeeds:
             self._set_operating_status(config, selected, {"status": "unconfigured", "source": FLIGHT_SOURCE, "reason": "airline_required"})
             raise
         tick = time.monotonic()
-        if tick - self._last_live < config["flightaware_poll_seconds"]:
+        elapsed = tick - self._last_live
+        if elapsed < min(ARRIVAL_POSITION_SECONDS, config["flightaware_poll_seconds"]):
+            return
+        # The first qualifying descent fix must come from normal polling.
+        # Never buy additional requests for a scheduled arrival or a stale
+        # fix. A missing surface position also ends the faster cadence.
+        arrival = (arrival_allowed is True and config.get("guest_mode") is False and self._live_id is not None
+                   and all(card_enabled(view, config) for view in ("details", "buzz_board", "flight_scene"))
+                   and arrival_stage(selected, self.operating_status, self.live, now) in {"approach", "rollout"})
+        if not arrival and elapsed < config["flightaware_poll_seconds"]:
             return
         if not self._live_id and tick - self._lookup_at < 300:
             return
         previous_live_tick = self._last_live
         self._last_live = tick
         start = status_stamp(selected["start"])
-        position_eligible = (self.operating_status.get("phase") != "landed"
-                             and (start - timedelta(hours=1) <= now or self.operating_status.get("phase") in {"departed_gate", "airborne"}))
+        phase = self.operating_status.get("phase")
+        position_eligible = arrival or (phase != "landed"
+                                        and (start - timedelta(hours=1) <= now or phase in {"departed_gate", "airborne"}))
         first = self._live_id is None
-        if first or self._operating_next == "status" or not position_eligible:
+        # During arrival a periodic status lookup checks for touchdown and
+        # gate-in without replacing that turn's position. Each request still
+        # passes through its own household policy check and cost reservation.
+        status_due = (tick - self._lookup_at >= ARRIVAL_STATUS_SECONDS if arrival
+                      else first or self._operating_next == "status" or not position_eligible)
+        if status_due:
             previous_lookup_tick = self._lookup_at
             self._lookup_at = tick
             params = urllib.parse.urlencode({"start": (start - timedelta(hours=6)).isoformat(),
@@ -1077,7 +1100,7 @@ class FlightFeeds:
                 self._last_live, self._lookup_at = previous_live_tick, previous_lookup_tick
                 raise
             outcome, matched = match_operating_flight(data, selected, config,
-                                                      provider_id=self._live_id if follow_gate else None)
+                                                      provider_id=self._live_id if follow_gate or arrival else None)
             if matched is None:
                 # Once the operating instance is identified, a missing update
                 # must not switch tracking to a different flight of that number.
@@ -1098,31 +1121,59 @@ class FlightFeeds:
             if previous_id != self._live_id:
                 self.live = None
             self._set_operating_status(config, selected, status)
-            if status["phase"] == "landed":
-                self.live = None
-                self._operating_next = "status"
-                return
             if status["phase"] in {"at_gate", "blocked", "tracking_ended"}:
                 self._operating_terminal = identity
                 self.live = None
+                return
+            if phase == "landed" and status["phase"] != "landed":
+                # A corrected flight phase needs a new airborne fix. Never
+                # reinterpret a taxi-speed position as a fresh approach.
+                self.live = None
+                self._operating_next = "position" if status["phase"] == "airborne" else "status"
+                return
+            if status["phase"] == "landed":
+                if arrival_stage(selected, status, self.live, now) == "clear":
+                    # Preserve this observation (with its original timestamp)
+                    # so an early gate poll cannot restart the fallback scene.
+                    self._operating_next = "status"
+                    return
+                if not arrival or not rollout_window(status, now):
+                    self.live = None
+                    self._operating_next = "status"
+                    return
+            elif arrival and arrival_stage(selected, status, self.live, now) != "approach":
+                self.live = None
+                self._operating_next = "status"
                 return
             if follow_gate and status["phase"] == "scheduled":
                 self._operating_next = "status"
                 return
             self._operating_next = "position"
-            if not first or not position_eligible:
+            if not (first or arrival) or not position_eligible:
                 return
-        # The initial association can buy one position immediately. Subsequent
-        # passes alternate status/position, one request each poll interval.
+        # Outside arrival, only initial association can buy a position
+        # immediately. Subsequent passes alternate status and position.
         previous_request_kind = self._operating_next
         self._operating_next = "status"
         try:
             data = self._flightaware("/flights/" + urllib.parse.quote(self._live_id, safe="") + "/position",
                                      config, purpose="household")
+            live = self._watch_position(data, {"id": self._live_id}, now)
+            if live and self.live and status_stamp(live["observed_at"]) < status_stamp(self.live["observed_at"]):
+                # A replayed descent fix must not undo a newer climb.
+                live = None
         except PaidRequestsPaused:
             self._operating_next = previous_request_kind
-            if not first:
+            if not status_due:
                 self._last_live = previous_live_tick
             raise
-        live = self._watch_position(data, {"id": self._live_id}, now)
+        except (OSError, ValueError, KeyError, TypeError, OverflowError) as error:
+            if not arrival or self.operating_status.get("phase") != "landed":
+                raise
+            # Surface coverage can end at touchdown (including a 404).
+            # Keep the independent landing observation, and stop buying
+            # positions until a different operating flight is selected.
+            self.live = None
+            self.error = str(error) if isinstance(error, PaidLimitError) else "Surface position unavailable."
+            return
         self.live = ({**live, "flight_id": selected["id"], "provider_flight_id": self._live_id} if live else None)

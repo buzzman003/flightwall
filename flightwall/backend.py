@@ -41,7 +41,7 @@ from .host_operations_focus import OperationsFocus
 from .guest_message_brief import GuestMessageSummaries
 from .timers import TimerStore, TimerError
 from .shopping import ShoppingAlerts, ShoppingListStore
-from .outlook import family_travel_labels, local_visits, planned_buzz_days, trip_preview
+from .outlook import calendar_fresh, family_travel_labels, local_visits, planned_buzz_days, trip_preview
 from .flight_watches import FlightWatchStore, tracking_available
 from .personal_travel import PersonalTravel, visible_travel
 from .personal_tracking import personal_tracking_enabled
@@ -248,7 +248,8 @@ class Runtime:
                     or not operating_status.get("provider_flight_id")
                     or operating_live.get("provider_flight_id") != operating_status.get("provider_flight_id")):
                 operating_live = None
-            if not flight or not live or live.get("flight_id") != flight.get("id"):
+            if (not flight or not live or live.get("flight_id") != flight.get("id")
+                    or operating_status.get("phase") == "landed"):
                 live = None
             tv_config = self.config.public() | {name: config.get(name) is True for name in TV_PERMISSIONS}
             for name in ("camera_group_count_enabled", "camera_activity_enabled"):
@@ -523,6 +524,8 @@ class Runtime:
         """Maintenance/MCP never receives Lisa's private cards or mailbox data."""
         status = self.display_status(now)
         status.pop("photo_focus", None)
+        if status.get("operating_status", {}).get("phase") == "landed":
+            status["operating_live"] = None  # Rollout positions belong only to the family display.
         for name in ("camera_activity_enabled", "camera_group_count_enabled"):
             status["config"].pop(name, None)
         status.pop("chris_agenda", None)
@@ -868,6 +871,9 @@ class Runtime:
                                 (not context["recent_vps_arrival"] and
                                  (is_on_duty(roster_selected, config, now) or context["chris_away"])),
                                 watches=watches, personal_flights=personal_flights,
+                                arrival_allowed=(snapshot.get("demo") is False and calendar_fresh(
+                                    snapshot.get("last_sync"), now, config.get("kids_stale_minutes", 30),
+                                    failed=bool(snapshot.get("error")))),
                                 nearby_visible=nearby_activity != "other", nearby_fast=nearby_activity == "nearby-paused")
                 provider = self.feeds.operating_status_for_config(config, selected, now)
                 self._vps_arrival(snapshot, config, selected, provider, now)
