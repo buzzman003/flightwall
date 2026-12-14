@@ -232,7 +232,7 @@ def _footer(draw, state, view, now, tz, personal_item=None):
         outlook = state.get("custody_outlook")
         outlook = outlook if isinstance(outlook, dict) else {}
         status, color = ("SCHEDULE UNAVAILABLE / UNKNOWN IS NOT AWAY", AMBER) if outlook.get("stale", True) else ("", MUTED)
-    elif view in {"today_activities", "home", "chris_agenda", "visit_activity", "couple_photos", "home_headlines", "home_events", "civic_alert", "buzz_board",
+    elif view in {"today_activities", "home", "chris_agenda", "visit_activity", "couple_photos", "home_headlines", "home_events", "civic_alert", "buzz_board", "flight_scene",
                   "guest_summary", "guest_ops", "guest_staying", "guest_messages", "guest_calendar"}:
         status, color = "", MUTED
     elif view == "flight_watch":
@@ -320,6 +320,28 @@ def _arrow(draw, x, y, width=45, color=AMBER):
 def _duration(start, end):
     minutes = max(0, int((end - start).total_seconds() // 60))
     return f"{minutes // 60}H {minutes % 60:02d}M"
+
+
+def _flight_scene_board(draw, state, now, scene):
+    """A useful flight instrument strip on software-only and older displays."""
+    _header(draw, state, now, "BUZZ / FLIGHT TRACK", page_scale=2)
+    _text(draw, (497, 40), scene["number"], AMBER, 2, align="right", max_width=180)
+    _text(draw, (15, 73), scene["origin"], WHITE, 6)
+    _text(draw, (497, 73), scene["destination"], WHITE, 6, align="right")
+    _text(draw, (256, 71), "AIRBORNE" if scene["phase"] == "airborne" else "TAXI OUT",
+          CYAN, 2, align="center")
+    _arrow(draw, 170, 99, 172)
+    _text(draw, (256, 111), f"{scene['remaining_miles']:,.0f} MI TO {scene['destination']}",
+          MUTED, align="center")
+    for index, (label, key, unit) in enumerate((("ALTITUDE", "altitude_feet", "FT"),
+                                               ("GROUND SPEED", "groundspeed_knots", "KT"),
+                                               ("HEADING", "heading_degrees", "DEG"))):
+        x = 15 + 163 * index
+        value = scene[key]
+        draw.rectangle((x, 137, x + 156, 197), fill=PANEL, outline=LINE)
+        _text(draw, (x + 10, 148), label, MUTED)
+        _text(draw, (x + 10, 167), f"{value:,.0f} {unit}" if value is not None else "--", WHITE, 2)
+    _text(draw, (15, 211), f"FLIGHTAWARE / POSITION {int(scene['position_age_seconds'])}S AGO", MUTED)
 
 
 def _details(draw, state, config, now, flight, flights, tz):
@@ -1940,6 +1962,21 @@ def render_frame(state, config, size=BASE_SIZE):
     elif view == "buzz_board":
         from .buzz_board import draw_buzz
         if not draw_buzz(draw, image, state, config, now):
+            view = "home"
+            state = dict(state, view="home")
+            _home(draw, state, config, now)
+    elif view == "flight_scene":
+        from .flight_scene_data import flight_scene
+        # Never paint an old selection after an outage or expired position,
+        # including during a paused or manually held slot.
+        scene = flight_scene(state, now, config)
+        if scene:
+            _flight_scene_board(draw, state, now, scene)
+            if state.get("defer_display_overlays") and "scene_elapsed" in state:
+                scene.update(paused=state.get("rotation_paused", False),
+                             hold_seconds=state.get("rotation_hold_seconds", 0))
+                image.info["flight_scene"] = (scene, state["scene_elapsed"])
+        else:
             view = "home"
             state = dict(state, view="home")
             _home(draw, state, config, now)

@@ -6,7 +6,7 @@ TIMING_LABELS = {
     'nearby': 'Nearby aircraft', 'trip_summary': 'Trip schedule', 'trip_map': 'Trip map',
     'flight_status': 'Live flight', 'flight_brief': 'Flight brief', 'custody_outlook': 'Family outlook',
     'today_activities': 'Today activities', 'dinner_options': 'Dinner ideas', 'dinner': 'Dinner menu',
-    'personal_travel': 'Personal flights', 'buzz_board': "Where's Buzz?",
+    'personal_travel': 'Personal flights', 'buzz_board': "Where's Buzz?", 'flight_scene': 'Buzz in 3D',
 }
 
 
@@ -40,6 +40,7 @@ CARD_LABELS = {
     'flight_watch_cards_visible': 'Tracked flights',
     'personal_travel_cards_visible': 'Personal flights',
     'buzz_board_visible': "Where's Buzz?",
+    'flight_scene_visible': 'Buzz in 3D',
 }
 CARD_DEFAULTS = {key: True for key in CARD_LABELS}
 VIEW_FIELDS = {
@@ -54,6 +55,7 @@ VIEW_FIELDS = {
     'dinner_options': 'dinner_options_card_visible',
     'personal_travel': 'personal_travel_cards_visible', 'personal_tracking': 'personal_travel_cards_visible',
     'buzz_board': 'buzz_board_visible',
+    'flight_scene': 'flight_scene_visible',
 }
 
 

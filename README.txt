@@ -1,4 +1,19 @@
-FLIGHT WALL 0.4.73 — FAMILY COOKBOOK
+FLIGHT WALL 0.4.74 — BUZZ IN 3D
+
+During an operating flight, look immediately after Where’s Buzz? for Buzz
+in 3D. The card needs a matching, recent FlightAware position. It can start
+on taxi out and ends at touchdown. S → Cards lets you hide it. In S →
+Timing, choose 20 seconds for a full orbit and a right-seat view.
+
+The plane is an illustrated 737-900. The reported position, time, altitude,
+groundspeed and direction drive the scene where available. The cabin view,
+lights, clouds and aircraft configuration are artistic. A labeled weather
+station refers to a nearby surface observation. The small map switches to
+runways near an airport. Use this display for family viewing only.
+
+If the board is black during its scheduled sleep hours, press W on the
+keyboard to wake it for the rest of that night. Exiting Flight Wall or
+changing the sleep window ends this override. The next night runs normally.
 
 Where’s Buzz? appears automatically with a fresh operating roster starting
 the day before duty, through matching layovers and for the hour after arrival.

@@ -304,7 +304,12 @@ def _featured_photos(entries, focus, wall_now):
         return [dict(photo, key=f"album-{idx}") for idx in range(2)]
     deck = []
     for i in range(0, len(rest), 3):
-        deck.append(dict(photo, key=f"featured-{i}"))
+        # Keep the live view immediately beside its Where's Buzz? card.
+        copy = dict(photo, key=f"featured-{i}")
+        if deck and deck[-1]["view"] == "buzz_board" and rest[i]["view"] == "flight_scene":
+            deck.insert(-1, copy)
+        else:
+            deck.append(copy)
         deck.extend(rest[i:i+3])
     return deck or entries
 
@@ -473,15 +478,23 @@ def rotation_views(status, config, now=None):
     return [view for view in views if card_enabled(view, config)]
 
 
-def is_sleeping(config, now=None):
+def _sleep_window(config, now=None):
+    """Identify this occurrence by local start day, even across midnight or DST."""
     if not config.get("sleep_enabled"):
-        return False
-    now = (now or datetime.now(timezone.utc)).astimezone(ZoneInfo(config.get("timezone", "UTC")))
+        return None
+    zone = ZoneInfo(config.get("timezone", "UTC"))
+    now = (now or datetime.now(timezone.utc)).astimezone(zone)
     current = now.strftime("%H:%M")
     start, end = config["sleep_start"], config["sleep_end"]
-    if start == end:
-        return False
-    return start <= current < end if start < end else current >= start or current < end
+    sleeping = start <= current < end if start <= end else current >= start or current < end
+    if not sleeping:
+        return None
+    start_day = now.toordinal() - int(current < start)
+    return (zone.key, start, end, start_day)
+
+
+def is_sleeping(config, now=None):
+    return _sleep_window(config, now) is not None
 
 
 def _led_axis(cells, pixels, gap):
@@ -959,16 +972,16 @@ def _shopping_glyph(char, stride, height, led, gap):
     return _render_led(glyph, {"led_effect": led, "dot_gap": gap}, (stride, height))
 
 
-def _present_shopping_scroll(output, frame, config):
+def _present_shopping_scroll(output, frame, config, *, ticker_top=SHOPPING_TICKER_TOP):
     scroll = frame.info.get("shopping_scroll")
     if scroll is None:
         return
     right, cycle, offset = scroll
     scale_x, scale_y = output.width / frame.width, output.height / frame.height
     left = round((15 + SHOPPING_TEXT_X) * scale_x)
-    top = round(SHOPPING_TICKER_TOP * scale_y)
+    top = round(ticker_top * scale_y)
     width = round(right * scale_x) - left
-    height = round((SHOPPING_TICKER_TOP + 11) * scale_y) - top
+    height = round((ticker_top + 11) * scale_y) - top
     if width <= 0 or height <= 0:
         return
     stride = max(1, round(6 * scale_x))
@@ -1022,6 +1035,13 @@ def _present_frame(frame, config, size):
         image, (x, y, width, height) = camera_media
         media_tile = ImageOps.pad(image, (width, height), method=Image.Resampling.BILINEAR, color=(0, 0, 0))
         output.paste(media_tile, (x, y))
+    for image, (x, y) in _alert_tiles(frame, config, viewport):
+        output.paste(image, (x, y))
+    _present_shopping_scroll(output, frame, config)
+    return _dimmed(output, config)
+
+
+def _alert_tiles(frame, config, viewport):
     overlays = list(frame.info.get("timer_tiles", [])[:5])
     if "echo_alert" in frame.info:
         overlays.append(frame.info["echo_alert"])
@@ -1029,21 +1049,40 @@ def _present_frame(frame, config, size):
         tile = _project_layer(frame, viewport, value)
         if tile:
             image, (x, y, width, height) = tile
-            output.paste(_render_led(image, config, (width, height)), (x, y))
-    _present_shopping_scroll(output, frame, config)
+            yield _render_led(image, config, (width, height)), (x, y)
+
+
+def _dimmed(output, config):
     brightness = config.get("brightness", .7)
     return output if brightness == 1 else output.point([int(value * brightness) for value in range(256)] * 3)
+
+
+def _scene_footer(frame, config, size, scene_height):
+    """Render just the exposed LED band at the original full-board pixel pitch."""
+    width, height = size
+    if height % 8:
+        # An irregular window size may split the crop on a physical pixel.
+        return _present_frame(frame, config, size).crop((0, scene_height, width, height))
+    # The last eighth starts on a whole pixel at 720p, 1080p and 2160p.
+    top = frame.height * 7 // 8
+    strip = frame.crop((0, top, frame.width, frame.height))
+    output = _render_led(strip, config, (width, height // 8))
+    _present_shopping_scroll(output, strip, config, ticker_top=SHOPPING_TICKER_TOP - top)
+    return _dimmed(output.crop((0, scene_height - height * 7 // 8, width, output.height)), config)
 
 
 class DisplayScreen:
     def __init__(self, pygame, size, fullscreen):
         self.pygame = pygame
         self.gl = None
+        self.flight_renderer = None
+        self.scene_unavailable = False
         flags = pygame.FULLSCREEN if fullscreen else pygame.RESIZABLE
         try:
             from OpenGL import GL
             pygame.display.gl_set_attribute(pygame.GL_CONTEXT_MAJOR_VERSION, 2)
             pygame.display.gl_set_attribute(pygame.GL_CONTEXT_MINOR_VERSION, 1)
+            pygame.display.gl_set_attribute(pygame.GL_DEPTH_SIZE, 24)
             self.screen = pygame.display.set_mode(size, flags | pygame.OPENGL | pygame.DOUBLEBUF)
             self.texture = GL.glGenTextures(1)
             GL.glBindTexture(GL.GL_TEXTURE_2D, self.texture)
@@ -1057,32 +1096,74 @@ class DisplayScreen:
         pygame.display.set_caption("Flight Wall")
         pygame.mouse.set_visible(False)
 
+    def _blit_gl(self, output, left, bottom):
+        """Copy a completed LED image to an exact physical pixel rectangle."""
+        GL = self.gl
+        GL.glViewport(left, bottom, *output.size)
+        GL.glEnable(GL.GL_TEXTURE_2D)
+        GL.glBindTexture(GL.GL_TEXTURE_2D, self.texture)
+        GL.glPixelStorei(GL.GL_UNPACK_ALIGNMENT, 1)
+        GL.glTexImage2D(GL.GL_TEXTURE_2D, 0, GL.GL_RGB, *output.size, 0,
+                        GL.GL_RGB, GL.GL_UNSIGNED_BYTE, output.tobytes())
+        GL.glBegin(GL.GL_QUADS)
+        for uv, point in (((0, 1), (-1, -1)), ((1, 1), (1, -1)), ((1, 0), (1, 1)), ((0, 0), (-1, 1))):
+            GL.glTexCoord2f(*uv)
+            GL.glVertex2f(*point)
+        GL.glEnd()
+        GL.glDisable(GL.GL_TEXTURE_2D)
+
+    def _draw_scene(self, frame, config, viewport):
+        """Only this active slot may draw native geometry under the LED overlays."""
+        x, bottom, width, height = viewport
+        footer_top = 231
+        scene_height = round(footer_top * height / frame.height)
+        if (self.scene_unavailable or scene_height <= 0 or scene_height >= height
+                or config.get("guest_mode") is not False or config.get("demo") is not False
+                or config.get("flightaware_enabled") is not True
+                or not all(card_enabled(view, config) for view in ("flight_scene", "buzz_board", "details"))):
+            return False
+        scene, elapsed = frame.info["flight_scene"]
+        # Reserve the whole timer row during its reveal so the HUD doesn't
+        # move every frame. The camera itself keeps the full viewport.
+        reserve = 32 if frame.info.get("timer_tiles") else 0
+        if "echo_alert" in frame.info:
+            tile = _project_layer(frame, (0, 0, *frame.size), frame.info["echo_alert"])
+            if tile:
+                _, (_, top, _, tile_height) = tile
+                reserve = max(reserve, top + tile_height)
+        scene = dict(scene, top_reserved_fraction=reserve / footer_top)
+        try:
+            if self.flight_renderer is None:
+                from .flight_scene import FlightSceneRenderer
+                self.flight_renderer = FlightSceneRenderer()
+            rect = (x, bottom + height - scene_height, width, scene_height)
+            self.flight_renderer.draw(self.gl, scene, rect, elapsed, config.get("brightness", .7))
+        except Exception:
+            # Older drivers can reject scene programs. The renderer restores GL
+            # state on failure. Show this frame's telemetry and skip future tries.
+            self.scene_unavailable = True
+            return False
+        self._blit_gl(_scene_footer(frame, config, (width, height), scene_height), x, bottom)
+        for image, (left, top) in _alert_tiles(frame, config, (0, 0, width, height)):
+            self._blit_gl(_dimmed(image, config), x + left, bottom + height - top - image.height)
+        return True
+
     def draw(self, frame, config):
         pygame = self.pygame
         width, height = self.screen.get_size()
         x, y, dest_w, dest_h = _screen_viewport((width, height), frame, config)
-        output = _present_frame(frame, config, (dest_w, dest_h)) if dest_w and dest_h else None
         if self.gl:
             GL = self.gl
             GL.glClearColor(0, 0, 0, 1)
             GL.glClear(GL.GL_COLOR_BUFFER_BIT)
-            if output is not None:
-                GL.glViewport(x, height - y - dest_h, dest_w, dest_h)
-                GL.glEnable(GL.GL_TEXTURE_2D)
-                GL.glBindTexture(GL.GL_TEXTURE_2D, self.texture)
-                GL.glPixelStorei(GL.GL_UNPACK_ALIGNMENT, 1)
-                # Pixels already match the viewport. OpenGL only copies them.
-                GL.glTexImage2D(GL.GL_TEXTURE_2D, 0, GL.GL_RGB, dest_w, dest_h, 0,
-                                GL.GL_RGB, GL.GL_UNSIGNED_BYTE, output.tobytes())
-                GL.glBegin(GL.GL_QUADS)
-                for uv, point in (((0, 1), (-1, -1)), ((1, 1), (1, -1)), ((1, 0), (1, 1)), ((0, 0), (-1, 1))):
-                    GL.glTexCoord2f(*uv)
-                    GL.glVertex2f(*point)
-                GL.glEnd()
-                GL.glDisable(GL.GL_TEXTURE_2D)
+            if dest_w and dest_h:
+                bottom = height - y - dest_h
+                if "flight_scene" not in frame.info or not self._draw_scene(frame, config, (x, bottom, dest_w, dest_h)):
+                    self._blit_gl(_present_frame(frame, config, (dest_w, dest_h)), x, bottom)
         else:
             self.screen.fill((0, 0, 0))
-            if output is not None:
+            if dest_w and dest_h:
+                output = _present_frame(frame, config, (dest_w, dest_h))
                 surface = pygame.image.frombytes(output.tobytes(), output.size, "RGB")
                 self.screen.blit(surface, (x, y))
         pygame.display.flip()
@@ -1225,6 +1306,7 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
     ticker_started_at = last_fetch
     ticker_names = tuple(shopping_ticker_names(initial_status))
     camera_card_active = False
+    wake_window = None
 
     def save_setting(name, value):
         nonlocal error, guest_hide_latch
@@ -1255,6 +1337,7 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
     try:
         while running:
             camera_actions = []
+            wake_requested = False
             for event in pygame.event.get():
                 if event.type == pygame.QUIT:
                     running = False
@@ -1306,6 +1389,8 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
                         settings_open = not settings_open
                     elif event.key in {pygame.K_h, pygame.K_F1}:
                         help_open = not help_open
+                    elif event.key == pygame.K_w and not (settings_open or help_open):
+                        wake_requested = True
                     elif event.key == pygame.K_SPACE:
                         automatic = not automatic
                         cursor.started_at = time.monotonic()
@@ -1363,7 +1448,16 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
             static_hours = config.get("static_card_hours", 0)
             entries = build_rotation(current_status, config, wall_now,
                                      static_cards_open=not static_hours or now - display_started_at < static_hours * 3600)
+            # This session can skip one active window. Never arm a future
+            # night, persist the override, or change service polling policies.
             sleeping = is_sleeping(config, wall_now)
+            if not sleeping:
+                wake_window = None
+            elif wake_requested or wake_window is not None:
+                sleep_window = _sleep_window(config, wall_now)
+                if wake_requested or wake_window != sleep_window:
+                    wake_window = sleep_window if wake_requested else None
+                sleeping = wake_window is None
             private_display_ready = couple_photos_display_ready(current_status, config)
             photos_permitted = not (settings_open or help_open or sleeping) and private_display_ready
             zone = ZoneInfo(config.get("timezone", "UTC"))
@@ -1437,6 +1531,9 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
             logo_sweep = animations_allowed and state["view"] in HEADER_MOTION_VIEWS and 0 <= now - logo_started < .5
             if logo_sweep:
                 state["card_entry_logo_step"] = min(4, int((now - logo_started) * 10))
+            if (state["view"] == "flight_scene" and screen.gl and backend_available
+                    and not (settings_open or help_open or sleeping or error or config.get("guest_mode"))):
+                state["scene_elapsed"] = max(0., now - logo_started) if animations_allowed else 0.
             frame = render_frame(state, config)
             if video is not None:
                 frame.info["camera_highlight_video"] = (VIDEO_BOX, video)
@@ -1473,6 +1570,7 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
                         "S SETTINGS / L LED EFFECT ON-OFF", "G HIDE MESSAGES & PRIVATE CARDS",
                         "R REFRESH CALENDAR / ESC EXIT", "GAMEPAD: D-PAD/STICK BACK/NEXT",
                         "A NEXT / B SETTINGS / SELECT EXIT", "CAMERA / V ONE / A FROM HERE / B LIST",
+                        "W WAKE FOR THIS SLEEP WINDOW",
                     )):
                         _text(draw, (52, 66 + 20 * i), line, WHITE if i < 6 else MUTED)
             if error:
@@ -1541,7 +1639,8 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
             animated_radar = (state.get("view") == "national_radar"
                               and card_enabled("national_radar", config)
                               and isinstance(state.get("national_radar", {}).get("animation"), dict))
-            if video is not None:
+            if video is not None or ("flight_scene" in frame.info and animations_allowed
+                                     and not getattr(screen, "scene_unavailable", False)):
                 clock.tick(30)
             elif current_names and not state["shopping_ticker_paged"]:
                 clock.tick(30 if screen.gl else 24)

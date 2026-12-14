@@ -1,3 +1,19 @@
+## 0.4.74 Illustrated flight and one-night wake
+
+Only insert Buzz in 3D directly after an eligible Where's Buzz? for an
+operating flight with matching recent status, event and position. Recheck
+before rendering, including on pause. Drop the scene on touchdown, stale
+data, loss of backend, guest mode or demo. Do not query the provider again
+or keep a history. Missing readings stay unknown. Only label surface
+weather from a fresh matching airport observation within 15 miles and
+at or below 5,000 reported feet. Never imply a live cockpit camera,
+clearance, taxi path, actual gear state or flight-level weather.
+
+Draw the illustrated scene at presentation resolution on compatible GL.
+Keep LED overlays, brightness, timers, ticker and software telemetry path.
+W overrides only the current local sleep interval in display memory. It
+does not modify the saved schedule, phone state or provider access.
+
 ## 0.4.73 Shared cookbook and seven-day planner
 
 Use the board's local date for three mains and one dessert. The cookbook

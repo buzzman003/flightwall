@@ -1,3 +1,15 @@
+0.4.74 BUZZ IN 3D AND ONE-NIGHT WAKE
+
+Use synthetic positions and verify exterior, cockpit and airport views,
+stale/guest handling, timer and ticker placement and software fallback.
+Test W across local midnight, schedule edits and the following evening.
+Sample renders were made on Windows OpenGL with an RTX 2070 SUPER.
+They demonstrate the artwork only. No real airborne flight, actual taxi
+track, in-flight weather or sustained TV frame rate was verified with them.
+The installed HDMI link offers 1080p at about 60 Hz and 2160p up to 30 Hz.
+No mode changes are required. Check motion and TV readability on the next
+eligible flight. This is an illustration for family viewing.
+
 0.4.73 SHARED COOKBOOK
 
 Check 27 days of three mains and a dessert, recent AI title exclusions,

@@ -500,8 +500,13 @@ def build_rotation(status, config, now=None, *, static_cards_open=True):
     elif not preview:
         add("home")
     from .buzz_board import buzz_summary
-    if buzz_summary(status, config, now):
+    buzz = buzz_summary(status, config, now)
+    if buzz:
         add("buzz_board")
+        if buzz["phase"] in {"taxi_out", "airborne"} and card_enabled("flight_scene", config):
+            from .flight_scene_data import flight_scene
+            if flight_scene(status, now, config):
+                add("flight_scene")
     if not any(entry["view"] == "home" for entry in entries):
         from .home_actions import visible_actions
 

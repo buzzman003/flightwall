@@ -122,3 +122,13 @@ SHA256: 64103ae9a363538774f43c9b7b510962ac8f1d89ec976be2c91829622d6edd67
 Reproduce with scripts/extract-airport-references.py and these CSVs. Only rows
 matching existing airport coordinates survive; closed, malformed, zero-length
 or unrelated endpoints are discarded. Raw source CSVs are not distributed.
+
+North America and world relief textures for Buzz in 3D
+Natural Earth I, 1:10 million shaded relief with water and drainages.
+Public domain. https://www.naturalearthdata.com/about/terms-of-use/
+Source https://naturalearth.s3.amazonaws.com/10m_raster/NE1_HR_LC_SR_W_DR.zip
+SHA256 8841d08155415f0556462846dcb845a4ccb8f12390b0e0ba36ffde55efadeb56
+Rebuild with Python 3.11+ and Pillow using
+python scripts/build-relief.py path/to/NE1_HR_LC_SR_W_DR.zip
+The regional crop spans 130 to 60 degrees west and 14 to 58 degrees north.
+These are illustrative shaded textures without elevation measurements.
