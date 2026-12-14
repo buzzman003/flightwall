@@ -1,3 +1,16 @@
+0.4.73 SHARED COOKBOOK
+
+Check 27 days of three mains and a dessert, recent AI title exclusions,
+the fifth favorite across paired devices, independent course selections,
+the local dinner cutoff, planner rollover and stale edits. Verify the
+signed package includes all 104 example
+images and excludes the planner and history. The isolated phone-width preview
+used a test device and simulated Alexa receipts. Check the ingredient review
+with pantry items unchecked and confirm Save plan leaves selected meals alone.
+Real grocery additions, later email delivery, model generation and physical
+phone layouts need a family-use check. Leave the board and bridge running
+for the shopping update and the email after 15 minutes of no new additions.
+
 0.4.72 RECIPE SHOPPING
 
 Test both menu days, two paired devices, stale or forged ingredient indices,

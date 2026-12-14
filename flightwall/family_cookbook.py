@@ -2,6 +2,9 @@
 from dataclasses import dataclass
 from datetime import date
 
+from .cookbook_extra import EXTRA
+from .desserts import DESSERTS
+
 
 @dataclass(frozen=True)
 class Recipe:
@@ -151,15 +154,34 @@ _BAKES = (
 )
 
 
+# Packaged, original serving suggestions. An exact title match avoids assigning
+# a random cookbook photo to an unrelated generated meal.
+_PICTURES = (_BOWLS[2], _PASTAS[0], _MEATLESS[2], _BAKES[2],
+             _BOWLS[0], _BOWLS[1], _PASTAS[1], _PASTAS[2], _PASTAS[3],
+             _MEATLESS[0], _MEATLESS[1], _BAKES[0], _BAKES[1],
+             *(meal for group in EXTRA for meal in group))
+PHOTOS = {recipe.title: f"cookbook/{index:02d}.png" for index, recipe in enumerate(_PICTURES, 1)}
+PHOTOS.update({recipe.title: f"cookbook/d{index:02d}.png" for index, recipe in enumerate(DESSERTS, 1)})
+
+# Interleave four groups of 20, using coprime strides within each group.
+# Draw three consecutive mains per day. No group appears twice in a day
+# and all 80 different dishes appear before the sequence wraps around.
+_ANCHOR = date(2026, 12, 14)
+_ROTATIONS = tuple((original + extra, start, stride) for original, extra, start, stride in
+                   zip((_BOWLS, _PASTAS, _MEATLESS, _BAKES), EXTRA, (2, 0, 2, 2), (1, 3, 7, 9)))
+_MAINS = tuple(group[(start + index * stride) % len(group)]
+               for index in range(20) for group, start, stride in _ROTATIONS)
+
+
 def family_recipes(day: date) -> list[dict]:
     """Keep a preview stable overnight, with different choices on consecutive days."""
-    ordinal = day.toordinal()
+    offset = (day - _ANCHOR).days
     result = []
-    for number, group in enumerate((_BOWLS, _PASTAS, _MEATLESS, _BAKES), 1):
-        # Shift the pairings every three days without repeating yesterday's dish.
-        offset = ordinal // 3 if number == 3 else 0
-        recipe = group[(ordinal + offset) % len(group)]
+    mains = [_MAINS[(3 * offset + i) % len(_MAINS)] for i in range(3)]
+    mains.sort(key=lambda meal: meal.minutes >= 45)
+    for number, recipe in enumerate([*mains, DESSERTS[offset % len(DESSERTS)]], 1):
         result.append({"number": number, "title": recipe.title, "sides": recipe.sides,
                        "servings": 8, "minutes": recipe.minutes,
                        "ingredients": list(recipe.ingredients), "steps": list(recipe.steps)})
+    result[-1]["dessert"] = True
     return result

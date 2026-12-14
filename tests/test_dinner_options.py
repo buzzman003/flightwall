@@ -20,7 +20,7 @@ KEY = "sk-" + "fictional_only_" * 3
 
 
 def recipes():
-    return [{"number": n, "title": f"Synthetic meal {n}", "sides": "Rice" if n != 2 else "",
+    return [{"number": n, "dessert": n == 4, "title": f"Synthetic meal {n}", "sides": "Rice" if n != 2 else "",
              "minutes": 30 if n < 4 else 55, "servings": 8,
              "ingredients": ["8 fictional portions"], "steps": ["Cook ingredients safely."]}
             for n in range(1, 5)]
@@ -74,7 +74,8 @@ def test_ready_has_four_sanitized_images_safe_fields_and_private_recipe_detail(s
     assert len(result["options"]) == 4
     colors = [(255, 0, 0), (0, 128, 0), (0, 0, 255), (255, 255, 0)]
     for option, color in zip(result["options"], colors):
-        assert set(option) == {"number", "title", "sides", "minutes", "image_data"}
+        assert set(option) == {"number", "title", "sides", "minutes", "image_data"} | (
+            {"dessert"} if option["number"] == 4 else set())
         with Image.open(BytesIO(base64.b64decode(option["image_data"].split(",")[1]))) as image:
             assert image.size == (512, 512) and image.mode == "RGB"
             assert image.getpixel((128, 128)) == color and not image.info
@@ -421,7 +422,8 @@ def test_incomplete_refusal_or_tool_output_is_failed_without_image_call(setup, r
 
 
 @pytest.mark.parametrize("mutation", [lambda rows: rows.pop(), lambda rows: rows[0].update(title="<b>Unsafe</b>"),
-    lambda rows: rows[1].update(title=rows[0]["title"].upper()), lambda rows: rows[3].update(minutes=44),
+    lambda rows: rows[1].update(title=rows[0]["title"].upper()), lambda rows: rows[3].update(minutes=19),
+    lambda rows: rows[3].update(dessert=False), lambda rows: rows[2].update(dessert=True),
     lambda rows: rows[0].update(minutes=46), lambda rows: rows[0].update(servings=7),
     lambda rows: rows[0].update(extra="not allowed"), lambda rows: rows[0].update(number=True)])
 def test_model_recipe_schema_is_validated_beyond_provider_schema(mutation):
@@ -450,10 +452,44 @@ def test_utc_month_rollover_resets_reservation_but_retains_daily_history(setup):
     config["dinner_options_monthly_limit_usd"] = .10
     before = datetime(2026, 10, 31, 16, tzinfo=timezone.utc)
     assert feed.poll(kids(before), before)["status"] == "ready"
+    calls.side_effect = [response([dict(row, title="New " + row["title"]) for row in recipes()]), photo()]
     assert feed.poll(kids(), NOW)["status"] == "ready"
     usage = json.loads(feed.usage_path.read_text())
     assert usage["month"] == "2026-11" and usage["reserved_cents"] == 10 and len(usage["attempts"]) == 2
     assert calls.call_count == 4
+
+
+def test_recent_meals_survive_restart_block_renamed_case_and_use_no_second_image(setup):
+    feed, config, calls, personal = setup
+    config["guest_mode"] = False
+    assert feed.poll(kids(), NOW)["status"] == "ready"
+    tomorrow = NOW + timedelta(days=1)
+    fresh = meals.DinnerOptions(feed.data_dir, lambda: config, personal)
+    repeated = [dict(row, title="New " + row["title"]) for row in recipes()]
+    repeated[1]["title"] = "SYNTHETIC-meal 1!"
+    calls.side_effect = [response(repeated)]
+    assert fresh.poll(kids(tomorrow), tomorrow)["status"] == "failed"
+    assert calls.call_count == 3 and calls.call_args.args[0] == "/v1/responses"
+    prompt = calls.call_args.args[2]["input"]
+    assert "Synthetic meal 1" in prompt and "8 fictional portions" not in prompt
+    assert "Crispy mozzarella pita pizzas" in prompt
+    assert len(fresh.companion_dinner_options(tomorrow, tomorrow.date())["options"]) == 4
+    assert fresh.poll(kids(tomorrow), tomorrow)["status"] == "failed"
+    assert calls.call_count == 3
+
+
+def test_sixty_title_history_recycles_oldest_batch_only(setup):
+    feed, config, calls, _ = setup
+    titles = [f"Previous {i}" for i in range(60)]
+    private_json(feed.recent_path, titles)
+    assert feed.poll(kids(), NOW)["status"] == "ready"
+    assert json.loads(feed.recent_path.read_text()) == titles[4:] + [r["title"] for r in recipes()]
+    tomorrow = NOW + timedelta(days=1)
+    calls.side_effect = [response([dict(row, title=titles[i]) for i, row in enumerate(recipes())]), photo()]
+    assert feed.poll(kids(tomorrow), tomorrow)["status"] == "ready"
+    assert len(json.loads(feed.recent_path.read_text())) == 60
+    with pytest.raises(ValueError):
+        meals._check_variety([{"title": "Crispy mozzarella pita pizzas"}], [])
 
 
 @pytest.mark.parametrize("new_cap", [0, 3])
@@ -619,7 +655,10 @@ def test_select_each_displayed_title_preserves_recipe_and_numeric_retry_identity
     numeric = {key: value for key, value in payload.items() if key != "title"} | {"option": number}
     replay = feed.select(numeric, NOW)
     assert replay["created"] is False and replay["item"]["id"] == first["item"]["id"]
-    assert len(personal.list_items(NOW)) == 1 and calls.call_count == 2
+    assert len(personal.list_items(NOW)) == (0 if number == 4 else 1) and calls.call_count == 2
+    if number == 4:
+        assert first["item"]["dessert"] is True
+        assert feed.planner.summary(NOW.date())["desserts"][result["date"]]["title"] == option["title"]
 
 
 def test_title_selection_normalizes_unicode_typography_without_changing_saved_title(setup):
@@ -637,10 +676,12 @@ def test_title_selection_normalizes_unicode_typography_without_changing_saved_ti
 
 def test_ambiguous_normalized_titles_require_a_number_without_writing(setup):
     feed, _, calls, personal = setup
-    rows = recipes()
-    rows[0]["title"], rows[1]["title"] = "Chicken-rice", "Chicken rice"
-    calls.side_effect = lambda path, *_: response(rows) if path == "/v1/responses" else photo()
     result = feed.poll(kids(), NOW)
+    # New menus reject punctuation-only differences. Existing cached
+    # menus must still require a number for an ambiguous spoken title.
+    document = json.loads(feed.path.read_text())
+    document["options"][0]["title"], document["options"][1]["title"] = "Chicken-rice", "Chicken rice"
+    private_json(feed.path, document)
     assert result["status"] == "ready"
     with pytest.raises(PersonalError, match="select menu one, two, three, or four"):
         feed.select({"title": "CHICKEN, RICE", "date": result["date"],

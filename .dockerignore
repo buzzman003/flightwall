@@ -31,6 +31,10 @@ config.json
 personal.json
 personal-dinner-details.json
 family-agenda.json
+family-planner.json
+.family-planner.json*
+recipe-shopping.json
+echo-timer-import
 visit-activity.json
 guest-ops-snapshot.json
 recipe-mail.json
@@ -43,6 +47,8 @@ national-radar.png
 national-radar-loop.png
 dinner-options.json
 dinner-options-usage.json
+dinner-recent.json
+.dinner-recent.json*
 dinner-options.lock
 trip-weather.json
 trip-weather

@@ -28,7 +28,7 @@ from .household_calendar import HouseholdCalendars
 from .presence import PresenceStore
 from .messages import MessageFeeds
 from .content import SourceContent
-from .household_policy import household_context, filter_personal_items, card_visible
+from .household_policy import household_context, filter_personal_items, card_visible, dessert_dates, dessert_text
 from .chris_agenda import ChrisAgenda, calendar_enabled as chris_calendar_enabled, permitted as chris_agenda_permitted
 from .visit_activity import permitted as visit_activity_permitted
 from .home_briefing import HomeBriefing, TV_PERMISSIONS, enabled as briefing_enabled, permitted as home_briefing_permitted, voice_summary
@@ -432,6 +432,21 @@ class Runtime:
         except (OSError, ValueError, TypeError, KeyError, OverflowError):
             status["dinner_today_selected"] = True
             status["dinner_options"] = {"status": "unavailable", "options": []}
+        # Project only displayable titles, independently of the main meal or
+        # current generation. Maintenance strips the whole options payload.
+        if not personal_error and (days := dessert_dates(status, config, now)):
+            try:
+                selected = self.dinner_options.selected_desserts(now)
+                titles = {}
+                for day in days:
+                    row = selected.get(day) if isinstance(selected, dict) else None
+                    title = dessert_text(row.get("title")) if isinstance(row, dict) else None
+                    if title:
+                        titles[day] = title
+                if titles:
+                    status["dinner_options"] = dict(status["dinner_options"], selected_desserts=titles)
+            except (OSError, ValueError, TypeError, KeyError, OverflowError, RecursionError):
+                pass  # Losing an optional dessert must not hide a saved meal.
         status["messages"] = {"chris": [], "lisa": []}
         for person in ("chris", "lisa"):
             eligible = context["chris_home"] if person == "chris" else context["private_lisa"]

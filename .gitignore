@@ -14,6 +14,8 @@ calendar-cache.json
 control-token.txt
 remote-oauth.json
 family-devices.json
+family-planner.json
+.family-planner.json*
 companion-usage.json
 camera-activities.json
 camera-count-usage.json
@@ -82,6 +84,8 @@ national-radar.png
 national-radar-loop.png
 dinner-options.json
 dinner-options-usage.json
+dinner-recent.json
+.dinner-recent.json*
 dinner-options.lock
 trip-weather.json
 trip-weather/

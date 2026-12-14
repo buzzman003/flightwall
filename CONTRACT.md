@@ -1,3 +1,26 @@
+## 0.4.73 Shared cookbook and seven-day planner
+
+Use the board's local date for three mains and one dessert. The cookbook
+rotates through 80 mains and 24 desserts. Use them for future previews and
+as the Companion fallback. The existing eligible daily model batch avoids
+the cookbook and up to 60 recently generated titles. Keep those titles in
+private dinner-recent.json. Only the model's titles and fixed cookbook names
+are added to its exclusion list. Never send the planner or custom dinners.
+Reject repeated normalized titles before requesting art. Do not charge for
+browsing, saving or starring. Keep existing generation and TV visibility gates.
+
+Paired devices share up to 32 favorites and independent main and dessert
+plans per date from today through six days ahead in private family-planner.json.
+Keep the confirmed dessert in that store. Do not replace or cancel the main.
+Only an explicit dessert marker on option four denotes dessert. Old cached
+menus with four main courses keep their original behavior. Show one rotating
+favorite separately from the four numbered suggestions. Prefer a dish outside
+those four. Match saved recipes by content, independent of photo or position.
+Only explicit dinner confirmation sets a meal and queues recipe mail. Keep
+Alexa's numbered choices bound to the TV menu. The recipe bridge accepts up
+to 20 reviewed ingredient indices from one verified recipe. Retain checklist
+receipts at least ten days and through two days after the meal date.
+
 ## 0.4.72 Recipe shopping
 
 With the local recipe-add opt-in, paired family devices can request an

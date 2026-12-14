@@ -567,7 +567,7 @@ def _selected_personal(state, now, config=None):
     if isinstance(selected, dict):
         if selected.get("dinner_pending") is True:
             from .household_policy import pending_dinner
-            return pending_dinner(state, config or {}, now)
+            return pending_dinner(state, config or {}, now, tomorrow=selected.get("tomorrow_pending") is True)
         return next(iter(_visible_personal([selected], now, config)), None)
     items = _visible_personal(state.get("personal_items"), now, config)
     if isinstance(selected, str):
@@ -683,6 +683,7 @@ def _personal(draw, state, config, now, item, image=None):
         date_label = ("TODAY / " if shown_date.date() == local_now.date() else "") + shown_date.strftime("%a %d %b")
     _header(draw, state, now, "HOME BOARD" if dinner else "MY APPOINTMENT")
     _text(draw, (497, 40), date_label, AMBER, align="right", max_width=265)
+    footer_y = 209
     if dinner:
         tomorrow = shown_date == local_now.date() + timedelta(days=1)
         _text(draw, (25, 67), "TOMORROW'S DINNER" if tomorrow else "TONIGHT'S DINNER", CYAN, 2)
@@ -714,13 +715,19 @@ def _personal(draw, state, config, now, item, image=None):
         else:
             _draw_title(draw, item["title"], (25, 96), width, 62)
         _snack_notice(draw, local_now, 171)
+        from .household_policy import dessert_title
+        dessert = dessert_title(state, config, now, shown_date)
+        if dessert:
+            _text(draw, (25, 201), "DESSERT", AMBER)
+            _paragraph(draw, dessert, (81, 201), 405, lines=2, gap=2, color=WHITE)
+            footer_y = 221
         from .personal import dinner_display_window
         current_window = dinner_display_window(item, config, now)
         until = current_window[1] if current_window else _dt(item.get("display_end")) or end
         if until:
-            _text(draw, (25, 209), "CLEARS AT " + format_time(until.astimezone(tz), include_zone=True), MUTED, max_width=300)
+            _text(draw, (25, footer_y), "CLEARS AT " + format_time(until.astimezone(tz), include_zone=True), MUTED, max_width=300)
         else:
-            _text(draw, (25, 209), "TONIGHT'S MEAL", MUTED)
+            _text(draw, (25, footer_y), "TONIGHT'S MEAL", MUTED)
     else:
         _draw_title(draw, item["title"], (25, 63), 464, 72, scales=(3, 2))
         draw.rectangle((15, 145, 496, 196), fill=PANEL)
@@ -739,7 +746,7 @@ def _personal(draw, state, config, now, item, image=None):
         _text(draw, (16, 209), status, WHITE, max_width=300)
     if item.get("dinner_pending") is not True:
         source = _clean(item.get("source") or "MANUAL")
-        _text(draw, (496, 209), "VIA " + source, MUTED, align="right", max_width=165)
+        _text(draw, (496, footer_y), "VIA " + source, MUTED, align="right", max_width=165)
 
 
 def _dinner_option_photo_box(index):
@@ -762,7 +769,10 @@ def _dinner_options(draw, image, state, config, now):
         x = photo_x - 7
         draw.rectangle((x, 61, x + 116, 228), fill=panel, outline=LINE)
         _text(draw, (x + 8, 68), str(option["number"]), AMBER, 2)
-        _text(draw, (x + 109, 72), f"{option['minutes']} MIN", MUTED, align="right", max_width=77)
+        dessert = option.get("dessert") is True
+        if dessert:
+            _text(draw, (x + 109, 66), "DESSERT", CYAN, align="right")
+        _text(draw, (x + 109, 77 if dessert else 72), f"{option['minutes']} MIN", MUTED, align="right", max_width=77)
         picture = decode_artwork(option.get("image_data"))
         if picture is not None:
             from PIL import ImageOps

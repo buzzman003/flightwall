@@ -1,6 +1,6 @@
 """Small family-only surface. Separate from Setup, MCP, Alexa and phone location."""
 from collections import deque
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from http.cookies import SimpleCookie
 import hashlib
 import hmac
@@ -15,6 +15,8 @@ from zoneinfo import ZoneInfo
 from .buzz_board import buzz_summary
 from .companion_voice import PhoneAI, MAX_PCM, PCM_RATE
 from .config import private_json
+from .family_cookbook import PHOTOS
+from .family_planner import FamilyPlanner, recipe_key
 from .onboarding import SetupError
 from .personal import dinner_daily_window, dinner_meal_date
 
@@ -24,6 +26,7 @@ COOKIE = "FlightWallFamily"
 ASSETS = {"": ("family.html", "text/html"), "family.css": ("family.css", "text/css"),
           "inspiration-nudge.js": ("inspiration-nudge.js", "text/javascript"),
           "family.js": ("family.js", "text/javascript"), "recorder.js": ("recorder.js", "text/javascript")}
+ASSETS.update({path: (path, "image/png") for path in PHOTOS.values()})
 PEOPLE = ("chris", "lisa")
 BROWSER_OWNERS = {"chris": "chris", "lisa": "lisa", "chris-tablet": "chris", "lisa-tablet": "lisa"}
 RESULTS = {"queued", "accepted", "unconfirmed", "expired", "unavailable"}
@@ -45,11 +48,24 @@ def _minutes(value, maximum):
     return value
 
 
+def _week_day(value, today):
+    day = date.fromisoformat(value)
+    if str(day) != value or not 0 <= (day - today).days < 7:
+        raise ValueError
+    return day
+
+
+def _photo(row):
+    path = PHOTOS.get(row["title"])
+    return "/companion/" + path if path else None
+
+
 class Companion:
     def __init__(self, parent):
         self.parent = parent
         self.callbacks = parent.callbacks
         self.path = parent.data_dir / "family-devices.json"
+        self.planner = FamilyPlanner(parent.data_dir)
         self.codes = {}
         self.failures = deque(maxlen=12)
         self.recent = {}
@@ -135,22 +151,49 @@ class Companion:
             return {"device": "tablet" if slot.endswith("-tablet") else "phone",
                     "expires": saved["expires"], "remaining": remaining}
 
-    def _recipe(self, body, now):
+    def _library(self, today):
+        library = self.planner.summary(today)
+        for row in [*library["favorites"], *library["week"].values(), *library["sweets"].values(),
+                    *library["desserts"].values()]:
+            row["cover"] = _photo(row)
+        return library
+
+    def _favorite_pick(self, library, today, target, options, images):
+        """Rotate one saved recipe independently of the four numbered choices."""
+        favorites = library["favorites"]
+        if not favorites:
+            return None
+        shown = {row["title"].casefold() for row in options}
+        start = target.toordinal() % len(favorites)
+        order = favorites[start:] + favorites[:start]
+        pick = next((row for row in order if row["title"].casefold() not in shown), order[0])
+        if images:
+            saved = self.planner.get(pick["key"], today)
+            if not saved:
+                return None
+            return pick | {"image": saved.get("image_data")}
+        return pick
+
+    def _resolve_recipe(self, body, now):
+        day = _week_day(body["date"], now.date())
+        menu = self.callbacks["companion_dinner_options"](now, day, preview=True)
+        if menu["status"] != "ready" or menu["date"] != body["date"]:
+            raise SetupError("Open a current recipe with dinner ideas enabled.")
+        if set(body) == {"saved", "date"}:
+            recipe = self.planner.get(body["saved"], now.date())
+            if not recipe:
+                raise SetupError("That recipe is no longer saved. Refresh your planner.")
+            match = next((row for row in menu["options"] if recipe_key(row) == body["saved"]), None)
+            return recipe, {"date": body["date"], "option": (match or recipe)["number"],
+                            "generation": menu["generation"] if match else body["saved"]}
         if (set(body) != {"option", "date", "generation"} or type(body["option"]) is not int
                 or not 1 <= body["option"] <= 4 or not isinstance(body["generation"], str)
                 or not re.fullmatch("[a-f0-9]{24}", body["generation"])):
             raise ValueError
-        day = now.date()
-        if body["date"] == str(day + timedelta(days=1)):
-            day += timedelta(days=1)
-        if body["date"] != str(day):
-            raise ValueError
-        menu = self.callbacks["companion_dinner_options"](now, day, preview=True)
-        if (menu["status"] == "ready" and menu["date"] == body["date"]
-                and menu["generation"] == body["generation"]):
+        if menu["generation"] == body["generation"]:
             for row in menu["options"]:
                 if row["number"] == body["option"]:
-                    return {k: row[k] for k in ("ingredients", "steps", "servings", "minutes")}
+                    return row, body
         raise SetupError("The menu changed. Refresh before choosing a recipe.")
 
     def _state(self, person, config, now, include_images, menu_day=None):
@@ -160,12 +203,18 @@ class Companion:
         day = now.date()
         window = dinner_daily_window(config, now)
         closed = not window or now.astimezone(timezone.utc) >= window[1]
-        target = day + timedelta(days=1) if menu_day == "tomorrow" or (menu_day is None and closed) else day
+        if menu_day in (None, "today", "tomorrow"):
+            target = day + timedelta(days=1) if menu_day == "tomorrow" or (menu_day is None and closed) else day
+        else:
+            target = _week_day(menu_day, day)
         ideas = self.callbacks["companion_dinner_options"](now, target, preview=True)
         options = []
         if ideas.get("status") == "ready" and ideas.get("date") == str(target):
             for choice in ideas.get("options", [])[:4]:
                 option = {k: choice.get(k) for k in ("number", "title", "minutes", "sides", "servings")}
+                option.update(key=recipe_key(choice), cover=_photo(choice))
+                if choice.get("dessert") is True:
+                    option["dessert"] = True
                 if include_images:
                     option["image"] = choice.get("image_data")
                 options.append(option)
@@ -174,7 +223,7 @@ class Companion:
             for item in self.callbacks["companion_meals"]():
                 if item.get("kind") == "dinner" and not item.get("cancelled"):
                     when = dinner_meal_date(item, config)
-                    if when in (day, day + timedelta(days=1)):
+                    if when and 0 <= (when - day).days < 7:
                         meals[str(when)] = {k: item.get(k) for k in ("title", "sides", "ready_at")}
         recipe = None
         meal = meals.get(str(target), {})
@@ -186,7 +235,16 @@ class Companion:
         focus = board.get("photo_focus")
         if focus and datetime.fromisoformat(focus["until"]) <= now:
             focus = None
+        library = favorite = None
+        if options:
+            try:
+                library = self._library(day)
+                favorite = self._favorite_pick(library, day, target, options, include_images)
+            except (ValueError, OSError, TypeError, KeyError):
+                pass  # Keep dinner selections available if the planner needs repair.
         return {"person": person, "today": str(day), "tomorrow": str(day + timedelta(days=1)),
+                "favoritePick": favorite, "desserts": library["desserts"] if library else {},
+                "dates": [str(day + timedelta(days=i)) for i in range(7)], "library": library,
                 "menuDate": str(target), "todayClosed": closed, "menuSource": ideas.get("source"),
                 "inspirationOffer": person == "lisa" and config.get("inspiration_enabled") is False,
                 "timezone": config["timezone"], "photos": focus, "buzz": buzz_summary(board, config, now),
@@ -201,11 +259,48 @@ class Companion:
         action = body.get("action")
         fields = {k: v for k, v in body.items() if k not in ("id", "confirm", "action")}
         args = {"request_id": request}
-        if action in ("ingredient", "gathered", "reopen"):
-            index = fields.pop("index") if action == "ingredient" else None
-            recipe = self._recipe(fields, now)
-            return {"shopping": self.callbacks["companion_checklist"](fields, recipe["ingredients"], action, index)}
-        if action == "option" and set(fields) == {"option", "date", "generation"}:
+        if action in ("ingredient", "ingredients", "gathered", "reopen"):
+            index = fields.pop("index") if action in ("ingredient", "ingredients") else None
+            recipe, checklist = self._resolve_recipe(fields, now)
+            return {"shopping": self.callbacks["companion_checklist"](checklist, recipe["ingredients"], action, index)}
+        if action in ("favorite", "plan", "unplan"):
+            today = now.date()
+            if action == "favorite":
+                value = fields.pop("value")
+                if type(value) is not bool:
+                    raise ValueError
+                recipe, _ = self._resolve_recipe(fields, now)
+                try:
+                    self.planner.save(recipe, today, favorite=value)
+                except ValueError as exc:
+                    raise SetupError("Couldn’t update Favorites. You can save up to 32 recipes.") from exc
+            elif action == "plan":
+                target = _week_day(fields.pop("target"), today)
+                expected = fields.pop("expected")
+                recipe, _ = self._resolve_recipe(fields, now)
+                bucket = "sweets" if recipe.get("dessert") else "week"
+                current = self.planner.summary(today)[bucket].get(str(target), {}).get("key")
+                if current != expected and current != recipe_key(recipe):
+                    raise SetupError("That day changed on another device. Refresh before replacing it.")
+                window = dinner_daily_window(self.parent.config_getter(), now)
+                if target == today and (not window or now.astimezone(timezone.utc) >= window[1]):
+                    raise SetupError("Today’s dinner window has ended. Plan another day.")
+                self.planner.save(recipe, today, day=target)
+            elif set(fields) == {"saved", "date"}:
+                target = _week_day(fields["date"], today)
+                if self.callbacks["companion_dinner_options"](now, target, preview=True)["status"] != "ready":
+                    raise ValueError
+                self.planner.clear(target, today, fields["saved"])
+            else:
+                raise ValueError
+            library = self._library(today)
+            if action == "favorite":
+                target = _week_day(fields["date"], today)
+                menu = self.callbacks["companion_dinner_options"](now, target, preview=True)
+                return {"library": library, "favoritePick": self._favorite_pick(
+                    library, today, target, menu["options"], True)}
+            return {"library": library}
+        if action == "option" and set(fields) in ({"option", "date", "generation"}, {"saved", "date"}):
             result = self.callbacks["companion_select_option"](args | fields)
             status = result.get("recipe_status")
             return {"saved": True, "recipe": status if status in RESULTS else "unconfirmed",
@@ -265,7 +360,8 @@ class Companion:
             endpoint = path[len("/companion"):].lstrip("/")
             if method == "GET" and endpoint in ASSETS:
                 name, mime = ASSETS[endpoint]
-                return reply(200, (self.parent.asset_dir / name).read_bytes(), content_type=mime + "; charset=utf-8")
+                return reply(200, (self.parent.asset_dir / name).read_bytes(),
+                             content_type=mime if mime == "image/png" else mime + "; charset=utf-8")
             if (method != "POST" or handler.headers.get("Origin") != origin or
                     handler.headers.get("X-Flight-Wall") != "family" or handler.headers.get("Authorization")):
                 return reply(403, {"error": "Open the companion in this browser."})
@@ -308,8 +404,6 @@ class Companion:
                     raise SetupError("Use a fresh code for this person and device type.")
                 return reply(200, {"paired": True}, cookie=COOKIE + "=" + token + cookie + str(TTL))
             if endpoint == "state" and set(body) <= {"images", "menu"}:
-                if body.get("menu") not in (None, "today", "tomorrow"):
-                    raise ValueError
                 state = self._state(person, config, now, body.get("images") is True, body.get("menu"))
                 session = self._session(handler, slot)
                 # Reissue the cookie with the remaining absolute lifetime, including
@@ -318,10 +412,16 @@ class Companion:
                 return reply(200, state | {"session": session},
                              cookie=COOKIE + "=" + token + cookie + str(session["remaining"]))
             if endpoint == "recipe":
-                recipe = self._recipe(body, now)
+                row, checklist = self._resolve_recipe(body, now)
+                recipe = {k: row[k] for k in ("ingredients", "steps", "servings", "minutes")}
+                recipe.update(key=recipe_key(row), cover=_photo(row))
+                if row.get("dessert"):
+                    recipe["dessert"] = True
+                if "saved" in body:
+                    recipe["image"] = row.get("image_data")
                 if callable(self.callbacks.get("companion_checklist")):
                     try:
-                        recipe["shopping"] = self.callbacks["companion_checklist"](body, recipe["ingredients"])
+                        recipe["shopping"] = self.callbacks["companion_checklist"](checklist, recipe["ingredients"])
                     except (OSError, ValueError, KeyError, TypeError, RecursionError):
                         pass  # A checklist failure should never hide a recipe.
                 return reply(200, recipe)

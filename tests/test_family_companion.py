@@ -298,6 +298,151 @@ def test_recipe_shopping_add_and_finish(phone, groceries, tmp_path):
     assert not (tmp_path / "recipe-outbox.json").exists() and not phone.runtime.personal.list_items()
 
 
+def test_companion_week_and_favorites(phone, groceries, tmp_path):
+    exchange, menu = groceries
+    board = phone.runtime
+    state = phone("state", {"menu": "tomorrow", "images": True}).value()
+    assert len(state["dates"]) == 7
+    assert state["library"] == {"week": {}, "favorites": [], "desserts": {}, "sweets": {}}
+    assert state["favoritePick"] is None
+    assert all(m["cover"].startswith("/companion/cookbook/") for m in state["options"])
+    dish = state["options"][2]
+    last = state["dates"][-1]
+    target = phone("state", {"menu": last}).value()
+    assert target["menuDate"] == last and len(target["options"]) == 4
+    response = phone("apply", change("favorite", **menu, value=True)).value()
+    favorite = response["library"]["favorites"][0]
+    assert response["favoritePick"]["key"] == favorite["key"]
+    assert favorite["key"] == dish["key"] and favorite["cover"] == dish["cover"]
+    plan = change("plan", **menu, target=last, expected=None)
+    assert phone("apply", plan).value()["library"]["week"][last]["key"] == dish["key"]
+    assert phone("apply", plan | {"option": 2}).status == 400
+    assert not board.personal.list_items() and not board.recipe_mail.outbox.exists()
+    join(phone, "chris", device="tablet")
+    state = phone("state", {"menu": last}).value()
+    assert state["library"]["week"][last]["title"] == dish["title"]
+    assert state["favoritePick"]["key"] == dish["key"]
+    assert state["favoritePick"]["cover"] == dish["cover"]
+    assert len(state["options"]) == 4
+    saved = {"saved": dish["key"], "date": last}
+    recipe = phone("recipe", saved).value()
+    original = phone("recipe", menu).value()
+    assert original["steps"] == recipe["steps"] and original["ingredients"] == recipe["ingredients"]
+    assert "steps" not in favorite
+    assert phone("apply", change("ingredients", **saved, index=[0, 3])).value()["shopping"]["items"][0] == "pending"
+    assert phone("apply", change("ingredients", **saved, index=[0, 3])).status == 200
+    assert {json.loads(job.read_text(encoding="utf-8"))["item"] for job in exchange.glob("recipe-add-*.json")} == {
+        recipe["ingredients"][i] for i in (0, 3)}
+    private_json(board.recipe_mail.credentials, {"sender": "sender@gmail.com", "recipient": "recipient@example.test",
+                                                "app_password": "syntheticonlyabc"})
+    select = change("option", **saved)
+    for _ in range(2):
+        assert phone("apply", select).value()["recipe"] == "queued"
+    assert len(json.loads(board.recipe_mail.outbox.read_text(encoding="utf-8"))) == 1
+    assert phone("state").value()["meals"][last]["title"] == dish["title"]
+    assert (tmp_path / "dinner-pictures" / (last + ".json")).is_file()
+    assert phone("apply", change("unplan", **saved)).value()["library"]["week"] == {}
+    assert phone("apply", change("favorite", **saved, value=False)).value()["library"]["favorites"] == []
+    assert phone("recipe", saved).status == 400
+    assert phone("state").value()["meals"][last]["title"] == dish["title"]
+
+
+def test_library_accepts_only_saved_or_menu_recipes_for_the_board_week(phone, groceries):
+    exchange, menu = groceries
+    day = (datetime.fromisoformat(menu["date"]).date() + timedelta(days=6)).isoformat()
+    assert phone("state", {"menu": day}).status == 400
+    assert phone("state", {"menu": "next month"}).status == 400
+    for invalid in [change("plan", **menu, expected=None, target=day),
+                    change("favorite", **menu, value=1), change("favorite", **menu, value=True, steps=[]),
+                    change("ingredients", **menu, index=[1,1]), change("ingredients", **menu, index=[-1,0]),
+                    change("ingredients", **menu, index=[0,1], item="test"),
+                    change("option", saved="e"*24, date=menu["date"])]:
+        assert phone("apply", invalid).status == 400
+    assert not list(exchange.glob("recipe-add-*.json"))
+    assert not phone.runtime.personal.list_items()
+    favorite = change("favorite", **menu, value=True)
+    assert phone("apply", favorite, Cookie="").status == 401
+    assert phone("apply", favorite).status == 200
+    phone.runtime.config.update({"dinner_options_enabled": False})
+    assert not phone("state").value()["library"]
+    assert phone("apply", favorite).status == 400
+    phone.runtime.config.update({"guest_mode": True})
+    assert phone("recipe", menu).status == 403
+
+
+def test_fifth_pick_rotates_across_devices_and_skips_current_meals(phone, groceries):
+    _, menu = groceries
+    for number in (1, 2):
+        assert phone("apply", change("favorite", **(menu | {"option": number}), value=True)).status == 200
+    join(phone, "chris", device="tablet")
+    state = phone("state", {"menu": "tomorrow"}).value()
+    favorites = {r["key"] for r in state["library"]["favorites"]}
+    assert len(favorites) == 2
+    picks = []
+    for day in state["dates"][2:4]:
+        other = phone("state", {"menu": day, "images": True}).value()
+        assert len(other["options"]) == 4
+        assert other["favoritePick"]["key"] not in {r["key"] for r in other["options"]}
+        picks.append(other["favoritePick"]["key"])
+    assert set(picks) == favorites
+    assert phone("state", {"menu": "tomorrow"}).value()["favoritePick"] == state["favoritePick"]
+    other = phone("state", {"menu": state["dates"][-1]}).value()
+    added = phone("apply", change("favorite", option=1, date=other["menuDate"],
+                                  generation=other["generation"], value=True)).value()
+    assert added["favoritePick"]["key"] in favorites
+    pick = phone("state", {"menu": "tomorrow"}).value()["favoritePick"]
+    assert pick["key"] == other["options"][0]["key"]
+    assert not phone.runtime.personal.list_items() and not phone.runtime.recipe_mail.outbox.exists()
+
+
+def test_chosen_dessert_and_dinner_are_independent_with_separate_recipes(phone, groceries):
+    _, menu = groceries
+    board = phone.runtime
+    day = menu["date"]
+    private_json(board.recipe_mail.credentials, {"sender": "sender@gmail.com", "recipient": "recipient@example.test",
+                                                "app_password": "syntheticonlyabc"})
+    dessert = menu | {"option": 4}
+    reference = phone("recipe", dessert).value()
+    assert reference["dessert"] is True and reference["cover"].startswith("/companion/cookbook/d")
+    for recipe in (menu, dessert):
+        assert phone("apply", change("plan", **recipe, target=day, expected=None)).status == 200
+    assert not board.recipe_mail.outbox.exists()
+    assert phone("apply", change("option", **dessert)).value()["recipe"] == "queued"
+    assert not board.personal.list_items()
+    assert phone("apply", change("option", **menu)).value()["recipe"] == "queued"
+    selected = phone("state", {"menu": "tomorrow"}).value()
+    assert selected["meals"][day]["title"] == selected["library"]["week"][day]["title"]
+    assert selected["desserts"][day]["key"] == selected["library"]["sweets"][day]["key"] == reference["key"]
+    assert selected["desserts"][day]["title"] == board.dinner_options.selected_desserts(datetime.now(timezone.utc))[day]["title"]
+    join(phone, "chris", device="tablet")
+    saved = {"date": day, "saved": reference["key"]}
+    assert phone("apply", change("unplan", **saved)).value()["library"]["sweets"] == {}
+    assert phone("recipe", saved).value()["steps"] == reference["steps"]
+    assert phone("apply", change("option", **saved)).value()["recipe"] == "queued"
+    assert len(board.personal.list_items()) == 1
+    outbox = json.loads(board.recipe_mail.outbox.read_text())
+    assert len(outbox) == 2 and sum("Dessert for " + day in row["body"] for row in outbox.values()) == 1
+    assert phone("apply", change("option", **(menu | {"option": 1}))).status == 200
+    assert phone("state").value()["desserts"] == selected["desserts"]
+
+
+def test_all_packaged_meals_have_distinct_rgb_photos(phone):
+    from flightwall.family_cookbook import PHOTOS, family_recipes
+    from PIL import Image
+    titles = {entry["title"] for offset in range(27)
+              for entry in family_recipes(datetime.now(timezone.utc).date() + timedelta(days=offset))}
+    assert set(PHOTOS) == titles and len(titles) == 104
+    photos = set()
+    for path in PHOTOS.values():
+        h = Handler()
+        assert phone.router.handle(h, "GET", "/companion/" + path)
+        assert h.status == 200 and h.reply_headers["Content-Type"] == "image/png"
+        with Image.open(io.BytesIO(h.wfile.getvalue())) as photo:
+            assert photo.size == (256,256) and photo.mode == "RGB"
+            photos.add(photo.tobytes())
+    assert len(photos) == len(titles)
+
+
 def test_gathered_without_adds_is_shared_but_isolated_by_recipe(phone, groceries):
     exchange, menu = groceries
     assert phone("apply", change("gathered", **menu)).value()["shopping"]["gathered"]

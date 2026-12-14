@@ -263,8 +263,43 @@ def kids_home_current(status, config, now=None):
     return bool(observed and until and timedelta(minutes=-5) <= now - observed <= timedelta(minutes=age) and now < until)
 
 
-def pending_dinner(status, config, now=None):
+def dessert_dates(status, config, now):
+    """Only the household's current dinner window can show saved dessert titles."""
+    if (config.get("personal_enabled", True) is not True or config.get("dinner_cards_visible", True) is not True
+            or config.get("dinner_options_enabled") is not True or config.get("guest_mode", False) is not False
+            or config.get("demo") is True or status.get("demo") is True
+            or (status.get("snapshot") or {}).get("demo") is True
+            or status.get("backend_available", True) is not True
+            or config.get("kids_filter_enabled") is True and not kids_home_current(status, config, now)):
+        return ()
+    window = dinner_daily_window(config, now)
+    if not window or not window[0] <= now < window[1]:
+        return ()
+    today = window[0].date()
+    return today.isoformat(), (today + timedelta(days=1)).isoformat()
+
+
+def dessert_text(title):
+    if isinstance(title, str) and 0 < len(title) <= 80 and title.strip() and title.isprintable():
+        return title.strip()
+    return None
+
+
+def dessert_title(status, config, now, day):
+    """Recheck the TV-only projection when paused, offline, or crossing a boundary."""
+    options = status.get("dinner_options")
+    selected = options.get("selected_desserts") if isinstance(options, dict) else None
+    if not isinstance(selected, dict) or day.isoformat() not in dessert_dates(status, config, now):
+        return None
+    return dessert_text(selected.get(day.isoformat()))
+
+
+def pending_dinner(status, config, now=None, *, tomorrow=False):
     """Keep snack hours in the deck whenever the children are known Home."""
+    if tomorrow:
+        options = status.get("dinner_options")
+        if not isinstance(options, dict) or not options.get("selected_desserts"):
+            return None
     now = _now(now)
     if (config.get("personal_enabled", True) is not True or config.get("dinner_cards_visible", True) is not True
             or config.get("demo") is True or status.get("demo") is True
@@ -273,12 +308,18 @@ def pending_dinner(status, config, now=None):
         return None
     window = dinner_daily_window(config, now)
     if window is None or not window[0] <= now < window[1]:
-        return {"kind": "dinner", "dinner_pending": True, "snack_only": True}
+        return None if tomorrow else {"kind": "dinner", "dinner_pending": True, "snack_only": True}
     first, last = window
+    if tomorrow:
+        first, last = first + timedelta(days=1), last + timedelta(days=1)
+    dessert = dessert_title(status, config, now, first.date())
+    if tomorrow and not dessert:
+        return None
     if any(dinner_meal_date(item, config) == first.date() and personal_card_visible(item, config, now)
            for item in status.get("personal_items") or []):
         return None
-    return {"kind": "dinner", "dinner_pending": True, "title": "MENU TO BE DECIDED",
+    return {"kind": "dinner", "dinner_pending": True, "tomorrow_pending": tomorrow,
+            "title": "MAIN TO BE DECIDED" if dessert else "MENU TO BE DECIDED",
             "timezone": first.tzinfo.key, "start": first.isoformat(), "end": last.isoformat()}
 
 
@@ -320,8 +361,9 @@ def dinner_options_visible(status, config, now=None):
                 and not any(ord(char) < 32 or ord(char) == 127 or 0xD800 <= ord(char) <= 0xDFFF
                             or char in "\u2028\u2029" for char in value))
     for row in options["options"]:
-        if (not isinstance(row, dict) or set(row) - {"number", "title", "sides", "minutes", "image_data"}
+        if (not isinstance(row, dict) or set(row) - {"number", "title", "sides", "minutes", "image_data", "dessert"}
                 or type(row.get("number")) is not int or not 1 <= row["number"] <= 4 or row["number"] in numbers
+                or "dessert" in row and (row["dessert"] is not True or row["number"] != 4)
                 or not plain(row.get("title"), 80) or not plain(row.get("sides", ""), 120, empty=True)
                 or type(row.get("minutes")) is not int or not 1 <= row["minutes"] <= 120):
             return False
@@ -592,6 +634,9 @@ def build_rotation(status, config, now=None, *, static_cards_open=True):
     pending = pending_dinner(status, config, now)
     if pending is not None:
         add("personal", "personal:dinner-pending", pending)
+    tomorrow = pending_dinner(status, config, now, tomorrow=True)
+    if tomorrow is not None:
+        add("personal", "personal:tomorrow-dessert", tomorrow)
     for index, item in enumerate(filter_personal_items(status.get("personal_items"), status, config, now)):
         add("personal", "personal:" + str(item.get("id") or index), item)
     messages = status.get("messages") or {}

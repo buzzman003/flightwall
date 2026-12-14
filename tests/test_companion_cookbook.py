@@ -36,9 +36,9 @@ def selection(menu, number=2):
 
 def test_cookbook_rotates_and_preserves_tomorrow_choices_at_midnight(board):
     feed = board.dinner_options
-    titles = set()
+    titles, desserts = [], []
     previous = set()
-    for i in range(14):
+    for i in range(27):
         now = NOW + timedelta(days=i)
         day = TOMORROW + timedelta(days=i)
         menu = feed.companion_dinner_options(now, day)
@@ -48,13 +48,17 @@ def test_cookbook_rotates_and_preserves_tomorrow_choices_at_midnight(board):
         assert len(options) == 4 and [row["number"] for row in options] == [1, 2, 3, 4]
         current = {row["title"] for row in options}
         assert not current.intersection(previous)
-        titles.update(current)
+        titles.extend(row["title"] for row in options[:3])
+        desserts.append(options[3]["title"])
+        assert options[3]["dessert"] is True and all("dessert" not in row for row in options[:3])
         previous = current
         for row in options:
             assert row["servings"] == 8 and len(row["steps"]) >= 3 and len(row["ingredients"]) >= 6
             assert row["image_data"] is None
-            assert row["minutes"] < 45 if row["number"] < 4 else row["minutes"] >= 45
-    assert len(titles) == 13
+            assert 20 <= row["minutes"] <= (45 if row["number"] <= 2 else 60)
+    assert len(set(titles[:78])) == 78 and len(set(titles)) == 80
+    assert len(set(desserts[:24])) == 24 and desserts[24:] == desserts[:3]
+    assert not set(titles).intersection(desserts)
     assert not feed.path.exists() and not feed.usage_path.exists()
     assert feed.voice_context(NOW) == {}
 

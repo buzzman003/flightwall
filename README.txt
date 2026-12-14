@@ -1,4 +1,4 @@
-FLIGHT WALL 0.4.72 — RECIPE SHOPPING
+FLIGHT WALL 0.4.73 — FAMILY COOKBOOK
 
 Where’s Buzz? appears automatically with a fresh operating roster starting
 the day before duty, through matching layovers and for the hour after arrival.
@@ -30,18 +30,30 @@ Phone controls
    Quick controls work without these calls. Use the saved API key with
    access to audio transcription and Responses. The microphone needs a
    compatible browser, HTTPS and microphone permission on that phone.
-5. In Family table, tap Today or Tomorrow, then View recipe. Reading a
-   recipe is free and sends no mail. Choose & email sets that day's dinner
-   and queues the full dated recipe for Lisa. If no generated menu exists,
-   four recipes from the rotating family cookbook for eight are available.
-   These use fixed ingredients and do not apply custom generation preferences.
-   At the dinner cutoff, Tomorrow opens first. Today's recipes stay readable.
+5. In Family table, tap Today or Tomorrow, then View recipe. Tomorrow opens
+   first after the dinner cutoff. Today's recipes stay readable. The daily
+   menu offers three mains and a dessert in slot 4. When there is no
+   generated menu, the pictured cookbook serves eight and rotates through
+   80 mains and 24 desserts. These recipes use fixed ingredients and
+   do not apply custom generation preferences.
+   The usual kids, presence and spending limits still apply to AI menus.
+   Tap the star beside a recipe to save it in Shared favorites. After the
+   first star, a favorite appears below the four regular choices. This
+   extra pick rotates daily. The TV and Alexa keep numbers 1 through 4.
+   Open Weekly dinner planner to browse today and the next six days.
+   In a recipe pick a day and tap Save plan to share a draft. This sends
+   no mail. To set that dinner, open the planned recipe on its intended
+   day in the planner, check the date, and tap Choose & email. That saves
+   dinner for the TV and queues the full dated recipe for Lisa. Main and
+   dessert are independent. You can plan or choose either one first.
 6. Lisa can dismiss her creative idea invitation or review it privately
    in Setup, under Lisa's private space and Helpful connections. A saved
    OpenAI key can be reused. Lisa chooses whether to enable inspiration.
-7. Open a recipe for either day and tap Add to shopping list beside each
-   ingredient you need. This sends its full line, including quantities, to
-   Alexa. Wait for Added or Already on list. Check Alexa means the result
+7. Open a recipe and tap Add recipe to shopping list. Uncheck any
+   ingredients you have, then confirm the count with Add to Alexa. Or tap
+   Add to shopping list beside individual ingredients. This sends each
+   selected line, including quantities, to Alexa. Wait for Added or
+   Already on list. Check Alexa means the result
    is uncertain. Have everything or Everything gathered hides the buttons
    for that recipe on paired devices. Edit checklist shows them again.
    You can close the browser. Leave Flight Wall running on the TV for the

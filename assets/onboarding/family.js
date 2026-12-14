@@ -15,7 +15,9 @@ function clearPage() {
   $('home').hidden=true;
   $('pair').hidden=false;
   $('editor').close();
-  for(const id of ['route','flightDetails','ideas','meals','focus','zone']) $(id).replaceChildren();
+  for(const id of ['route','flightDetails','ideas','meals','focus','zone','weekRows','favoriteRows','favoriteCount','planCount','favoriteStatus']) $(id).replaceChildren();
+  $('favorites').open=$('planner').open=false;
+  $('heading').textContent=$('sub').textContent=$('preview').textContent='';
   $('words').value='';
   $('who').textContent='Family';
   endVoice(false);
@@ -35,9 +37,11 @@ function at(iso) {
   return new Date(iso).toLocaleString('en-US',{weekday:'short',hour:'numeric',minute:'2-digit',
       timeZone:data.timezone,timeZoneName:'short'});
 }
-function line(parent, title, value, important=false) {
+function line(parent, title, value, important=false, dessert='') {
   const el=node('div',''); el.className='metric'+(important?' important':'');
-  el.append(node('span',title), node('strong',value));
+  const text=node('strong',value);
+  if(dessert)text.append(node('small','Dessert · '+dessert));
+  el.append(node('span',title),text);
   $(parent).append(el);
 }
 function updateCountdown() {
@@ -62,6 +66,162 @@ $('renew').onsubmit=async e=>{
   finally { busy=false; }
   await refresh();
 };
+function dayName(day) {
+  if(day===data.today)return 'Today';
+  if(day===data.tomorrow)return 'Tomorrow';
+  return new Date(day+'T12:00:00Z').toLocaleDateString('en-US',{timeZone:'UTC',weekday:'short',month:'short',day:'numeric'});
+}
+function recipeRef(selection) {
+  const {option,date,generation,saved}=selection;
+  return saved?{saved,date}:{option,date,generation};
+}
+function photo(meal) {
+  const src=meal.image?.startsWith('data:image/png;base64,')?meal.image:meal.cover;
+  if(!src || !(src.startsWith('data:image/png;base64,') || /^\/companion\/cookbook\/(?:\d{2}|d(?:0[1-9]|1\d|2[0-4]))\.png$/.test(src)))return null;
+  const img=new Image();img.alt='';img.src=src;
+  return img;
+}
+function control(label,click,style='') {
+  const el=node('button',label);el.type='button';el.className=style;el.onclick=click;
+  return el;
+}
+function isFavorite(key) {
+  return data.library.favorites.some(row=>row.key===key);
+}
+function labelStar(button,key,title,expanded=false) {
+  const saved=isFavorite(key);
+  const icon=node('span',saved?'★':'☆');
+  icon.setAttribute('aria-hidden','true');
+  button.replaceChildren(icon);
+  if(expanded)button.append(saved?'Saved favorite':'Save favorite');
+  button.title=(saved?'Remove from':'Save to')+' shared favorites';
+  button.setAttribute('aria-label','Favorite · '+title);
+  button.setAttribute('aria-pressed',String(saved));
+}
+function updateLibrary(result) {
+  data.library=result.library;
+  drawLibrary();
+  if(Object.hasOwn(result,'favoritePick')) {
+    data.favoritePick=result.favoritePick;
+    drawIdeas();
+    $('favoriteStatus').textContent='';
+  }
+}
+async function toggleFavorite(meal,featured,event) {
+  if(busy || !data?.library || $('editor').open)return;
+  const value=!isFavorite(meal.key), board=data;
+  const slot=featured?'favorite':String(meal.number);
+  const ref=recipeRef({date:data.menuDate,option:meal.number,generation:data.generation,
+    saved:featured?meal.key:undefined});
+  busy=true;
+  $('favoriteStatus').textContent='';
+  $('ideas').setAttribute('aria-busy','true');
+  for(const el of $('ideas').querySelectorAll('button'))el.disabled=true;
+  try {
+    const result=await api('apply',{action:'favorite',...ref,value,id:newId(),confirm:true});
+    if(data!==board)return;
+    updateLibrary(result);
+    $('favoriteStatus').textContent=meal.title+(value?' saved to shared favorites.':' removed from shared favorites.');
+  } catch(e) {
+    if(data===board)$('favoriteStatus').textContent=e.message;
+  } finally {
+    busy=false;
+    $('ideas').removeAttribute('aria-busy');
+    for(const el of $('ideas').querySelectorAll('button'))el.disabled=false;
+    if(!event.detail && data===board && !$('editor').open)
+      ($('ideas').querySelector('[data-slot="'+slot+'"]')||$('favorites').querySelector('summary')).focus({preventScroll:true});
+  }
+}
+function isSelected(recipe,date) {
+  if(recipe.dessert===true)return data.desserts?.[date]?.key===recipe.key;
+  const main=data.meals[date];
+  return main?.title===recipe.title && (main.sides||'')===(recipe.sides||'');
+}
+function drawIdeas() {
+  const ideas=$('ideas');
+  ideas.replaceChildren();
+  function appendMeal(meal,featured=false) {
+    const tile=node('article','');
+    tile.className=featured?'mealTile featured':'mealTile';
+    const card=control('',()=>edit('option',featured?{saved:meal}:{number:meal.number}),'meal');
+    const img=photo(meal);
+    if(img)card.append(img);
+    else if(data.library)tile.classList.add('noPhoto');
+    const selected=isSelected(meal,data.menuDate), dessert=meal.dessert===true;
+    if(dessert)tile.classList.add('dessert');
+    const caption=featured?(dessert?'Favorite dessert':'Favorite'):'Option '+meal.number+(dessert?' · Dessert':'');
+    card.append(node('small',caption+' · '+meal.minutes+' min'+(selected?' · ✓ Selected':'')),node('span',meal.title));
+    if(meal.sides)card.append(node('em',meal.sides));
+    card.append(node('b','View recipe →'));
+    if(selected)card.classList.add('selected');
+    tile.append(card);
+    if(data.library) {
+      const star=control('',event=>toggleFavorite(meal,featured,event),'ideaStar');
+      star.dataset.slot=featured?'favorite':String(meal.number);
+      labelStar(star,meal.key,meal.title);
+      tile.append(star);
+    }
+    ideas.append(tile);
+  }
+  for(const meal of data.options)appendMeal(meal);
+  if(!data.library || !data.options.length)return;
+  if(data.favoritePick)appendMeal(data.favoritePick,true);
+  else {
+    const empty=node('div',''), icon=node('span','☆'), text=node('div','');
+    empty.className='favoriteSlot';icon.setAttribute('aria-hidden','true');
+    text.append(node('strong','A spot for a favorite'),node('p',data.library.favorites.length?
+      'Find all your saved recipes in Shared favorites below.':'Tap a star above to save a recipe for both of you.'));
+    empty.append(icon,text);ideas.append(empty);
+  }
+}
+function drawLibrary() {
+  const library=data.library;
+  $('library').hidden=!library;
+  if(!library)return;
+  const {week,sweets={},favorites}=library;
+  $('favoriteCount').textContent=favorites.length+' saved';
+  $('planCount').textContent=data.dates.filter(day=>week[day]||sweets[day]||data.meals[day]||data.desserts?.[day]).length+' / 7';
+  const saved=$('favoriteRows'), days=$('weekRows');
+  saved.replaceChildren();days.replaceChildren();
+  const hint=node('p',favorites.length?'Choose a favorite for '+dayName(data.menuDate)+'.':'Tap a recipe’s star to save it here for both of you.');
+  hint.className='hint';saved.append(hint);
+  for(const recipe of favorites) {
+    const open=control('',()=>edit('option',{saved:recipe}),'savedDish');
+    const image=photo(recipe);if(image)open.append(image);
+    const text=node('span',recipe.title);
+    text.append(node('small',[recipe.dessert===true?'Dessert':'',recipe.minutes+' min',recipe.sides].filter(Boolean).join(' · ')));
+    open.append(text);
+    saved.append(open);
+  }
+  for(const date of data.dates) {
+    const meal=data.meals[date], dessert=data.desserts?.[date], day=node('div','');
+    day.className='planDay';
+    const choose=control(dayName(date),async()=>{
+      await refresh(true,date);
+      if(data?.menuDate===date)$('table').scrollIntoView({block:'start'});
+    },'pickDay');
+    choose.setAttribute('aria-pressed',String(date===data.menuDate));
+    choose.append(node('small',date.slice(5).replace('-','/')));day.append(choose);
+    const content=node('div','');
+    function course(selected,planned,sweet) {
+      const group=node('div','');
+      group.className=sweet?'course dessert':'course';
+      if(selected)group.append(node('strong','✓ '+(sweet?'Dessert · ':'')+selected.title));
+      if(sweet && selected && selected.key!==planned?.key)
+        group.append(control('View dessert →',()=>edit('option',{saved:selected,day:date}),'openPlan'));
+      if(planned) {
+        const label=isSelected(planned,date)?(sweet?'View dessert':'View recipe'):
+          (sweet?'Dessert plan · ':'Plan · ')+planned.title;
+        group.append(control(label+' →',()=>edit('option',{saved:planned,day:date}),'openPlan'));
+      }
+      content.append(group);
+    }
+    if(meal||week[date])course(meal,week[date],false);
+    else content.append(control(dessert||sweets[date]?'See main dishes →':'See ideas →',choose.onclick,'openPlan'));
+    if(dessert||sweets[date])course(dessert,sweets[date],true);
+    day.append(content);days.append(day);
+  }
+}
 function draw(next) {
   const previous=data;
   data=next;
@@ -91,34 +251,30 @@ function draw(next) {
     if(b.next_at) line('flightDetails',b.next_number+' → '+b.next_destination,at(b.next_at));
   } else $('flightDetails').append(node('span','A current flight schedule is needed for this view.'));
   $('meals').replaceChildren();
-  for(const [name,date] of [['Today',next.today],['Tomorrow',next.tomorrow]]) {
-    const m=next.meals[date];
-    line('meals',name,m ? [m.title,m.sides,m.ready_at && at(m.ready_at)].filter(Boolean).join(' · ') : 'No meal selected');
+  const summaryDates=[next.today,next.tomorrow];
+  if(!summaryDates.includes(next.menuDate))summaryDates.push(next.menuDate);
+  for(const date of summaryDates) {
+    const m=next.meals[date], dessert=next.desserts?.[date];
+    const main=m?[m.title,m.sides,m.ready_at && at(m.ready_at)].filter(Boolean).join(' · '):
+      dessert?'Main dish open':'No meal selected';
+    line('meals',dayName(date),main,date!==next.today && date!==next.tomorrow,dessert?.title);
   }
   const today=next.menuDate===next.today;
   $('todayMenu').setAttribute('aria-pressed',String(today));
-  $('tomorrowMenu').setAttribute('aria-pressed',String(!today));
-  if(next.recipe && labels[next.recipe]) $('meals').append(node('p',(today?'Today':'Tomorrow')+' · '+labels[next.recipe]));
-  $('ideas').replaceChildren();
+  $('tomorrowMenu').setAttribute('aria-pressed',String(next.menuDate===next.tomorrow));
+  if(next.recipe && labels[next.recipe]) $('meals').append(node('p',dayName(next.menuDate)+' · Dinner · '+labels[next.recipe]));
+  drawLibrary();
   for(const meal of next.options) {
     if(!meal.image && previous?.generation===next.generation)
       meal.image=previous.options.find(m=>m.number===meal.number)?.image;
-    const card=node('button',''); card.className='meal';
-    if(meal.image?.startsWith('data:image/png;base64,')) {
-      const img=new Image(); img.alt='';img.src=meal.image;card.append(img);
-    }
-    const chosen=next.meals[next.menuDate];
-    const selected=chosen?.title===meal.title && (chosen.sides||'')===(meal.sides||'');
-    card.append(node('small',(selected?'✓ Selected':'Option '+meal.number)+' · '+meal.minutes+' min'),
-      node('span',meal.title));
-    if(meal.sides)card.append(node('em',meal.sides));
-    card.append(node('b','View recipe →'));
-    if(selected)card.classList.add('selected');
-    card.onclick=()=>edit('option',{number:meal.number});
-    $('ideas').append(card);
   }
+  if(next.favoritePick && !next.favoritePick.image && next.favoritePick.key===previous?.favoritePick?.key)
+    next.favoritePick.image=previous.favoritePick.image;
+  $('favoriteStatus').textContent='';
+  drawIdeas();
   $('choices').textContent=next.options.length?
-    (next.menuSource==='generated'?'From Flight Wall':'Family cookbook')+' · Serves '+next.options[0].servings+
+    dayName(next.menuDate)+' · '+(next.options.some(row=>row.dessert===true)?'3 mains + dessert':
+      next.menuSource==='generated'?'From Flight Wall':'Family cookbook')+' · Serves '+next.options[0].servings+
     (today&&next.todayClosed?' · Dinner closed. Recipes only.':next.menuSource==='local'?' · Fixed recipes. Check ingredients.':' · Preview before you choose.'):
     'Meal ideas are off. You can still set your own dinner.';
   $('focus').textContent=next.photos ? (next.photos.mode==='only'?'Photos only':'Extra photos')+' until '+at(next.photos.until):'Usual rotation';
@@ -128,10 +284,17 @@ async function refresh(images=false, day=menu) {
   busy=true;
   $('todayMenu').disabled=$('tomorrowMenu').disabled=true;
   try {
-    let s=await api('state',{images,menu:day});
+    let s;
+    try {s=await api('state',{images,menu:day});}
+    catch(e) {
+      if(!data?.dates?.includes(day))throw e;
+      // A pinned weekday may have rolled out of the board's local week.
+      day=undefined;s=await api('state',{images:true});
+    }
     if(data && data.today!==s.today && day!==undefined) {
       day=undefined;s=await api('state',{images:true});
-    } else if(!images && s.options.length && s.generation!==data?.generation)
+    } else if(!images && s.options.length && (s.generation!==data?.generation ||
+        s.favoritePick && !s.favoritePick.cover && !s.favoritePick.image && s.favoritePick.key!==data?.favoritePick?.key))
       s=await api('state',{images:true,menu:day});
     menu=day;
     draw(s);
@@ -156,20 +319,21 @@ $('refresh').onclick=()=>{tell('');refresh();};
 async function edit(action, values={}) {
   if(!data || $('editor').open)return;
   if(action==='option' && values.day) {
-    if(![data.today,data.tomorrow].includes(values.day))return tell('Choose today or tomorrow.');
-    if(values.day!==data.menuDate)await refresh(true,values.day===data.today?'today':'tomorrow');
+    if(!data.dates.includes(values.day))return tell('Choose a day this week.');
+    if(values.day!==data.menuDate)await refresh(true,values.day);
     if(!data || data.menuDate!==values.day)return tell('Check the selected menu day.');
   }
   const names={appointment:'Add an appointment',timer:'Start a TV timer',shopping:'Add to shopping list',
     dinner:'Set dinner',option:'Choose dinner',only:'Photos only',more:'More family photos',normal:'Resume usual rotation'};
   if(action==='buzz') { $('buzz').scrollIntoView();return refresh(); }
   if(!Object.hasOwn(names,action)) return tell('Try one family request at a time, or use a quick control.');
-  const chosen=data.options.find(m=>m.number===values.number);
+  const chosen=values.saved || data.options.find(m=>m.number===values.number);
   if(action==='option' && !chosen) return tell('That dinner option is unavailable. Check today’s choices.');
   const date=action==='appointment'||action==='dinner', moreToday=action==='more'&&!values.minutes;
-  const menuLabel=data.menuDate===data.today?'Today':'Tomorrow';
+  const menuLabel=dayName(data.menuDate);
   const closed=action==='option' && data.todayClosed && data.menuDate===data.today;
-  current={action, date:data.menuDate,generation:data.generation,option:values.number,moreToday};
+  const dessert=action==='option' && chosen.dessert===true;
+  current={action,date:data.menuDate,generation:data.generation,option:values.number,saved:values.saved?.key,moreToday,dessert};
   requestId=newId();
   pending=null;
   const visible={title:date||action==='timer'||action==='shopping',sides:action==='dinner',
@@ -177,7 +341,8 @@ async function edit(action, values={}) {
   for(const [field,show] of Object.entries(visible)) {
     const label=$(field+'Label'); label.hidden=!show; label.querySelector('input').disabled=!show;
   }
-  $('preview').textContent=action==='option'?menuLabel+' · Option '+chosen.number:'Review change';
+  $('preview').textContent=action==='option'?menuLabel+(values.saved?' · Saved recipe':' · Option '+chosen.number)+
+    (dessert?' · Dessert':''):'Review change';
   $('heading').textContent=action==='option'?chosen.title:names[action];
   $('sub').textContent=action==='option'?[chosen.sides,chosen.minutes+' min','Serves '+chosen.servings].filter(Boolean).join(' · '):
     moreToday?'Increase photo frequency until midnight.':'';
@@ -187,14 +352,19 @@ async function edit(action, values={}) {
   $('title').value=values.title||(action==='timer'?'Timer':'');
   $('sides').value=values.sides||'';
   $('day').min=data.today; $('day').max=action==='dinner'?data.tomorrow:'';
-  $('day').value=values.day||(action==='dinner'?(data.todayClosed?data.tomorrow:data.menuDate):data.today); $('day').required=date;
+  $('day').value=values.day||(action==='dinner'?(data.todayClosed||data.menuDate!==data.today?data.tomorrow:data.today):data.today); $('day').required=date;
   $('clock').value=values.clock||''; $('clock').required=action==='appointment';
   $('minutes').max=['only','more'].includes(action)?240:1440;
   $('minutes').required=visible.minutes;
   $('minutes').value=values.minutes||({timer:5,appointment:60,only:120,more:120})[action]||'';
   $('issue').textContent='';
+  $('reviewActions').replaceChildren();$('reviewActions').hidden=true;$('mealActions').hidden=false;
+  const hasMain=!!data.meals[data.menuDate], hasDessert=!!data.desserts?.[data.menuDate];
+  const selectionNote=dessert?
+    (hasDessert?'Replace dessert':'Add dessert')+' and email Lisa its recipe. '+(hasMain?'Your main dish stays the same.':'You can choose a main dish later.'):
+    (hasMain?'Replace the main dish':'Set dinner')+' and email Lisa the full recipe.'+(hasDessert?' Your dessert stays the same.':'');
   $('explain').textContent=({appointment:'Board time · '+data.timezone+'. This creates a TV card only.',
-    option:closed?'Today’s dinner window has ended.':menuLabel+' · Confirm to set this meal and queue the recipe email for Lisa.',
+    option:closed?'Today’s dinner window has ended.':menuLabel+' · '+selectionNote,
     dinner:'Replaces dinner for this date. A photo is requested when the kids are home and generation is available.',
     timer:'Runs on Flight Wall.',shopping:'Uses the shared Flight Wall shopping list.',
     only:'The usual rotation returns automatically. Timers stay visible.',
@@ -210,10 +380,12 @@ async function edit(action, values={}) {
   const selection=current;
   $('recipe').textContent='Opening recipe…';
   try {
-    const {option,date,generation}=selection;
-    const recipe=await api('recipe',{option,date,generation});
+    const recipe=await api('recipe',recipeRef(selection));
     if(current!==selection || !$('editor').open)return;
     $('recipe').replaceChildren();
+    const img=photo({...chosen,image:recipe.image||chosen.image});
+    if(img){img.className='dishPhoto';$('recipe').append(img);}
+    if(data.library)showPlanner(selection,recipe);
     showIngredients(selection,recipe);
     const directions=node('ol','');
     for(const text of recipe.steps)directions.append(node('li',text));
@@ -221,8 +393,54 @@ async function edit(action, values={}) {
     $('apply').disabled=closed;
   } catch(e) { if(current===selection)$('recipe').textContent=e.message; }
 }
+function showPlanner(selection,recipe) {
+  const tools=node('div',''), select=node('select',''), note=node('p',''), line=node('div','');
+  tools.className='recipeTools';line.className='schedule';note.className='hint';
+  const dessert=selection.dessert===true;
+  const plans=()=>dessert?(data.library.sweets||{}):data.library.week;
+  note.setAttribute('role','status');select.setAttribute('aria-label',dessert?'Plan dessert for':'Plan dinner for');
+  for(const day of data.dates) {
+    if(day===data.today && data.todayClosed)continue;
+    const option=node('option',dayName(day));
+    option.value=day;option.selected=day===selection.date;
+    select.append(option);
+  }
+  const ref=recipeRef(selection);
+  const star=control('',()=>change('favorite',{...ref,value:!isFavorite(recipe.key)}),'favoriteAction');
+  const pin=control('',()=>{
+    const target=select.value, expected=plans()[target]?.key||null;
+    if(expected===recipe.key)return change('unplan',{saved:expected,date:target});
+    return change('plan',{...ref,target,expected});
+  });
+  function labels() {
+    const old=plans()[select.value];
+    labelStar(star,recipe.key,$('heading').textContent,true);
+    pin.textContent=old?.key===recipe.key?'Remove plan':old?'Replace plan':'Save plan';
+    note.textContent=old?(dessert?'Dessert planned for ':'Planned for ')+dayName(select.value)+' · '+old.title:
+      dessert?'Dessert plans are separate. Choose & email adds dessert to the TV.':'Plans are shared. Only Choose & email sets dinner on the TV.';
+  }
+  async function change(action,args) {
+    star.disabled=pin.disabled=select.disabled=true;
+    try {
+      const result=await api('apply',{action,...args,id:newId(),confirm:true});
+      if(!data||current!==selection)return;
+      updateLibrary(result);labels();
+      if(action==='favorite')note.textContent=args.value?'Saved to shared favorites.':'Removed from shared favorites.';
+      if(action==='plan')note.textContent=(dessert?'Dessert planned for ':'Planned for ')+dayName(args.target)+'. Open that day in the planner to choose it.';
+      if(action==='unplan')note.textContent='Plan removed. Your selections are unchanged.';
+      if(selection.saved && !isFavorite(recipe.key) && !Object.values(plans()).some(row=>row.key===recipe.key)
+          && !Object.values(data.desserts||{}).some(row=>row.key===recipe.key)) {
+        $('editor').close();tell('Removed the last saved copy of this recipe.');
+      }
+    } catch(e){note.textContent=e.message;}
+    finally {star.disabled=pin.disabled=select.disabled=false;}
+  }
+  select.onchange=labels;
+  line.append(select,pin);tools.append(star,line,note);$('recipe').append(tools);
+  labels();
+}
 function showIngredients(selection,recipe) {
-  const {option,date,generation}=selection, menuKey={option,date,generation};
+  const menuKey=recipeRef(selection);
   const panel=node('section',''), note=node('p',''), list=node('ul',''), tools=node('div','');
   panel.className='groceries';note.className='hint';note.setAttribute('role','status');
   const rows=recipe.ingredients.map(text=>{
@@ -230,11 +448,14 @@ function showIngredients(selection,recipe) {
     row.append(node('span',text),control);list.append(row);
     return control;
   });
-  panel.append(node('h3','Ingredients'),tools,note,list);
+  const batch=node('div','');
+  batch.className='batch';
+  panel.append(node('h3','Ingredients'),tools,note,batch,list);
   $('recipe').append(panel);
   const active=()=>current===selection && $('editor').open && panel.isConnected;
   const states={added:'✓ Added',existing:'✓ Already on list',pending:'Adding…',unconfirmed:'Check Alexa'};
   let state=recipe.shopping, timer, revision=0, writing=false;
+  let review=null;
   function button(title,action,index) {
     const el=node('button',title);
     el.type='button';
@@ -247,11 +468,29 @@ function showIngredients(selection,recipe) {
     if(!active())return;
     if(!state) {note.textContent='Shopping controls unavailable. Reopen this recipe to try again.';return;}
     const pending=state.items.includes('pending'), added=state.items.includes('added');
+    const available=rows.map((_,i)=>i).filter(i=>!state.items[i]||state.items[i]==='unavailable');
+    const reviewActions=$('reviewActions');
+    batch.replaceChildren();reviewActions.replaceChildren();
+    if(state.gathered||!state.ready||pending||!available.length)review=null;
+    else if(!review) {
+      batch.append(control('＋ Add recipe to shopping list',()=>{
+        review=new Set(available);render();
+      },'review'));
+    } else {
+      const cancel=control('Cancel',()=>{review=null;render();});
+      const submit=control('Add '+review.size+' to Alexa',()=>{
+        const selected=[...review];review=null;update('ingredients',selected);
+      },'primary');
+      submit.disabled=!review.size;
+      reviewActions.append(cancel,submit);
+      batch.append(node('p','Uncheck anything you already have.'));
+    }
+    reviewActions.hidden=!review;$('mealActions').hidden=!!review;
     panel.classList.toggle('gathered',state.gathered);
     tools.replaceChildren();
     const done=state.items.some(Boolean)?'Everything gathered':'Have everything';
     if(state.gathered)tools.append(node('strong','✓ Everything gathered'),button('Edit checklist','reopen'));
-    else tools.append(node('strong','Alexa shopping list'),button(done,'gathered'));
+    else if(!review)tools.append(node('strong','Alexa shopping list'),button(done,'gathered'));
     const notes=[];
     if(state.items.includes('unconfirmed'))notes.push('Check Alexa for unconfirmed items before adding them by hand.');
     if(!state.gathered && !state.ready)notes.push('Alexa is offline. Keep Flight Wall open on the TV and try again shortly.');
@@ -266,12 +505,23 @@ function showIngredients(selection,recipe) {
       if(status && states[status]) {
         const badge=node('span',states[status]);badge.className=status;
         control.append(badge);
+      } else if(review) {
+        const label=node('label',''), check=node('input','');
+        check.type='checkbox';check.checked=review.has(i);
+        check.setAttribute('aria-label','Include '+recipe.ingredients[i]);
+        check.onchange=()=>{
+          if(check.checked)review.add(i);else review.delete(i);
+          const submit=reviewActions.querySelector('.primary');
+          submit.disabled=!review.size;submit.textContent='Add '+review.size+' to Alexa';
+          label.lastChild.textContent=check.checked?'Add':'Skip';
+        };
+        label.append(check,node('span',check.checked?'Add':'Skip'));control.append(label);
       } else if(!state.gathered && state.ready) {
         control.append(button(status==='unavailable'?'Retry add':'+ Add to shopping list','ingredient',i));
       }
     });
     if(!state.gathered && rows.length>5)list.after(bottom);
-    bottom.hidden=state.gathered;
+    bottom.hidden=state.gathered||!!review;
     bottom.disabled=false;
     bottom.textContent=done;
     if(pending || !state.ready && !state.gathered)timer=setTimeout(()=>update(),pending?3500:15000);
@@ -282,7 +532,8 @@ function showIngredients(selection,recipe) {
     const seq=++revision;
     if(action) {
       writing=true;
-      for(const el of panel.querySelectorAll('button'))el.disabled=true;
+      for(const el of $('reviewActions').querySelectorAll('button'))el.disabled=true;
+      for(const el of panel.querySelectorAll('button,input'))el.disabled=true;
     }
     try {
       const result=action?await api('apply',{action,...menuKey,index,confirm:true,id:newId()}):await api('recipe',menuKey);
@@ -292,6 +543,7 @@ function showIngredients(selection,recipe) {
     } catch(e) {
       if(!active() || seq!==revision)return;
       note.textContent=e.message+' Reopen the recipe to check your list.';
+      $('reviewActions').hidden=true;$('mealActions').hidden=false;
       for(const el of panel.querySelectorAll('button'))el.disabled=true;
     } finally {if(action)writing=false;}
   }
@@ -303,7 +555,7 @@ for(const button of document.querySelectorAll('[data-act]')) button.onclick=()=>
 $('close').onclick=()=>$('editor').close();
 $('confirm').onsubmit=async event=>{
   event.preventDefault();
-  if($('apply').disabled || $('apply').hidden) return;
+  if($('apply').disabled || $('apply').hidden || $('mealActions').hidden) return;
   const {action,option,date,generation,moreToday}=current;
   const title=$('title').value.trim(), minutes=Number($('minutes').value);
   let args={minutes:moreToday||action==='normal'?0:minutes};
@@ -313,7 +565,7 @@ $('confirm').onsubmit=async event=>{
     if($('sides').value.trim()) args.sides=$('sides').value.trim();
     if($('clock').value) args.ready_time=$('clock').value;
   }
-  if(action==='option') args={option,date,generation};
+  if(action==='option') args=recipeRef(current);
   if(action==='timer') args={title,minutes};
   if(action==='shopping') args={title};
   const signature=JSON.stringify(args);

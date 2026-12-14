@@ -23,11 +23,17 @@
 <button data-act="appointment">＋ Appointment</button><button data-act="timer">◷ Timer</button>
 <button data-act="shopping">＋ Shopping item</button><button data-act="dinner">＋ Custom dinner</button>
 </div></section>
-<section><p class="tag">Family table</p><h2>What’s for dinner?</h2>
+<section id="table"><p class="tag">Family table</p><h2>What’s for dinner?</h2>
 <div id="meals"></div>
 <div class="grid dayTabs" role="group" aria-label="Dinner recipes">
 <button id="todayMenu" aria-pressed="false">Today</button><button id="tomorrowMenu" aria-pressed="false">Tomorrow</button></div>
 <p class="hint" id="choices"></p><div class="grid" id="ideas"></div>
+<p class="hint" id="favoriteStatus" role="status"></p>
+<div id="library" hidden>
+<details id="favorites"><summary><span><span aria-hidden="true">★</span> &nbsp;Shared favorites</span><span id="favoriteCount"></span></summary><div id="favoriteRows"></div></details>
+<details id="planner"><summary><span>Weekly dinner planner</span><span id="planCount"></span></summary>
+<p class="hint">Plan a main dish and dessert separately for each day. Choose &amp; email puts that recipe on the TV and sends it to Lisa.</p>
+<div id="weekRows"></div></details></div>
 <button class="wide" data-act="dinner">Set our own dinner</button></section>
 <section><p class="tag">On the TV</p><h2>Family photos</h2><p id="focus"></p>
 <div class="grid"><button data-act="only">Only photos · 2 hr</button><button data-act="more">More photos today</button></div>
@@ -47,5 +53,6 @@
 <label id="clockLabel"><span id="when">Time</span><input id="clock" type="time"></label>
 <label id="minutesLabel">Minutes<input id="minutes" type="number" inputmode="numeric" min="1" max="1440"></label>
 <p id="explain" class="hint"></p><p id="issue" role="alert"></p>
-<div class="row"><button type="button" id="close">Cancel</button><button id="apply" class="primary">Send to TV</button></div></form></dialog>
+<div class="row" id="mealActions"><button type="button" id="close">Cancel</button><button id="apply" class="primary">Send to TV</button></div>
+<div class="row" id="reviewActions" hidden></div></form></dialog>
 </main></body></html>
