@@ -241,9 +241,13 @@ class FlightSceneRenderer:
             gl.glBindBuffer(gl.GL_ARRAY_BUFFER, self.model)
             for state in (gl.GL_VERTEX_ARRAY, gl.GL_NORMAL_ARRAY, gl.GL_COLOR_ARRAY):
                 gl.glEnableClientState(state)
-            gl.glVertexPointer(3, gl.GL_FLOAT, 36, c_void_p(0))
-            gl.glNormalPointer(gl.GL_FLOAT, 36, c_void_p(12))
-            gl.glColorPointer(3, gl.GL_FLOAT, 36, c_void_p(24))
+            # These are byte offsets into the bound interleaved GPU buffer.
+            # The array wrappers try to retain Python-owned client memory
+            # against a GLX context, which SDL's offscreen EGL driver lacks.
+            from OpenGL.raw.GL.VERSION.GL_1_1 import glVertexPointer, glNormalPointer, glColorPointer
+            glVertexPointer(3, gl.GL_FLOAT, 36, c_void_p(0))
+            glNormalPointer(gl.GL_FLOAT, 36, c_void_p(12))
+            glColorPointer(3, gl.GL_FLOAT, 36, c_void_p(24))
             flash = elapsed % 1.23
             for name, indices in self.parts.items():
                 if name in {"gear", "flaps", "landing"} and not gear:
