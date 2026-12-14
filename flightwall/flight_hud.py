@@ -4,6 +4,7 @@ from functools import lru_cache
 from PIL import Image, ImageDraw, ImageFont
 
 from .flight_cockpit import cruise_disk
+from .flight_surface import nearest_field, surface_map
 from .operating_map import _runways, distance_miles
 
 ICE = (228, 245, 255)
@@ -21,7 +22,9 @@ PLACES = (
     ("Bimini", "THE BAHAMAS", -79.30, 25.73, 38),
     ("Emerald Coast", "DESTIN", -86.49, 30.39, 48),
     ("Cape Canaveral", "SPACE COAST", -80.60, 28.46, 45),
-    ("Atlanta", "GEORGIA", -84.39, 33.75, 43),
+    ("Centennial Olympic Park", "ATLANTA", -84.3932, 33.7600, 48),
+    ("Blue Bridge", "GRAND RAPIDS", -85.6762, 42.9654, 48),
+    ("Ravenel Bridge", "CHARLESTON", -79.9197, 32.8037, 48),
     ("San Juan", "PUERTO RICO", -66.11, 18.46, 54),
     ("Miami Beach", "FLORIDA", -80.13, 25.79, 33),
     ("Lake Michigan", "CHICAGO", -87.61, 41.89, 50),
@@ -80,7 +83,7 @@ def _inset(draw, scene, airport, x, y, r, s):
 
 def hud(scene, size, inside, night):
     # Cache the texture for the duration of the shot, not each frame.
-    w = min(2560, max(960, size[0]))
+    w = min(3840, max(960, size[0]))
     h = round(w*size[1]/size[0])
     s = min(w/1440., h/640.)
     def u(v):
@@ -123,11 +126,19 @@ def hud(scene, size, inside, night):
     near = min(("destination","origin"),key=lambda k:distance_miles(here, scene[k+"_lonlat"]))
     local = scene["phase"] == "taxi_out" or (distance_miles(here,scene[near+"_lonlat"]) < 19
              and scene.get("altitude_feet") is not None and scene["altitude_feet"] <= 5000)
+    detail = None
     if local:
+        wide = scene["phase"] == "taxi_out"
+        detail = surface_map(scene,near,u(450 if wide else 358),u(286 if wide else 218))
+    if detail:
+        base.alpha_composite(detail,(right-detail.width,h-u(110)-detail.height))
+    elif local:
         _inset(d,scene,near,right-u(96),h-u(222),u(94),s)
     elif not inside:
         chart = cruise_disk(scene,u(194))
         base.alpha_composite(chart,(right-u(194),h-u(319)))
+    if not detail and nearest_field(scene):
+        text(right,h-u(105),"© OpenStreetMap contributors",13,ICE,"rm")
     # Geographical caption with a little drawn silhouette and range.
     place = _place(here)
     if place and not inside:
@@ -139,6 +150,16 @@ def hud(scene, size, inside, night):
         if name == "Gateway Arch":
             for r in (19,22):
                 d.line([(x+u(r*j/24),y+u(43*(math.cosh(1.5*j/24)-1)/(math.cosh(1.5)-1)-22)) for j in range(-24,25)],fill=AQUA,width=max(1,u(2)))
+        elif name == "Centennial Olympic Park":
+            for j,k in ((-1,0),(0,0),(1,0),(-.5,1),(.5,1)):
+                cx,cy = x+u(14*j), y+u(12*k-5)
+                d.ellipse((cx-u(8),cy-u(8),cx+u(8),cy+u(8)),outline=AQUA,width=max(1,u(2)))
+        elif name in ("Ravenel Bridge","Blue Bridge"):
+            for j in (-12,12):
+                d.line((x+u(j),y-u(15),x+u(j),y+u(16)),fill=AQUA,width=max(1,u(2)))
+                d.line([(x+u(j-12),y+u(7)),(x+u(j),y-u(15)),(x+u(j+12),y+u(7))],
+                       fill=AQUA,width=max(1,u(2)))
+            d.line((x-u(26),y+u(8),x+u(26),y+u(8)),fill=ICE,width=max(1,u(2)))
         elif name == "Las Vegas":
             for j,z in enumerate((12,26,32,21,40,12)):
                 a = x+u(8*j-23)
@@ -153,7 +174,10 @@ def hud(scene, size, inside, night):
     metrics = []
     for name, key, unit in fields:
         val = scene.get(key)
-        metrics.append((name, f"{val:,.0f}"+unit if val is not None else "—"))
+        if key == "altitude_feet" and scene["phase"] == "taxi_out" and val is None:
+            metrics.append(("PHASE", "TAXI OUT"))
+        else:
+            metrics.append((name, f"{val:,.0f}"+unit if val is not None else "--"))
     if scene.get("weather"):
         metrics.append((scene['weather_station']+" METAR",scene['weather'].upper()))
     else:

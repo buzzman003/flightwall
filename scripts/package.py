@@ -45,7 +45,8 @@ def main():
     def private_path(path):
         return (any(part.casefold() in private_dirs for part in path.parts)
                 or path.name.casefold().lstrip(".").startswith(("recipe-add-", "recipe-claim-", "recipe-result-",
-                                                               "recipe-shopping.json", "family-planner.json", "dinner-recent.json"))
+                                                               "recipe-shopping.json", "family-planner.json", "dinner-recent.json",
+                                                               "family-pantry.json", "photo-rotation-cache.json"))
                 or path.name.casefold() in private_files or path.suffix == ".pyc")
 
     def source_filter(entry):

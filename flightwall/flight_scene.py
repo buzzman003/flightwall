@@ -16,6 +16,7 @@ from .aircraft_mesh import aircraft_parts
 from .flight_sky import QUAD, SKY, PLANE_VS, PLANE_FS
 from .flight_hud import hud
 from .flight_cockpit import relief_image
+from .flight_surface import field_texture, nearest_field
 from .operating_map import _runways, distance_miles
 
 # The camera travels in aircraft-local space. Its basis is also used by the
@@ -54,6 +55,25 @@ def _heading(scene):
                       lat-scene["latitude"])
 
 
+def _illustrated_turn(t, taxi, gear, knots):
+    """A single bank and roll-out, centred on the last reported heading.
+
+    Ease the turn rate with a raised cosine. Its integral keeps the horizon
+    travelling in one direction through the right-seat shot. Neither angle
+    is a flight reading. Keep the map and numeric heading on the real fix.
+    """
+    if taxi:
+        return 0., 0.
+    length = 6.2
+    u = max(0., min(1., (t-7.2)/length))
+    bank = math.radians(7. if gear else 14.)
+    speed = max(58., min(315., (knots or (145 if gear else 430))*.51444))
+    rate = 9.81 * math.tan(bank) / speed
+    roll = -math.atan(math.tan(bank) * math.sin(math.pi*u)**2)
+    turn = .5 * length * rate * (u - .5 - math.sin(math.tau*u)/math.tau)
+    return roll, turn
+
+
 def _camera(scene, size, elapsed):
     angle = _heading(scene)
     c, s = math.cos(angle), math.sin(angle)
@@ -73,26 +93,41 @@ def _camera(scene, size, elapsed):
     # A quick dip to black, rather than flying through a solid fuselage.
     fade = min(1., .085+min(abs(t-8.25), abs(t-12.4))/.27)
     orbit = math.radians(-54.-t*18.)
-    elevation = math.radians(8+17*math.sin(t*math.pi/10) if not taxi else 19+10*math.sin(t*math.pi/10))
+    # On the ramp, frame the concourse behind the jet instead of looking
+    # down into the pavement. Keep the camera clear of the ground.
+    elevation = math.radians(8+17*math.sin(t*math.pi/10) if not taxi else 6+4*math.sin(t*math.pi/10))
     span = size[0] / size[1]
+    roll, turn = _illustrated_turn(t, taxi, gear, scene.get("groundspeed_knots"))
+    cr, sr = math.cos(roll), math.sin(roll)
+    plane_x = rotate(cr, sr, 0.)
+    plane_y = rotate(-sr, cr, 0.)
     if inside:
-        eye = rotate(.64, 1.07, -17.)
-        yaw = .14 + .23*math.sin((t-8.25)*.75-1.)
-        forward = _unit(rotate(math.sin(yaw), -.105 if not taxi else -.022, -math.cos(yaw)))
-        scale = .465
+        # The glazing stays fixed in the flight deck. The eye, horizon and
+        # sight line all follow the same bank, without a head-pan animation.
+        def seat(x, y, z):
+            a, b = cr*x-sr*y, sr*x+cr*y
+            return rotate(a*math.cos(turn)-z*math.sin(turn), b, a*math.sin(turn)+z*math.cos(turn))
+
+        eye = seat(.565, 1.07, -17.83)
+        forward = _unit(seat(0., -.125 if not taxi else -.041, -1.))
+        right = seat(1., 0., 0.)
+        scale = .44
     else:
         radius = 61 + 3*math.sin(math.pi*t/5) + (6 if taxi else 0) + 9*math.cos(orbit)**4
         eye = rotate(math.sin(orbit)*radius*math.cos(elevation), radius*math.sin(elevation),
                      -math.cos(orbit)*radius*math.cos(elevation))
         forward = _unit((-eye[0], .6-eye[1], -eye[2]))
+        right = _unit(_cross(forward, (0., 1., 0.)))
         scale = max(.288, .584 / span)
-    right = _unit(_cross(forward, (0., 1., 0.)))
+        if gear:
+            # Leave room for the surface map, including the tail on a
+            # broadside pass. Shift the entire camera, not the model.
+            shift = (.28 if taxi else .205) * scale * span
+            forward = _unit(tuple(v + shift*r for v,r in zip(forward,right)))
+            right = _unit(_cross(forward, (0., 1., 0.)))
     up = _unit(_cross(right, forward))
-    # Small illustrative roll. Never estimate a maneuver from live positions.
-    roll = 0 if taxi else .04*math.sin(elapsed*.36)
     return dict(eye=eye, lookV=forward, rightV=right, upV=up,
-                planeX=rotate(math.cos(roll), math.sin(roll), 0),
-                planeY=rotate(-math.sin(roll), math.cos(roll), 0), planeZ=rotate(0, 0, 1),
+                planeX=plane_x, planeY=plane_y, planeZ=rotate(0, 0, 1),
                 fov=(scale*span, scale), altitude=meters), inside, gear, fade
 
 
@@ -103,7 +138,7 @@ def _runway_vectors(scene, scale):
         return []
     def xy(point):
         return tuple((v-start)/step for v, start, step in zip(point, ll, scale))
-    return [(*xy(a), *xy(b)) for a, b, _ in _runways().get(scene[side], ())[:4]]
+    return [(*xy(a), *xy(b)) for a, b, _ in _runways().get(scene[side], ())[:5]]
 
 
 def _noise():
@@ -154,14 +189,17 @@ class FlightSceneRenderer:
     def __init__(self):
         self.ready = False
         self.tile = self.last_overlay = None
+        self.local_field = self.terminals = None
+        self.bounds = (0., 0., 0., 0.)
         self.parts, self.locations = {}, {}
 
     def _setup(self, gl):
         if gl.glGetIntegerv(gl.GL_DEPTH_BITS) < 16:
             raise RuntimeError("Scene needs a depth buffer")
         self.sky, self.jet = _program(gl, QUAD, SKY), _program(gl, PLANE_VS, PLANE_FS)
-        self.ground, self.noise, self.overlay = (int(gl.glGenTextures(1)) for _ in range(3))
+        self.ground, self.noise, self.overlay, self.airport = (int(gl.glGenTextures(1)) for _ in range(4))
         _upload(gl, self.noise, _noise(), True)
+        _upload(gl, self.airport, Image.new("RGB", (1, 1)))
         self.model = int(gl.glGenBuffers(1))
         gl.glBindBuffer(gl.GL_ARRAY_BUFFER, self.model)
         data = array("f")
@@ -177,7 +215,7 @@ class FlightSceneRenderer:
             self.locations[key] = gl.glGetUniformLocation(program, name)
         loc = self.locations[key]
         if loc >= 0:
-            if name in {"grain", "relief"}:
+            if name in {"grain", "relief", "surface"}:
                 gl.glUniform1i(loc, *values)
             else:
                 getattr(gl, "glUniform%df" % len(values))(loc, *values)
@@ -198,6 +236,17 @@ class FlightSceneRenderer:
         gl.glBindTexture(gl.GL_TEXTURE_2D, self.ground)
         gl.glActiveTexture(gl.GL_TEXTURE1)
         gl.glBindTexture(gl.GL_TEXTURE_2D, self.noise)
+        # Reuse a single detailed local texture. Outside a field perimeter
+        # the shader blends back to the existing regional relief texture.
+        site = nearest_field(scene)
+        gl.glActiveTexture(gl.GL_TEXTURE2)
+        gl.glBindTexture(gl.GL_TEXTURE_2D, self.airport)
+        if site and self.local_field != site:
+            tile = field_texture(site)
+            if tile:
+                image, self.bounds = tile
+                _upload(gl, self.airport, image)
+                self.local_field = site
         gl.glActiveTexture(gl.GL_TEXTURE0)
         camera, inside, gear, fade = _camera(scene, size, elapsed)
         sun = _sun(lat, lon, scene["now"])
@@ -220,16 +269,23 @@ class FlightSceneRenderer:
         camera.update(sun=sun, brightness=(dim*fade,))
         for name in ("eye", "lookV", "rightV", "upV", "fov", "sun", "brightness"):
             self._uniform(gl, self.sky, name, *camera[name])
-        for name, args in dict(center=(lon,lat), degreesM=scale, relief=(0,), grain=(1,),
+        for name, args in dict(center=(lon,lat), degreesM=scale, relief=(0,), grain=(1,), surface=(2,),
+                               bounds=self.bounds if site and self.local_field == site else (0., 0., 0., 0.),
+                               along=tuple(-camera["planeZ"][i] for i in (0,2)),
                                tile=(-130,58,1/70,-1/44) if region else (-180,90,1/360,-1/180),
                                altitude=(camera["altitude"],), second=(elapsed % 3600,),
                                coverage=(density,), rain=(float(rain),), storm=(float(weather == "storm"),),
                                fog=(float(weather == "fog"),), airfield=(float(bool(strips)),),
                                drift=tuple(-camera['planeZ'][i]*travel for i in (0,2))).items():
             self._uniform(gl,self.sky,name,*args)
-        for i in range(4):
+        for i in range(5):
             self._uniform(gl,self.sky,"strip"+str(i),*(strips[i] if i < len(strips) else (0.,)*4))
         _quad(gl)
+        if site and scene["phase"] == "taxi_out" and self.terminals is not False:
+            if self.terminals is None:
+                from .flight_terminal import Terminals
+                self.terminals = Terminals()
+            self.terminals.draw(gl, scene, camera, sun, dim*fade)
         if not inside:
             gl.glEnable(gl.GL_DEPTH_TEST)
             gl.glDepthMask(gl.GL_TRUE)
@@ -249,8 +305,14 @@ class FlightSceneRenderer:
             glNormalPointer(gl.GL_FLOAT, 36, c_void_p(12))
             glColorPointer(3, gl.GL_FLOAT, 36, c_void_p(24))
             flash = elapsed % 1.23
+            # Select one trailing-edge silhouette. Takeoff and taxi use
+            # less extension than the illustrative final approach.
+            flap = ("stowed" if not gear else "flaps" if scene["phase"] == "airborne"
+                    and scene["remaining_miles"] < 14 else "departure")
             for name, indices in self.parts.items():
-                if name in {"gear", "flaps", "landing"} and not gear:
+                if name in {"gear", "landing", "slats"} and not gear:
+                    continue
+                if name in {"stowed", "flaps", "departure"} and name != flap:
                     continue
                 pulse = {"red": 1., "green": 1., "beacon": 5. if flash < .16 else 0.,
                          "strobe": 5. if .55 < flash < .66 or .79 < flash < .89 else -.4,
@@ -266,7 +328,8 @@ class FlightSceneRenderer:
                int(scene['position_age_seconds']//15), scene.get("paused"), scene.get("hold_seconds"),
                size, inside, sun[1] < .04, scene.get('preview'), scene.get("top_reserved_fraction"),
                scene["latitude"], scene["longitude"], scene["heading_degrees"], scene["altitude_feet"],
-               scene["groundspeed_knots"], scene["origin"], scene["destination"], scene["weather_station"])
+               scene["groundspeed_knots"], scene["origin"], scene["destination"], scene["weather_station"],
+               scene.get("gate_origin"), scene.get("gate_destination"))
         if self.last_overlay != key:
             _upload(gl, self.overlay, hud(scene, size, inside, sun[1] < .04))
             self.last_overlay = key

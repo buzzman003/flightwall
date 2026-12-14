@@ -19,10 +19,12 @@ varying vec2 uv;
 uniform vec3 eye, rightV, upV, lookV, sun;
 uniform vec2 fov, center, degreesM;
 uniform vec4 tile;
-uniform sampler2D relief, grain;
+uniform sampler2D relief, grain, surface;
+uniform vec4 bounds;
+uniform vec2 along;
 uniform float altitude, second, brightness, coverage, rain, storm, fog, airfield;
 uniform vec2 drift;
-uniform vec4 strip0, strip1, strip2, strip3;
+uniform vec4 strip0, strip1, strip2, strip3, strip4;
 float n(vec2 p) {
     return texture2D(grain,(p+.5)/256.).x;
 }
@@ -113,18 +115,32 @@ vec3 ground(vec3 ray, float dist, float day, float gold, float shine) {
     vec3 groundLit=mix(vec3(.115,.137,.24),mix(vec3(1.,1.01,1.08),vec3(1.12,.666,.45),gold),day);
     vec3 base=mix(land,sea,water)*groundLit+night*lights*(1.-water);
     base+=vec3(1.,.87,.63)*shine*water*(.35+fine)*day;
+    vec2 fieldUV=(ll-bounds.xy)*bounds.zw;
+    vec2 nearEdge=min(fieldUV,1.-fieldUV);
+    float local=smoothstep(.0,.105,min(nearEdge.x,nearEdge.y));
+    if(local>0.){
+        vec3 realLand=texture2D(surface,fieldUV).rgb;
+        float wet=smoothstep(.03,.2,realLand.b-realLand.r);
+        float pavement=smoothstep(.38,.66,realLand.r)*(1.-wet);
+        vec3 detail=realLand*(.61+fine*.37+tree*.25)*groundLit;
+        detail+=night*pavement*(vec3(.82,.49,.18)*(.09+lamp+roads*.8));
+        detail+=wet*shine*day*vec3(.29,.23,.10);
+        base=mix(base,detail,local);
+    }
     if(airfield>0.){
         float width=dist*.00036;
         base=runway(base,p,strip0,width,night);
         base=runway(base,p,strip1,width,night);
         base=runway(base,p,strip2,width,night);
         base=runway(base,p,strip3,width,night);
+        base=runway(base,p,strip4,width,night);
     }
     if(altitude<6.){
         vec3 concrete=vec3(.34,.35,.36)*(.84+.35*fine)*groundLit;
-        concrete+=vec3(.69,.46,.03)*(1.-smoothstep(.05,.18,abs(p.x)))*.6;
+        vec2 pavement=vec2(dot(p,vec2(along.y,-along.x)),dot(p,along));
+        concrete+=vec3(.69,.46,.03)*(1.-smoothstep(.05,.18,abs(pavement.x)))*.6;
         concrete+=vec3(.06)*(step(.96,fract(p.x*.16))+step(.96,fract(p.y*.16))-.5);
-        vec2 lamps=vec2(abs(p.x)-18.,mod(p.y+15.,30.)-15.);
+        vec2 lamps=vec2(abs(pavement.x)-18.,mod(pavement.y+15.,30.)-15.);
         concrete+=vec3(.025,.43,1.)*exp(-1.26*length(lamps))*1.5;
         base=mix(concrete,base,smoothstep(55.,260.,length(p)));
         base*=.48+.52*smoothstep(3.,21.,length(p-vec2(-3.,4.)));

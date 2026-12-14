@@ -1,4 +1,4 @@
-FLIGHT WALL 0.4.74 — BUZZ IN 3D
+FLIGHT WALL 0.4.75 — AIRPORT VIEWS, FAMILY PHOTOS AND PANTRY
 
 During an operating flight, look immediately after Where’s Buzz? for Buzz
 in 3D. The card needs a matching, recent FlightAware position. It can start
@@ -9,7 +9,11 @@ The plane is an illustrated 737-900. The reported position, time, altitude,
 groundspeed and direction drive the scene where available. The cabin view,
 lights, clouds and aircraft configuration are artistic. A labeled weather
 station refers to a nearby surface observation. The small map switches to
-runways near an airport. Use this display for family viewing only.
+runways near an airport. Atlanta, Grand Rapids, Charleston and Nassau
+have more detailed surface maps. A reported gate can be labeled even
+when its exact stand cannot be mapped. The gold marker follows the fix.
+Only sample previews can trace an example taxi path. The right-seat
+view banks in flight. Use this display for family viewing only.
 
 If the board is black during its scheduled sleep hours, press W on the
 keyboard to wake it for the rest of that night. Exiting Flight Wall or
@@ -64,8 +68,8 @@ Phone controls
 6. Lisa can dismiss her creative idea invitation or review it privately
    in Setup, under Lisa's private space and Helpful connections. A saved
    OpenAI key can be reused. Lisa chooses whether to enable inspiration.
-7. Open a recipe and tap Add recipe to shopping list. Uncheck any
-   ingredients you have, then confirm the count with Add to Alexa. Or tap
+7. Open a recipe and tap Add recipe to shopping list. Start with nothing
+   checked. Check what you need or tap Select all, then Add to Alexa. Or tap
    Add to shopping list beside individual ingredients. This sends each
    selected line, including quantities, to Alexa. Wait for Added or
    Already on list. Check Alexa means the result
@@ -74,6 +78,20 @@ Phone controls
    You can close the browser. Leave Flight Wall running on the TV for the
    list email to Lisa 15 minutes after the last confirmed new ingredient.
    Choose & email still selects dinner and sends the recipe separately.
+8. In What’s on hand? check up to ten items a week. Save a few at a time
+   or request another five when the ten are done. Have and Need update
+   your shared estimates. Check how many ingredients a meal might use
+   from home, then verify the list. Removing an item from Alexa may just
+   mean you changed your mind. Confirm purchases here. Tap We made this
+   in today's recipe and tell Flight Wall if you'd like a leftover idea.
+   Estimates cannot verify food freshness, safety or quantities.
+9. In Family photos open Add photos from this device. Choose up to eight
+   photos and tap Send to TV. The newest 28 device photos stay separate
+   from the 100 album slots. Use ordinary JPEGs if the browser cannot
+   open a photo. Copies lose embedded metadata. Photos can appear up to
+   three times per local day, including in photo-only mode. If all reach
+   their limit, other eligible cards continue until a fresh photo arrives
+   or the date changes.
    The Quick control for a shopping item edits the separate Flight Wall
    list. Recipe shopping needs the optional bridge in docs/ALEXA-SETUP.txt.
 

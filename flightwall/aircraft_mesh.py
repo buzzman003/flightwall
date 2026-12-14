@@ -1,8 +1,9 @@
-"""Original long narrow-body illustration for the flight scene.
+"""Original 737-900ER illustration for the flight scene.
 
 Local metres, right-handed: starboard +X, sky +Y, nose -Z. Each independent
 triangle carries position, normal and sRGB in that order. Bake once per GL
-context. The gear, flaps and light housings are optional draw batches.
+context. Overall dimensions and station positions guided by Boeing
+D6-58325-7, section 2.2.8 (737-900ERW). All panels are original geometry.
 """
 from math import cos, hypot, sin, tau
 
@@ -82,16 +83,40 @@ _BODY = (
     (-18., 1.80, 1.882, 0.), (-17.3, 1.858, 1.955, 0.),
     (-16.35, 1.88, 1.985, 0.), (-12., 1.88, 1.985, 0.),
     (-6., 1.88, 1.985, 0.), (2., 1.88, 1.985, 0.),
-    (8., 1.88, 1.985, 0.), (12., 1.88, 1.985, 0.),
-    (13.65, 1.875, 1.98, .005), (14.9, 1.83, 1.91, .06),
-    (15.8, 1.715, 1.74, .186), (17., 1.48, 1.466, .389),
-    (18., 1.224, 1.17, .586), (19., .93, .858, .789),
-    (20., .604, .556, .959), (20.74, .343, .304, 1.04),
-    (21.05, .224, .207, 1.06),
+    (7., 1.88, 1.985, 0.), (10., 1.88, 1.96, .025),
+    (11.7, 1.85, 1.81, .175), (12.65, 1.79, 1.70, .285),
+    (13.9, 1.624, 1.546, .439), (15., 1.423, 1.353, .632),
+    (16.6, 1.121, 1.091, .894), (18.1, .708, .84, 1.145),
+    (19.47, .354, .584, 1.459), (19.61, .293, .464, 1.585),
 )
 
 
-def _skin(out, sections, offset, color, sides=48, flat=False):
+def _trim(points, distance):
+    """Cut a panel against a paint boundary, retaining smooth normals."""
+    result = []
+    for last, point in zip(points[-1:]+points[:-1], points):
+        u, v = distance(last), distance(point)
+        if u*v < 0:
+            result.append(tuple(k+u/(u-v)*(l-k) for k, l in zip(last, point)))
+        if v >= 0:
+            result.append(point)
+    return result
+
+
+def _belly(out, quad):
+    # A continuous paint edge sweeps up the tailcone. Slice across each
+    # station instead of jumping from one radial band to the next.
+    def waterline(p):
+        return p[1]+.938-.103*max(0., p[2]-10.)
+    for sign, rgb in ((1., _WHITE), (-1., _NAVY)):
+        patch = _trim(quad, lambda p: sign*waterline(p))
+        if len(patch) >= 3:
+            a, *rest = [_vertex(p[:3], _unit(p[3:6]), rgb) for p in patch]
+            for b, c in zip(rest, rest[1:]):
+                out.extend((a, b, c))
+
+
+def _skin(out, sections, offset, color=None, sides=48, flat=False):
     """Smooth elliptical loft along Z. The underwing fans have flat chins."""
     rings = []
     for i, (z, width, height, center) in enumerate(sections):
@@ -112,9 +137,13 @@ def _skin(out, sections, offset, color, sides=48, flat=False):
     for i, (front, back) in enumerate(zip(rings, rings[1:])):
         for j in range(sides):
             k = (j+1) % sides
-            rgb = color(i, sin(tau*(j+.5)/sides))
-            a, b, c, d = (_vertex(*p, rgb) for p in (front[j], front[k], back[k], back[j]))
-            out.extend((a, b, c, a, c, d))
+            panel = (front[j], front[k], back[k], back[j])
+            if color is None:
+                _belly(out, [point+normal for point, normal in panel])
+            else:
+                rgb = color(i)
+                a, b, c, d = (_vertex(*p, rgb) for p in panel)
+                out.extend((a, b, c, a, c, d))
     for ring, direction in ((rings[0], (0, 0, -1)), (rings[-1], (0, 0, 1))):
         _panel(out, _DARK, direction, *(p for p, _ in ring))
 
@@ -186,16 +215,18 @@ def _lettering(out, sign):
 
 def _cabin(out, sign):
     _lettering(out, sign)
-    for j in range(59):
+    for j in range(55):
         z = -15.05+j*.505
-        if min(abs(z-door) for door in (-1.42, -.41, 8.93)) < .48:
+        if min(abs(z-door) for door in (-2.92, -1.91, 9.19)) < .48:
             continue
         _hatch(out, sign, _SILVER, z, .272, .288, .402, .009)
         _hatch(out, sign, _GLASS, z, .272, .242, .35, .019)
         _hatch(out, sign, (.31, .435, .576), z, .37, .176, .069, .029, .032)
-    for z, height, width in ((-16.2, 1.82, .92), (-1.42, 1.08, .71),
-                              (-.41, 1.08, .71), (8.93, 1.63, .79), (15.24, 1.82, .91)):
+    for z, height, width in ((-16.08, 1.82, .92), (-2.92, 1.08, .71),
+                              (-1.91, 1.08, .71), (9.19, 1.63, .79), (13.43, 1.82, .91)):
         mid = .91-height/2
+        if z > 13:
+            mid += .32
         _hatch(out, sign, _STEEL, z, mid, width, height, .012, .146)
         _hatch(out, sign, _WHITE, z, mid, width-.052, height-.06, .032, .118)
         _hatch(out, sign, _GLASS, z, .34, .18, .21, .066, .083)
@@ -221,86 +252,183 @@ def _cabin(out, sign):
 
 
 def _fin(out, sign):
-    # Convex swept fin with triangular scarlet and wine facets.
+    """Separate dorsal fairing, swept vertical stabilizer, hinge and rudder."""
     side = (sign, 0, 0)
-    def tip(z, y):
-        return sign*(.335-.028*y), y, z
-    plan = [(9.1, 1.89), (12.18, 2.62), (17.44, 8.98), (19.27, 8.98),
-            (19.05, 5.66), (20.21, 1.25), (15.1, 1.2)]
-    for a, b in zip(plan, plan[1:]+plan[:1]):
-        _panel(out, _NAVY, side, tip(17.55, 3.21), tip(*a), tip(*b))
-        _panel(out, _BLUE, (0, b[0]-a[0], a[1]-b[1]),
-               tip(*a), tip(*b), (0, b[1], b[0]), (0, a[1], a[0]))
-    def band(color, *points):
-        _panel(out, color, side, *((x+.014*sign, y, z) for x, y, z in
-                                    (tip(z, y) for z, y in points)))
-    band(_SCARLET, (12.18, 2.62), (16.28, 7.59), (19.076, 5.59))
-    band(_RUBY, (12.18, 2.62), (19.076, 5.59), (19.34, 4.57))
-    band(_SCARLET, (12.6, 2.43), (19.37, 4.28), (19.91, 2.51))
-    band(_RUBY, (12.6, 2.43), (19.91, 2.51), (20.08, 1.72))
+    # Waterline, leading edge, trailing edge, half-thickness. The leading
+    # edge rounds into the cap. The rudder's trailing edge has one sweep.
+    rows = ((1.84, 13.15, 18.50, .343), (2.23, 13.44, 18.59, .334),
+            (3.48, 14.38, 18.87, .30), (4.3, 14.99, 19.05, .27),
+            (6.5, 16.64, 19.56, .19), (8.52, 18.15, 20.02, .118),
+            (8.78, 18.39, 20.08, .104), (8.97, 18.68, 20.12, .093),
+            (9.06, 18.99, 20.14, .088), (9.1, 19.34, 20.15, .079))
+
+    def position(row, t, thickness):
+        y, lead, aft, width = row
+        return sign*width*thickness, y, lead+t*(aft-lead)
+
+    # Intersect the two painted ribbons with each individual surface in
+    # side elevation so neither paint nor leading edge cross the rudder gap.
+    marks = (
+        (_SCARLET, ((14.11, 3.10), (17.82, 8.08), (20.08, 6.25))),
+        (_RUBY, ((14.11, 3.10), (20.08, 6.25), (20.08, 4.9))),
+        (_SCARLET, ((13.89, 2.85), (20., 4.51), (20., 2.92))),
+        (_RUBY, ((13.89, 2.85), (20., 2.92), (20., 1.11))))
+    profile = ((0., 0.), (.021, .37), (.067, .70), (.21, .94), (.32, 1.),
+               (.676, .622), (.687, .576), (.697, .617), (.986, .055), (1., .024))
+    for row, nxt in zip(rows, rows[1:]):
+        for i, (a, b) in enumerate(zip(profile, profile[1:])):
+            hinge = i in (5, 6) and row[0] < 8.78
+            skin = [position(row, *a), position(row, *b), position(nxt, *b), position(nxt, *a)]
+            _panel(out, _DARK if hinge else _SILVER if i == 0 else _NAVY, side, *skin)
+            if hinge or row[0] >= 8.52 or i == 0:
+                continue
+            for color, path in marks:
+                patch = skin
+                for (z1, y1), (z2, y2) in zip(path, path[1:]+path[:1]):
+                    def offset(p):
+                        return (p[2]-z1)*(y2-y1) - (p[1]-y1)*(z2-z1)
+                    patch = _trim(patch, offset)
+                if len(patch) >= 3:
+                    _panel(out, color, side, *((x+.014*sign, y, z) for x, y, z in patch))
+        _panel(out, _NAVY, (0, 0, 1), position(row, *profile[-1]), position(nxt, *profile[-1]),
+               position(nxt, 1, 0), position(row, 1, 0))
+    _panel(out, _NAVY, _UP, *(position(rows[-1], *p) for p in profile), position(rows[-1], 1., 0))
+    # Shallow white dorsal extension blends into the upper fuselage.
+    fillet = ((10.38, 1.96, .045), (12., 2.51, .14), (13.98, 3.22, .15),
+              (14.57, 3.43, .23))
+    for (a, b, c), (end, h, w) in zip(fillet, fillet[1:]):
+        _panel(out, _WHITE, side, (sign*c, 1.90, a), (0, b, a),
+               (0, h, end), (sign*w, 1.90, end))
 
 
-def _wing(parts, sign, stabilizer=False):
-    out = parts["body"]
-    # Each station defines x, dihedral height, leading edge, chord and camber.
-    stations = ((.76, .72, 14.25, 4.89, .24), (7.08, 1.47, 17.93, 1.13, .08)) if stabilizer else (
-        (1.15, -1.07, -5.49, 9.07, .51), (4.9, -.86, -3.42, 6.8, .37),
-        (6.8, -.66, -2.36, 5.79, .29), (11.3, -.12, .16, 4.23, .203),
-        (15.24, .37, 2.36, 2.89, .144), (16.78, .604, 3.22, 2.34, .112))
+def _foil(out, a, b, sign, profile):
+    """Loft a closed section. The third field colors the following facet."""
+    def point(row, t, camber, _):
+        x, y, z, chord, thickness = row
+        return sign*x, y+camber*thickness, z+t*chord
+    for p, q in zip(profile, profile[1:]+profile[:1]):
+        _panel(out, p[2], (0, q[0]-p[0], p[1]-q[1]),
+               point(a, *p), point(b, *p), point(b, *q), point(a, *q))
+    for section, normal in ((a, -sign), (b, sign)):
+        _panel(out, _STEEL, (normal, 0, 0), *(point(section, *p) for p in profile))
+
+
+def _tailplane(out, sign):
+    stations = ((.41, .98, 14.90, 3.86, .205), (6.39, 1.924, 19.18, 1.63, .10),
+                (6.76, 1.99, 19.52, 1.4, .09), (7., 2.04, 19.86, 1.14, .083),
+                (7.175, 2.08, 20.3, .75, .07))
+    profile = ((0, 0, _SILVER), (.04, .61, _WHITE), (.31, 1., _WHITE), (.70, .56, _STEEL),
+               (.719, .496, _WHITE), (1., 0, _SILVER), (.719, -.40, _STEEL),
+               (.70, -.413, _SILVER), (.31, -.71, _SILVER), (.04, -.37, _SILVER))
     for a, b in zip(stations, stations[1:]):
-        def at(section, chord, camber):
-            x, y, z, width, height = section
-            return sign*x, y+camber*height, z+chord*width
-        curve = [(0, 0), (.027, .55), (.134, .884), (.148, .91), (.32, 1),
-                 (.646, .671), (.66, .646), (.72, .56), (.735, .54), (.99, .066),
-                 (1, 0), (.732, -.255), (.29, -.59), (.043, -.40), (0, 0)]
-        for i, (p, q) in enumerate(zip(curve, curve[1:])):
-            color = (_STEEL if i in (2, 5, 7, 9) else _SILVER if i in (0, 1, 13)
-                     else (.877, .892, .93) if i in (3, 8) else (.695, .735, .793))
-            _panel(out, color, _UP if i < 10 else _DOWN,
-                   at(a, *p), at(b, *p), at(b, *q), at(a, *q))
-        if not stabilizer and a[0] < 11:
-            left, right = at(a, .84, -.26), at(b, .84, -.26)
-            def flap(p, dist):
-                return p[0], p[1]-.47*dist, p[2]+dist
-            la, rb = flap(left, a[3]*.32), flap(right, b[3]*.32)
-            _panel(parts["flaps"], _SILVER, _UP, left, right, rb, la)
-            # Separate both faces for renderers that disable culling.
-            underside = [(x, y-.063, z) for x, y, z in (left, right, rb, la)]
-            _panel(parts["flaps"], _STEEL, _DOWN, *underside)
-            _panel(parts["flaps"], _STEEL, (0, 0, 1), rb, la, underside[3], underside[2])
-    _panel(out, _STEEL, (sign, 0, 0), *(at(stations[-1], *p) for p in curve[:-1]))
-    if stabilizer:
-        return
-    for x, y, z in ((3.8, -1., 3.2), (6.6, -.76, 3.32), (10.91, -.20, 4.23)):
-        _rod(out, _SILVER, (x*sign, y, z-1.9), (x*sign, y-.12, z+.61), .24, .052)
-    # Winglet curves out of the lifting surface, gently swept and canted.
-    winglet = ((16.7, .59, 3.2, 2.38), (17.16, .77, 3.48, 2.236),
-               (17.45, 1.18, 3.96, 1.94), (17.834, 2.99, 5.19, 1.01),
-               (17.89, 3.22, 5.49, .72))
-    for i, (a, b) in enumerate(zip(winglet, winglet[1:])):
-        for face in (-1, 1):
-            def w(s, t):
-                x, y, z, width = s
-                return sign*(x+.047*face), y, z+width*t
-            _panel(out, _SCARLET if i == 3 else _BLUE, (sign*face, 0, 0),
-                   w(a, 0), w(a, 1), w(b, 1), w(b, 0))
-        _panel(out, _SILVER, (0, 0, -1), w(a, 0), w(b, 0),
-               (w(b, 0)[0]-sign*.094, b[1], b[2]), (w(a, 0)[0]-sign*.094, a[1], a[2]))
-    x = sign*17.04
+        _foil(out, a, b, sign, profile)
+
+
+def _wing(parts, sign):
+    out = parts["body"]
+    # Each section gives span station, dihedral, leading edge, chord and
+    # half-depth. The trailing edge stays straight inboard of the break.
+    stations = ((1.26, -1.13, -4.84, 6.81, .52), (2.14, -1.06, -4.25, 6.22, .475),
+                (4.22, -.88, -2.82, 4.79, .37), (5.64, -.73, -1.90, 3.87, .32),
+                (7.2, -.56, -1.083, 3.50, .26), (9.25, -.305, 0., 3., .226),
+                (11.14, -.07, 1., 2.55, .185), (12.18, .069, 1.55, 2.30, .158),
+                (14.62, .372, 2.84, 1.71, .129), (16.02, .558, 3.58, 1.37, .092),
+                (16.59, .64, 3.88, 1.25, .078))
+    aluminum = (.877, .892, .93)
+    mid = (.695, .735, .793)
+    fixed = ((.15, .84, aluminum), (.32, 1., aluminum), (.538, .828, _STEEL),
+             (.55, .815, mid), (.685, .644, _STEEL), (.699, .60, _DARK),
+             (.7, -.33, mid), (.29, -.59, mid), (.15, -.55, _DARK))
+    nose = ((0, 0, _SILVER), (.032, .56, _SILVER), (.139, .837, _STEEL),
+            (.15, .84, _DARK), (.15, -.55, mid), (.041, -.373, _SILVER))
+    trailing = ((.70, .59, aluminum), (.86, .28, _STEEL), (.87, .266, aluminum),
+                (1., 0, mid), (.7, -.33, _DARK))
+    aileron = ((.704, .48, _STEEL), (.732, .6, _SILVER), (.956, .17, _WHITE),
+               (1., 0, mid), (.704, -.31, _DARK))
+    # Fowler flaps move aft and down, exposing the secondary leaf and the
+    # slot ahead of it. The leading-edge slats travel forward and down.
+    main_flap = ((.709, .023, _SILVER), (.764, .049, aluminum), (.94, -1.024, _STEEL),
+                 (.912, -1.2, mid), (.732, -.44, _DARK))
+    aft_flap = ((.92, -1.346, aluminum), (.96, -1.30, aluminum), (1.076, -2.39, _SILVER),
+                (.969, -1.65, _STEEL), (.924, -1.57, _DARK))
+    departure = ((.705, .298, aluminum), (.764, .337, aluminum), (.939, -.174, _STEEL),
+                 (.953, -.27, aluminum), (1.044, -.586, _SILVER), (.74, -.25, _DARK))
+    slat = ((-.06, -.86, _SILVER), (-.036, -.19, _SILVER), (.067, .59, _SILVER),
+            (.123, .705, _DARK), (.012, -.385, mid), (-.045, -1.11, _SILVER))
+    for a, b in zip(stations, stations[1:]):
+        flapped = 2.14 <= a[0] < 12.18
+        slatted = 5.64 <= a[0] < 16.02
+        _foil(out, a, b, sign, fixed)
+        if flapped:
+            _foil(parts["stowed"], a, b, sign, trailing)
+            _foil(parts["departure"], a, b, sign, departure)
+            _foil(parts["flaps"], a, b, sign, main_flap)
+            _foil(parts["flaps"], a, b, sign, aft_flap)
+        else:
+            _foil(out, a, b, sign, aileron if 12.18 <= a[0] < 16.02 else trailing)
+        if slatted:
+            _foil(parts["stowed"], a, b, sign, nose)
+            _foil(parts["slats"], a, b, sign, slat)
+            for row, offset in ((a, .135), (b, -.135)):
+                x, y, z, chord, h = row
+                p = sign*(x+offset)
+                _rod(parts["slats"], _STEEL, (p, y, z+.17*chord), (p, y-.19*h, z+.03*chord), .035, sides=5)
+        else:
+            _foil(out, a, b, sign, nose)
+        # Panel divisions make the spoiler, slat segments and outer
+        # ailerons readable from the orbit even with oblique lighting.
+        for group, start, end in ((out, .54, .69), (parts["stowed"] if slatted else out, .025, .139),
+                                  (parts["stowed"] if flapped else out, .70, 1.)):
+            def surface(t, delta):
+                x, y, z, chord, h = a
+                v = (.54 + (t-.025)*2.75 if t < .14 else
+                     .83 - (t-.54)*1.26 if t < .7 else .60*(1.-t)/.30)
+                return sign*(x+delta), y+v*h+.014, z+t*chord
+            _panel(group, _STEEL, _UP, surface(start, 0), surface(start, .042),
+                   surface(end, .042), surface(end, 0))
+
+    # Boat-tail fairings under the flap tracks, with a metallic actuator
+    # exposed only when the high-lift assembly is extended.
+    for x, y, z, length in ((3.08, -1.27, 1.94, 1.77), (6.22, -.926, 2.12, 1.59),
+                            (9.07, -.584, 2.89, 1.35), (11.93, -.177, 3.79, 1.23)):
+        pos = sign*x
+        _rod(out, _SILVER, (pos, y, z-length*.84), (pos, y-.07, z-.21), .10, .164)
+        for mode, drop in (("stowed", .066), ("departure", .16), ("flaps", .392)):
+            _rod(parts[mode], _WHITE, (pos, y-.07, z-.21),
+                 (pos, y-drop*length, z+length*.32), .164, .032)
+
+    # Split scimitar winglets. The tip blades sweep aft instead of ending
+    # in a rectangular cap. A thin metallic edge closes both surfaces.
+    upper = ((16.56, .637, 3.86, 1.28), (16.926, .73, 4.16, 1.14),
+             (17.16, .97, 4.45, 1.002), (17.62, 2.41, 5.31, .685),
+             (17.82, 3.036, 5.714, .524), (17.903, 3.237, 6.246, .172),
+             (17.941, 3.225, 6.50, .036))
+    lower = ((17.12, .971, 4.69, .78), (17.40, .55, 5.069, .624),
+             (17.797, -.104, 5.79, .446), (17.913, -.176, 6.30, .041))
+    for blade in (upper, lower):
+        for i, (a, b) in enumerate(zip(blade, blade[1:])):
+            def w(row, t, face):
+                x, y, z, width = row
+                return sign*(x+.031*face*width), y, z+width*t
+            for face in (-1, 1):
+                _panel(out, _SCARLET if i == len(blade)-2 else _NAVY, (sign*face, 0, 0),
+                       w(a, 0, face), w(a, 1, face), w(b, 1, face), w(b, 0, face))
+            for t, color in ((0, _SILVER), (1, _BLUE)):
+                _panel(out, color, (0, 0, 2*t-1), w(a, t, 1), w(b, t, 1), w(b, t, -1), w(a, t, -1))
+    x = sign*16.96
     _rod(parts["red" if sign < 0 else "green"], (1, .077, .07) if sign < 0 else (.08, 1, .37),
-         (x, .73, 3.3), (x, .73, 3.57), .114)
-    _rod(parts["strobe"], _WHITE, (x, .73, 5.44), (x, .73, 5.79), .123)
-    _rod(parts["landing"], (1., .948, .797), (sign*2.63, -.97, -4.80), (sign*2.63, -.97, -4.54), .185)
+         (x, .755, 4.041), (x, .755, 4.26), .096)
+    _rod(parts["strobe"], _WHITE, (x, .755, 5.17), (x, .755, 5.38), .088)
+    _rod(parts["landing"], (1., .948, .797), (sign*2.63, -.97, -4.063), (sign*2.63, -.97, -3.79), .15)
 
 
 def _fan(out, sign):
-    x, y = 5.25*sign, -1.91
+    x, y = 4.67*sign, -1.91
     stations = ((-6.48, .985), (-6.45, 1.028), (-6.31, 1.081), (-5.97, 1.136),
                 (-5.39, 1.143), (-4.22, 1.062), (-4.17, 1.063), (-3.73, 1.007),
                 (-3.10, .863), (-2.97, .81))
     _skin(out, [(z, r, r, y) for z, r in stations], x,
-          lambda i, s: (_SILVER if i < 2 else _STEEL if i in (5, 8) else _BLUE), flat=True)
+          lambda i: (_SILVER if i < 2 else _STEEL if i in (5, 8) else _BLUE), flat=True)
     def hub(z):
         return x, y, z
     _rod(out, _STEEL, hub(-3.17), hub(-2.23), .69, .52, 24)
@@ -326,12 +454,22 @@ def _fan(out, sign):
 
 
 def _undercarriage(out):
-    for x, z, radius in ((-2.94, 1.47, .555), (2.94, 1.47, .555), (0, -15.78, .372)):
+    for x, z, radius in ((-2.86, .21, .555), (2.86, .21, .555), (0, -16.96, .372)):
         y = -3.45+radius
         h = -1.14 if x else -1.84
         _rod(out, _SILVER, (x, h, z), (x, y, z), .14, .096)
         _rod(out, _STEEL, (x, h, z), (x, y+.46, z), .177, .155)
         _rod(out, _STEEL, (x*.60, h-.208, z-.95), (x, y+.27, z), .074)
+        if x:
+            sign = 1 if x > 0 else -1
+            outer = x+sign*.218
+            _panel(out, _SILVER, (sign, 0, 0), (outer, -1.2, z-.36), (outer, -1.2, z+.42),
+                   (outer, -2.26, z+.16), (outer, -2.24, z-.197))
+        else:
+            for sign in (-1, 1):
+                edge = sign*.256
+                _panel(out, _NAVY, (sign, 0, 0), (edge, -1.865, z-.73), (edge, -1.89, z+.25),
+                       (edge, -2.25, z+.21), (edge, -2.19, z-.66))
         _rod(out, _SILVER, (x-radius*.87, y, z), (x+radius*.87, y, z), radius*.18)
         for side in (-1, 1):
             def axle(t):
@@ -344,14 +482,16 @@ def _undercarriage(out):
 
 def aircraft_parts() -> dict[str, list[tuple[float, ...]]]:
     """Build once. Body includes both wings, engines, tail and all cabin trim."""
-    batches = {name: [] for name in ("body", "gear", "flaps", "red", "green",
+    batches = {name: [] for name in ("body", "gear", "stowed", "flaps", "departure", "slats", "red", "green",
                                       "beacon", "strobe", "landing")}
     body = batches["body"]
-    _skin(body, _BODY, 0., lambda i, s: _NAVY if s < -.54 else _WHITE, 72)
+    _skin(body, _BODY, 0., sides=72)
+    _rod(body, _STEEL, (0, 1.56, 19.48), (0, 1.56, 19.68), .294, .249, 24)
+    _rod(body, _BLACK, (0, 1.56, 19.68), (0, 1.56, 19.70), .202, .202, 24)
     for sign in (-1, 1):
         _cabin(body, sign)
         _wing(batches, sign)
-        _wing(batches, sign, True)
+        _tailplane(body, sign)
         _fin(body, sign)
         _fan(body, sign)
         _rod(batches["beacon"], (1, .055, .03), (0, sign*1.95, -2.32),

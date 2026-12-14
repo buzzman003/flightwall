@@ -6,6 +6,7 @@ const newId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)),x=>x.t
 const labels = {queued:'Recipe email queued.',accepted:'Gmail accepted the recipe email.',
   unconfirmed:'Recipe email status unknown.',expired:'Recipe email expired.',unavailable:'Could not queue the recipe email.'};
 let data, current, requestId, pending, capture, busy=false, session=0, menu, receivedAt;
+let pantryDirty=false, extraChecks=0, checkingPantry=false;
 function clearPage() {
   session++;
   data=null;menu=undefined;current=null;
@@ -17,6 +18,8 @@ function clearPage() {
   $('editor').close();
   for(const id of ['route','flightDetails','ideas','meals','focus','zone','weekRows','favoriteRows','favoriteCount','planCount','favoriteStatus']) $(id).replaceChildren();
   $('favorites').open=$('planner').open=false;
+  $('pantry').open=false;$('pantry').hidden=true;pantryDirty=false;extraChecks=0;checkingPantry=false;
+  for(const id of ['menuDate','pantryCount','pantryItems']) $(id).replaceChildren();
   $('heading').textContent=$('sub').textContent=$('preview').textContent='';
   $('words').value='';
   $('who').textContent='Family';
@@ -70,6 +73,10 @@ function dayName(day) {
   if(day===data.today)return 'Today';
   if(day===data.tomorrow)return 'Tomorrow';
   return new Date(day+'T12:00:00Z').toLocaleDateString('en-US',{timeZone:'UTC',weekday:'short',month:'short',day:'numeric'});
+}
+function menuDate(day) {
+  const when=new Date(day+'T12:00:00Z').toLocaleDateString('en-US',{timeZone:'UTC',weekday:'long',month:'short',day:'numeric'});
+  return (day===data.today?'Today · ':day===data.tomorrow?'Tomorrow · ':'')+when;
 }
 function recipeRef(selection) {
   const {option,date,generation,saved}=selection;
@@ -152,6 +159,8 @@ function drawIdeas() {
     const caption=featured?(dessert?'Favorite dessert':'Favorite'):'Option '+meal.number+(dessert?' · Dessert':'');
     card.append(node('small',caption+' · '+meal.minutes+' min'+(selected?' · ✓ Selected':'')),node('span',meal.title));
     if(meal.sides)card.append(node('em',meal.sides));
+    const match=data.pantry?.matches.find(m=>m.key===meal.key);
+    if(match)card.append(node('small',match.hits+' of '+match.total+' likely on hand'));
     card.append(node('b','View recipe →'));
     if(selected)card.classList.add('selected');
     tile.append(card);
@@ -196,12 +205,15 @@ function drawLibrary() {
   for(const date of data.dates) {
     const meal=data.meals[date], dessert=data.desserts?.[date], day=node('div','');
     day.className='planDay';
-    const choose=control(dayName(date),async()=>{
+    const stamp=new Date(date+'T12:00:00Z');
+    const weekday=stamp.toLocaleDateString('en-US',{timeZone:'UTC',weekday:'long'});
+    const choose=control(date===data.today||date===data.tomorrow?dayName(date):weekday,async()=>{
       await refresh(true,date);
-      if(data?.menuDate===date)$('table').scrollIntoView({block:'start'});
+      if(data?.menuDate===date)$('menuDate').scrollIntoView({block:'start'});
     },'pickDay');
     choose.setAttribute('aria-pressed',String(date===data.menuDate));
-    choose.append(node('small',date.slice(5).replace('-','/')));day.append(choose);
+    choose.append(node('small',stamp.toLocaleDateString('en-US',{timeZone:'UTC',month:'short',day:'numeric'})));
+    day.append(choose);
     const content=node('div','');
     function course(selected,planned,sweet) {
       const group=node('div','');
@@ -271,6 +283,9 @@ function draw(next) {
   if(next.favoritePick && !next.favoritePick.image && next.favoritePick.key===previous?.favoritePick?.key)
     next.favoritePick.image=previous.favoritePick.image;
   $('favoriteStatus').textContent='';
+  $('menuDate').textContent=menuDate(next.menuDate);
+  if(next.pantry?.week!==previous?.pantry?.week)extraChecks=0;
+  drawPantry();
   drawIdeas();
   $('choices').textContent=next.options.length?
     dayName(next.menuDate)+' · '+(next.options.some(row=>row.dessert===true)?'3 mains + dessert':
@@ -330,7 +345,7 @@ async function edit(action, values={}) {
   const chosen=values.saved || data.options.find(m=>m.number===values.number);
   if(action==='option' && !chosen) return tell('That dinner option is unavailable. Check today’s choices.');
   const date=action==='appointment'||action==='dinner', moreToday=action==='more'&&!values.minutes;
-  const menuLabel=dayName(data.menuDate);
+  const menuLabel=menuDate(data.menuDate);
   const closed=action==='option' && data.todayClosed && data.menuDate===data.today;
   const dessert=action==='option' && chosen.dessert===true;
   current={action,date:data.menuDate,generation:data.generation,option:values.number,saved:values.saved?.key,moreToday,dessert};
@@ -390,6 +405,7 @@ async function edit(action, values={}) {
     const directions=node('ol','');
     for(const text of recipe.steps)directions.append(node('li',text));
     $('recipe').append(node('h3','Directions'),directions);
+    if(!dessert && selection.date===data.today && data.pantry)showCooked(selection,recipe);
     $('apply').disabled=closed;
   } catch(e) { if(current===selection)$('recipe').textContent=e.message; }
 }
@@ -401,7 +417,7 @@ function showPlanner(selection,recipe) {
   note.setAttribute('role','status');select.setAttribute('aria-label',dessert?'Plan dessert for':'Plan dinner for');
   for(const day of data.dates) {
     if(day===data.today && data.todayClosed)continue;
-    const option=node('option',dayName(day));
+    const option=node('option',menuDate(day));
     option.value=day;option.selected=day===selection.date;
     select.append(option);
   }
@@ -417,7 +433,8 @@ function showPlanner(selection,recipe) {
     labelStar(star,recipe.key,$('heading').textContent,true);
     pin.textContent=old?.key===recipe.key?'Remove plan':old?'Replace plan':'Save plan';
     note.textContent=old?(dessert?'Dessert planned for ':'Planned for ')+dayName(select.value)+' · '+old.title:
-      dessert?'Dessert plans are separate. Choose & email adds dessert to the TV.':'Plans are shared. Only Choose & email sets dinner on the TV.';
+      'Save a shared '+(dessert?'dessert':'dinner')+' plan for '+menuDate(select.value)+'.';
+    if(select.value!==selection.date)note.textContent+=' Choose & email still applies to '+menuDate(selection.date)+'.';
   }
   async function change(action,args) {
     star.disabled=pin.disabled=select.disabled=true;
@@ -426,7 +443,7 @@ function showPlanner(selection,recipe) {
       if(!data||current!==selection)return;
       updateLibrary(result);labels();
       if(action==='favorite')note.textContent=args.value?'Saved to shared favorites.':'Removed from shared favorites.';
-      if(action==='plan')note.textContent=(dessert?'Dessert planned for ':'Planned for ')+dayName(args.target)+'. Open that day in the planner to choose it.';
+      if(action==='plan')note.textContent=(dessert?'Dessert planned for ':'Planned for ')+menuDate(args.target)+'. Open that day in the planner to choose it.';
       if(action==='unplan')note.textContent='Plan removed. Your selections are unchanged.';
       if(selection.saved && !isFavorite(recipe.key) && !Object.values(plans()).some(row=>row.key===recipe.key)
           && !Object.values(data.desserts||{}).some(row=>row.key===recipe.key)) {
@@ -439,13 +456,145 @@ function showPlanner(selection,recipe) {
   line.append(select,pin);tools.append(star,line,note);$('recipe').append(tools);
   labels();
 }
+function drawPantry() {
+  const pantry=data.pantry, root=$('pantryItems');
+  checkingPantry=false;
+  $('pantry').hidden=!pantry;
+  root.replaceChildren();
+  if(!pantry)return;
+  const stock=Object.entries(pantry.items).sort(([a],[b])=>a.localeCompare(b));
+  const likely=stock.filter(([,state])=>['have','skip'].includes(state));
+  const left=Math.max(0,10-pantry.checked);
+  $('pantryCount').textContent=likely.length+' likely · '+(left?left+' to check':'Week done');
+  const intro=node('p','Shared estimates use recipe checks and food names from both shopping lists. Listed items stay off estimates until cleared. Check quantities and freshness yourself.');
+  intro.className='hint';
+  root.append(intro);
+  if(pantry.idea) {
+    const leftovers=node('div','');
+    leftovers.className='leftovers';leftovers.append(node('strong','If you still have leftovers'),node('p',pantry.idea));
+    leftovers.append(control('All gone',async()=>{
+      if(busy)return;
+      busy=true;
+      try {await api('apply',{action:'clear_idea',revision:pantry.revision,confirm:true,id:newId()});}
+      catch(e){tell(e.message);}
+      finally {busy=false;}
+      if(data)await refresh();
+    },'link'));
+    root.append(leftovers);
+  }
+  const matches=node('div','');
+  for(const match of pantry.matches) {
+    const meal=data.options.find(m=>m.key===match.key);
+    const saved=data.library?.favorites.find(m=>m.key===match.key);
+    if(!meal && !saved)continue;
+    const button=control('',()=>edit('option',meal?{number:meal.number}:{saved}),'pantryPick');
+    const names=match.check.slice(0,3).join(', '), count=match.check.length+match.unknown;
+    const check=names?'Check '+names+(count>Math.min(3,match.check.length)?' + '+(count-Math.min(3,match.check.length))+' more':''):
+      count?'Check '+count+' more in the recipe':'Check the recipe for amounts';
+    button.append(node('small',match.hits+' of '+match.total+' likely on hand'),
+      node('strong',(meal||saved).title+' →'),node('span',check));
+    matches.append(button);
+  }
+  if(matches.childElementCount)root.append(node('h4','Closest matches · '+dayName(data.menuDate)),matches);
+  else root.append(node('p','Check a few staples to find matches among the day’s mains and saved favorites.'));
+  const inventory=node('details',''), editList=node('div','');
+  const labels={have:'Have',need:'Need',skip:'Likely',list:'On list · check',removed:'Off list · bought?',used:'Used · check',recheck:'Check again'};
+  inventory.append(node('summary','Review all estimates ('+stock.length+')'));
+  const available=node('p',likely.length?'Likely at home · '+likely.map(([key])=>key).join(', '):'No recent confirmations yet.');
+  root.append(available);
+  if(stock.length)root.append(inventory);
+  root.append(node('h4','Weekly check · '+Math.min(10,pantry.checked)+' of 10'));
+  const hint=node('p',left?'Check a few or all ten. “Need” updates your pantry without adding to Alexa.':'This week’s ten are done. Check five more whenever you want.');
+  hint.className='hint';
+  const list=node('div',''), note=node('p',''), bar=node('div',''), changes=new Map(), controls=new Map();
+  note.className='hint';note.setAttribute('role','status');bar.className='pantryActions';
+  const save=control('Save checks',async()=>{
+    if(!changes.size || busy)return;
+    busy=true;
+    const checked=[...changes];
+    for(const el of root.querySelectorAll('button'))el.disabled=true;
+    try {
+      await api('apply',{action:'pantry',revision:pantry.revision,checks:checked,id:newId(),confirm:true});
+      extraChecks=0;
+      tell(checked.length+' pantry '+(checked.length===1?'item':'items')+' updated for both of you.');
+    } catch(e) {
+      tell(e.message+' Recheck the current estimates.');
+    } finally { busy=false; }
+    if(data)await refresh();
+  },'primary');
+  save.disabled=true;
+  function checkRow(name,parent) {
+    const row=node('div',''),label=node('span',name);
+    if(pantry.items[name])label.append(node('small',labels[pantry.items[name]]));
+    row.className='pantryCheck';row.append(label);
+    for(const present of [true,false]) {
+      const text=present?'Have':'Need';
+      const button=control(text,()=>{
+        if(changes.get(name)===present)changes.delete(name);
+        else if(changes.has(name)||changes.size<10)changes.set(name,present);
+        else {note.textContent='Save these ten checks before adding more.';return;}
+        note.textContent='';
+        for(const [key,btn] of controls.get(name))btn.setAttribute('aria-pressed',String(changes.get(name)===key));
+        save.disabled=!changes.size;
+        checkingPantry=changes.size>0;
+        save.textContent=changes.size?'Save checks ('+changes.size+')':'Save checks';
+      });
+      button.setAttribute('aria-label',text+' · '+name);
+      button.setAttribute('aria-pressed',String(changes.get(name)===present));
+      if(!controls.has(name))controls.set(name,[]);
+      controls.get(name).push([present,button]);
+      row.append(button);
+    }
+    parent.append(row);
+  }
+  for(const [name] of stock)checkRow(name,editList);
+  inventory.append(editList);
+  let count=0;
+  function appendDue() {
+    const end=Math.min(left+extraChecks,pantry.due.length);
+    while(count<end)checkRow(pantry.due[count++],list);
+    more.hidden=count>=pantry.due.length;
+  }
+  const more=control('Next 5',()=>{extraChecks+=5;appendDue();});
+  appendDue();
+  bar.append(more,save);
+  root.append(hint,list,note,bar);
+}
+function showCooked(selection,recipe) {
+  const panel=node('div','');
+  panel.className='cooked';
+  $('recipe').append(panel);
+  if(data.pantry.made.includes(recipe.key)) {
+    panel.textContent='✓ Made today · Pantry updated';
+    return;
+  }
+  const start=control('We made this',()=>{
+    panel.replaceChildren(node('strong','Any leftovers?'),node('p','This flags fresh items to check again. It won’t change your shopping list.'));
+    const buttons=node('div','');
+    buttons.className='grid';
+    buttons.append(control('Yes · suggest a meal',()=>record(true)),control('No leftovers',()=>record(false)));
+    panel.append(buttons,control('Cancel',()=>panel.replaceChildren(start),'link'));
+  },'wide');
+  async function record(leftovers) {
+    for(const el of panel.querySelectorAll('button'))el.disabled=true;
+    try {
+      await api('apply',{action:'made',...recipeRef(selection),leftovers,confirm:true,id:newId()});
+      pantryDirty=true;
+      if(current===selection && $('editor').open)
+        panel.textContent='✓ Made today · Pantry updated.'+(leftovers?' Check What’s on hand for leftover ideas.':'');
+    } catch(e) {panel.replaceChildren(node('p',e.message),start);}
+  }
+  panel.append(start);
+}
 function showIngredients(selection,recipe) {
   const menuKey=recipeRef(selection);
   const panel=node('section',''), note=node('p',''), list=node('ul',''), tools=node('div','');
   panel.className='groceries';note.className='hint';note.setAttribute('role','status');
-  const rows=recipe.ingredients.map(text=>{
+  const rows=recipe.ingredients.map((text,index)=>{
     const row=node('li',''),control=node('div','');
-    row.append(node('span',text),control);list.append(row);
+    const food=node('span',text);
+    if(recipe.likely?.[index]&&!recipe.shopping?.items[index])food.append(node('small','Likely on hand · check'));
+    row.append(food,control);list.append(row);
     return control;
   });
   const batch=node('div','');
@@ -474,7 +623,7 @@ function showIngredients(selection,recipe) {
     if(state.gathered||!state.ready||pending||!available.length)review=null;
     else if(!review) {
       batch.append(control('＋ Add recipe to shopping list',()=>{
-        review=new Set(available);render();
+        review=new Set();render();
       },'review'));
     } else {
       const cancel=control('Cancel',()=>{review=null;render();});
@@ -483,7 +632,10 @@ function showIngredients(selection,recipe) {
       },'primary');
       submit.disabled=!review.size;
       reviewActions.append(cancel,submit);
-      batch.append(node('p','Uncheck anything you already have.'));
+      batch.append(node('p','Check only what you need. Sending treats skipped staples as likely on hand.'),
+        control(review.size===available.length?'Clear selection':'Select all',()=>{
+          review=review.size===available.length?new Set():new Set(available);render();
+        },'review'));
     }
     reviewActions.hidden=!review;$('mealActions').hidden=!!review;
     panel.classList.toggle('gathered',state.gathered);
@@ -492,6 +644,7 @@ function showIngredients(selection,recipe) {
     if(state.gathered)tools.append(node('strong','✓ Everything gathered'),button('Edit checklist','reopen'));
     else if(!review)tools.append(node('strong','Alexa shopping list'),button(done,'gathered'));
     const notes=[];
+    if(state.pantryUnavailable)notes.push('Shopping saved. Pantry estimates could not update.');
     if(state.items.includes('unconfirmed'))notes.push('Check Alexa for unconfirmed items before adding them by hand.');
     if(!state.gathered && !state.ready)notes.push('Alexa is offline. Keep Flight Wall open on the TV and try again shortly.');
     if(state.items.includes('unavailable'))notes.push('An item couldn’t be added. Retry it or check Alexa.');
@@ -501,6 +654,8 @@ function showIngredients(selection,recipe) {
     note.textContent=notes.join(' ');
     rows.forEach((control,i)=>{
       const status=state.items[i];
+      const estimate=control.previousElementSibling.querySelector('small');
+      if(estimate)estimate.hidden=!!status;
       control.replaceChildren();
       if(status && states[status]) {
         const badge=node('span',states[status]);badge.className=status;
@@ -514,6 +669,7 @@ function showIngredients(selection,recipe) {
           const submit=reviewActions.querySelector('.primary');
           submit.disabled=!review.size;submit.textContent='Add '+review.size+' to Alexa';
           label.lastChild.textContent=check.checked?'Add':'Skip';
+          batch.querySelector('button').textContent=review.size===available.length?'Clear selection':'Select all';
         };
         label.append(check,node('span',check.checked?'Add':'Skip'));control.append(label);
       } else if(!state.gathered && state.ready) {
@@ -537,6 +693,7 @@ function showIngredients(selection,recipe) {
     }
     try {
       const result=action?await api('apply',{action,...menuKey,index,confirm:true,id:newId()}):await api('recipe',menuKey);
+      if(action && action!=='reopen')pantryDirty=true;
       if(!active() || seq!==revision)return;
       state=result.shopping;
       render();
@@ -553,6 +710,9 @@ function showIngredients(selection,recipe) {
 }
 for(const button of document.querySelectorAll('[data-act]')) button.onclick=()=>edit(button.dataset.act);
 $('close').onclick=()=>$('editor').close();
+$('editor').addEventListener('close',()=>{
+  if(pantryDirty && data){pantryDirty=false;refresh();}
+});
 $('confirm').onsubmit=async event=>{
   event.preventDefault();
   if($('apply').disabled || $('apply').hidden || $('mealActions').hidden) return;
@@ -583,6 +743,12 @@ $('confirm').onsubmit=async event=>{
 $('understand').onclick=async()=>{
   const text=$('words').value.trim().replace(/\s+/g,' ');
   if(!text) return tell('Type a request or tap the microphone.');
+  const question=text.toLowerCase().replace(/[’']/g,'').replace(/[?!.]+$/,'').replace(/^(hey )?flight ?wall[, ]+/, '');
+  if(/^(?:(?:show|open)(?: me)? (?:our |the )?pantry|what(?:s| is) (?:on hand|in (?:our |the )?(?:pantry|fridge))|what do we (?:currently )?have(?: available| at home| on hand)?|what can we (?:make|cook)(?: with what we have)?)$/.test(question)) {
+    if(!data?.pantry)return tell('Enable dinner ideas to see pantry estimates.');
+    $('pantry').open=true;$('pantry').scrollIntoView({block:'start'});tell('');
+    return;
+  }
   $('understand').disabled=true;tell('Preparing an editable preview…');
   try { const {draft}=await api('interpret',{text});tell('');await edit(draft.action,draft); }
   catch(e) {tell(e.message);}
@@ -640,9 +806,9 @@ async function endVoice(send) {
 }
 $('mic').onclick=()=>capture?endVoice(true):beginVoice();
 document.addEventListener('visibilitychange',()=>{
-  if(document.hidden) endVoice(false);else if(data&&!$('editor').open) refresh();
+  if(document.hidden) endVoice(false);else if(data&&!$('editor').open&&!checkingPantry) refresh();
 });
 window.addEventListener('pagehide',()=>endVoice(false));
-setInterval(()=>{if(!document.hidden && data && !capture && !$('editor').open)refresh();},90000);
+setInterval(()=>{if(!document.hidden && data && !capture && !$('editor').open && !checkingPantry)refresh();},90000);
 setInterval(updateCountdown,60000);
 refresh(true);

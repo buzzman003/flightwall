@@ -1,0 +1,189 @@
+"""Paired phones, shopping and local-only inventory. All data synthetic."""
+from datetime import date, timedelta
+
+import pytest
+
+from flightwall.family_pantry import Pantry, foods
+from test_family_companion import phone, join, change, groceries
+
+DAY = date(2026, 12, 14)
+KEY = "b" * 24
+
+
+def test_only_full_food_names_are_retained(tmp_path):
+    store = Pantry(tmp_path)
+    assert foods(["1/3 cup low-sodium soy sauce", "8 cloves garlic", "1 cup coconut milk",
+                  "1 tbsp garlic powder", "Optional: 1 tsp cumin", "2 chopped onions"]) == {
+                      "soy sauce", "garlic", "coconut milk", "garlic powder", "onions"}
+    store.observe(["2 lb ground beef", "private document", "milk, confidential", "milk chocolate chips"], DAY)
+    assert "private" not in store.path.read_text() and "confidential" not in store.path.read_text()
+    assert set(store.summary(DAY, [])["items"]) == {"ground beef", "milk chocolate chips"}
+    assert store.on_hand(DAY) == ()
+
+
+def test_clearing_an_alexa_list_never_proves_a_purchase(tmp_path):
+    store = Pantry(tmp_path)
+    store.observe(["eggs", "milk"], DAY)
+    store.observe(None, DAY)
+    assert store.summary(DAY, [])["items"] == {"eggs": "list", "milk": "list"}
+    store.observe([], DAY)
+    state = store.summary(DAY, [])
+    assert state["items"] == {"eggs": "removed", "milk": "removed"}
+    assert set(state["due"][:2]) == {"eggs", "milk"}
+    store.verify([["eggs", True], ["milk", False]], state["revision"], DAY)
+    assert store.on_hand(DAY) == ("eggs",)
+    store.observe(["eggs"], DAY)
+    assert not store.on_hand(DAY)
+    # Keep a manual correction, but don't suggest an item while it's listed.
+    store.verify([["eggs", True]], store.summary(DAY, [])["revision"], DAY)
+    store.observe(["eggs"], DAY)
+    assert store.on_hand(DAY) == ()
+    assert store.summary(DAY, [])["items"]["eggs"] == "list"
+    store.observe([], DAY)
+    assert store.on_hand(DAY) == ("eggs",)
+
+
+def test_local_and_alexa_needs_are_independent_and_not_purchases(phone):
+    join(phone)
+    store = phone.router.companion.pantry
+    day = date.fromisoformat(phone("state").value()["today"])
+    store.verify([["eggs", True], ["milk", True]], 0, day)
+    assert phone("apply", change("shopping", title="eggs")).status == 200
+    assert store.on_hand(day) == ("milk",)
+    store.observe(["eggs", "milk"], day)
+    assert store.on_hand(day) == ()
+    store.observe([], day)
+    assert store.summary(day, [])["items"] == {"eggs": "list", "milk": "removed"}
+    phone.runtime._shopping_edit("remove", {"item": "eggs"})
+    assert store.summary(day, [])["items"] == {"eggs": "removed", "milk": "removed"}
+    assert store.on_hand(day) == ()
+
+
+def test_menu_estimates_recheck_on_target_date_without_advancing_weekly_checks(tmp_path):
+    store = Pantry(tmp_path)
+    sunday = DAY - timedelta(days=1)
+    store.verify([["eggs", True], ["salt", True], ["rice", True]], 0, sunday)
+    choices = [(KEY, {"ingredients": ["2 eggs", "1 tsp salt", "2 cups rice"]})]
+    next_week = store.summary(sunday, choices, menu_day=DAY + timedelta(days=2))
+    assert next_week["checked"] == 3 and next_week["week"] == str(DAY - timedelta(days=7))
+    assert next_week["items"]["eggs"] == "have" and next_week["matches"][0]["check"] == ["eggs"]
+    assert store.line_estimates(choices[0][1]["ingredients"], DAY + timedelta(days=2)) == [False, True, True]
+    monday = store.summary(DAY, choices)
+    assert monday["checked"] == 0 and monday["week"] == str(DAY)
+    assert monday["matches"][0]["hits"] == 3
+
+
+def test_recipe_browsing_is_read_only_for_pantry_and_shopping(phone, groceries):
+    exchange, _ = groceries
+    store = phone.router.companion.pantry
+    for day in phone("state").value()["dates"]:
+        state = phone("state", {"menu": day}).value()
+        assert state["menuDate"] == day
+        assert not state["pantry"]["items"] and state["pantry"]["revision"] == 0
+        for row in state["options"]:
+            response = phone("recipe", {"date": day, "option": row["number"], "generation": state["generation"]})
+            assert response.status == 200 and not any(response.value()["likely"])
+    assert not store.path.exists() and not phone.runtime.recipe_shopping.path.exists()
+    assert not list(exchange.glob("recipe-add-*.json"))
+
+
+def test_only_deliberate_review_learns_skips_and_never_claims_optional_items(tmp_path):
+    lines = ["2 lb ground beef", "2 tbsp olive oil", "8 cups cooked rice", "Optional: hot sauce"]
+    store = Pantry(tmp_path)
+    result = {"items": ["pending", None, None, None]}
+    store.shopping(lines, result, DAY, [0])
+    assert store.on_hand(DAY) == ()
+    store.shopping(lines, result, DAY, [0], reviewed=True)
+    assert store.on_hand(DAY) == ("olive oil", "rice")
+    state = store.summary(DAY, [(KEY, {"ingredients": lines})])
+    assert state["matches"] == [{"key": KEY, "hits": 2, "total": 3, "check": ["ground beef"], "unknown": 0}]
+    assert state["items"]["ground beef"] == "list"
+    assert state["items"]["rice"] == "skip"
+
+
+def test_weekly_ten_then_five_recheck_intervals_and_unrelated_phones(tmp_path):
+    store = Pantry(tmp_path)
+    assert store.summary(DAY, [])["checked"] == 0
+    assert not store.path.exists()
+    names = ["milk", "olive oil", "cumin", "salt", "eggs", "onions", "sugar", "garlic", "rice", "honey"]
+    store.verify([[k, True] for k in names], 0, DAY)
+    assert store.on_hand(DAY) == tuple(sorted(names))
+    state = Pantry(tmp_path).summary(DAY, [])
+    assert state["checked"] == 10 and not set(state["due"]).intersection(names)
+    store.verify([[k, False] for k in state["due"][:5]], state["revision"], DAY)
+    assert store.summary(DAY, [])["checked"] == 15
+    with pytest.raises(ValueError):
+        store.verify([["milk", False]], state["revision"], DAY)
+    later = DAY + timedelta(days=7)
+    assert store.summary(later, [])["checked"] == 0
+    assert "milk" not in store.on_hand(later) and "olive oil" in store.on_hand(later)
+    assert not store.on_hand(DAY + timedelta(days=28)) and not store.on_hand(DAY - timedelta(days=1))
+
+
+def test_mark_made_once_and_only_offer_leftovers_with_confirmation(tmp_path):
+    store = Pantry(tmp_path)
+    store.verify([["steak", True], ["cumin", True]], 0, DAY)
+    store.made(KEY, ["2 lb steak", "1 tsp cumin"], DAY, True)
+    state = store.summary(DAY, [])
+    assert state["items"]["steak"] == "used" and store.on_hand(DAY) == ("cumin",)
+    assert "steak" in state["idea"] and state["made"] == [KEY]
+    store.made(KEY, ["steak"], DAY, False)
+    assert store.summary(DAY, []) == state
+    assert store.summary(DAY + timedelta(days=1), [])["idea"]
+    assert not store.summary(DAY + timedelta(days=2), [])["idea"]
+    store.made("c" * 24, ["1 cup chicken"], DAY, False)
+    assert store.summary(DAY, [])["idea"] is None
+
+
+@pytest.mark.parametrize("checks", [[], [["garlic", 1]], [["milk", False], ["milk", True]],
+                                    [["not a food", True]], ["milk"], [["rice", True]] * 11])
+def test_unknown_names_and_invalid_or_stale_checks_cannot_write(phone, checks):
+    join(phone)
+    assert phone("apply", change("pantry", checks=checks, revision=0)).status == 400
+    assert not phone.router.companion.pantry.path.exists()
+
+
+def test_shared_pantry_is_private_and_cannot_write_to_alexa_or_mail(phone, tmp_path):
+    join(phone)
+    pantry = phone("state").value()["pantry"]
+    assert len(pantry["due"]) >= 15 and not pantry["items"]
+    req = change("pantry", checks=[["milk", True], ["eggs", False]], revision=pantry["revision"])
+    assert phone("apply", req, Cookie="").status == 401
+    assert phone("apply", req | {"other": "invalid"}).status == 400
+    assert phone("apply", req).status == 200
+    join(phone, "chris", device="tablet")
+    assert phone("state").value()["pantry"]["items"] == {"milk": "have", "eggs": "need"}
+    assert phone("apply", req).status == 400
+    assert not (tmp_path / "recipe-outbox.json").exists() and not (tmp_path / "recipe-shopping.json").exists()
+    phone.runtime.config.update({"guest_mode": True})
+    assert phone("apply", req).status == 403 and phone("state").status == 403
+
+
+def test_phone_grocery_review_and_cooking_require_current_exact_recipe(phone, groceries):
+    exchange, menu = groceries
+    store = phone.router.companion.pantry
+    assert phone("recipe", menu).value()["ingredients"]
+    assert not store.path.exists()
+    assert phone("apply", change("ingredients", index=[0], **menu)).status == 200
+    state = phone("state").value()["pantry"]
+    assert "skip" in state["items"].values() and "list" in state["items"].values()
+    assert len(list(exchange.glob("recipe-add-*.json"))) == 1
+    assert phone("apply", change("made", leftovers=True, **menu)).status == 400
+    current = phone("state", {"menu": "today"}).value()
+    payload = change("made", date=current["today"], generation=current["generation"], option=2, leftovers=True)
+    assert phone("apply", payload | {"generation": "a"*24}).status == 400
+    assert phone("apply", payload | {"option": 4}).status == 400
+    assert phone("apply", payload).status == 200
+    assert current["options"][1]["key"] in phone("state").value()["pantry"]["made"]
+    assert not phone.runtime.personal.list_items()
+
+
+def test_bad_private_storage_preserves_recipes_and_shopping(phone, groceries):
+    exchange, menu = groceries
+    path = phone.router.companion.pantry.path
+    path.write_text("{")
+    assert phone("state").value()["pantry"] is None
+    assert phone("recipe", menu).status == 200
+    answer = phone("apply", change("ingredient", index=1, **menu)).value()
+    assert answer["shopping"]["items"][1] == "pending" and answer["shopping"]["pantryUnavailable"]
+    assert len(list(exchange.glob("recipe-add-*.json"))) == 1 and path.read_text() == "{"

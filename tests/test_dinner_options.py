@@ -67,6 +67,17 @@ def setup(tmp_path, monkeypatch):
     return feed, config, calls, personal
 
 
+@pytest.mark.parametrize("guest,expected", [(False, ["rice"]), (True, [])])
+def test_meals_only_use_likely_pantry_staples_outside_guest_mode(setup, guest, expected):
+    from flightwall.family_pantry import Pantry
+    feed, config, calls, _ = setup
+    Pantry(feed.data_dir).verify([["rice", True], ["milk", False]], 0, NOW.date())
+    config["guest_mode"] = guest
+    feed.poll(kids(), NOW)
+    prompt = calls.call_args_list[0].args[2]["input"]
+    assert '"likely_ingredients": ' + json.dumps(expected) in prompt
+
+
 def test_ready_has_four_sanitized_images_safe_fields_and_private_recipe_detail(setup):
     feed, config, calls, _ = setup
     result = feed.poll(kids(), NOW)
@@ -83,7 +94,7 @@ def test_ready_has_four_sanitized_images_safe_fields_and_private_recipe_detail(s
     assert feed.voice_context(NOW) == {"dinner_options_date": "2026-11-01", "dinner_options_generation": result["generation"]}
     assert calls.call_count == 2
     text = calls.call_args_list[0].args[2]
-    assert text["model"] == "gpt-5.4-mini-2026-03-17" and text["store"] is False and text["max_output_tokens"] == 6000
+    assert text["model"] == "gpt-6.2-sol" and text["store"] is False and text["max_output_tokens"] == 4400
     assert text["reasoning"] == {"effort": "low"}
     assert text["text"]["format"]["strict"] is True
     assert config["dinner_options_preferences"] in text["input"]

@@ -1,7 +1,9 @@
 """Validate local photo privacy and high-resolution display with fictional images."""
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
+import io
 import json
+import os
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -10,7 +12,8 @@ import pytest
 
 from flightwall import display
 from flightwall.config import ConfigStore, DEFAULTS
-from flightwall.couple_photos import ALWAYS_ON, LocalPhotoDeck, VIEW, eligible
+from flightwall.couple_photos import (ALWAYS_ON, LocalPhotoDeck, VIEW, eligible, MAX_DAILY,
+                                      MAX_PHOTOS, MAX_UPLOAD, save_jpeg)
 from flightwall.render import compose_display_overlays
 
 
@@ -113,6 +116,135 @@ def test_whole_album_rotates_without_a_repeat_and_weekly_order_survives_relaunch
     assert previous_week != new_week
     assert cards(deck, .1, monday)[0] != previous_week[-1]
     assert cards(LocalPhotoDeck(album.parent), 5, monday + timedelta(days=2)) == new_week
+
+
+def test_all_128_slots_rotate_once_before_repeating_across_restarts(album):
+    expected = set()
+    for i in range(1, 129):
+        path = album / f"{i:02}.jpg"
+        Image.new("RGB", (12, 12), (i, 7 * i % 256, 19 * i % 256)).save(path, quality=98)
+        with Image.open(path) as photo:
+            expected.add(photo.getpixel((1, 1)))
+    assert len(expected) == MAX_PHOTOS == 128
+    actual = []
+    for i in range(MAX_PHOTOS + 1):
+        if i in {0, 65}:
+            deck = LocalPhotoDeck(album.parent)
+        assert deck.refresh(i, True, NOW.date())
+        picture = deck.select(True)
+        actual.append(picture.getpixel((1, 1)))
+        assert deck.select(True) is picture
+        deck.select(False)
+    assert set(actual[:MAX_PHOTOS]) == expected
+    assert actual[-1] == actual[0]
+
+
+def test_daily_cap_survives_restart_duplicate_or_replaced_slot_and_resets_locally(album):
+    (album / "100.jpg").write_bytes((album / "01.jpg").read_bytes())
+    (album / "128.jpg").write_bytes(b"broken")
+    for _ in range(MAX_DAILY):
+        deck = LocalPhotoDeck(album.parent)
+        assert deck.refresh(1, True, NOW.date())
+        a = deck.select(True)
+        # A continuous showing, even if held for many frames, counts only once.
+        for tick in range(2, 17):
+            assert deck.refresh(tick, True, NOW.date()) and deck.select(True) is a
+        deck.select(False)
+        b = deck.select(True)
+        assert a.getpixel((1, 1)) != b.getpixel((1, 1))
+        deck.select(False)
+    deck = LocalPhotoDeck(album.parent)
+    deck.refresh(17, True, NOW.date())
+    assert deck.select(True) is None
+    assert not deck.refresh(18, True, NOW.date())
+    journal = (album.parent / "photo-rotation-cache.json").read_text()
+    assert ".jpg" not in journal and [n for _, n in json.loads(journal)["shown"]] == [3, 3]
+    Image.new("RGB", (12, 12), "blue").save(album / "100.jpg")
+    assert deck.refresh(19, True, NOW.date())
+    assert deck.select(True).getpixel((0, 0))[2] > 220
+    deck.select(False)
+    assert deck.refresh(20, True, NOW.date() + timedelta(days=1))
+    assert deck.select(True).getpixel((0, 0))[2] < 100
+
+
+def test_normal_and_featured_modes_share_limits_and_resume_regular_cards(album):
+    deck = LocalPhotoDeck(album.parent)
+    base = [dict(view=v, key=v, duration_seconds=5) for v in ("home", VIEW, "weather")]
+    cursor = display.RotationCursor(base, 0)
+    for i, mode in enumerate(("normal", "more", "only", "only", "only", "only", "only")):
+        tick = 5 * i
+        assert deck.refresh(tick, True, NOW.date())
+        focus = {"mode": mode, "until": (NOW + timedelta(hours=1)).isoformat()}
+        slots = display._featured_photos(base, focus, NOW)
+        if i == 0:
+            cursor.select(slots, 1, 0)
+        current, selected = display._select_rotation_entry(slots, cursor, deck, tick, True, fallback=base)
+        if i < 6:
+            assert selected["view"] == VIEW
+        else:
+            assert selected["view"] == "home"
+            assert [slot["view"] for slot in current] == ["home", "weather"]
+    assert not deck.refresh(40, True, NOW.date())
+
+
+def test_photo_accounting_failure_yields_to_other_cards_without_resetting_limits(album):
+    deck = LocalPhotoDeck(album.parent)
+    assert deck.refresh(0, True, NOW.date())
+    with patch("flightwall.couple_photos.private_json", side_effect=OSError):
+        assert deck.select(True) is None
+        assert not deck.refresh(1, True, NOW.date())
+    journal = album.parent / "photo-rotation-cache.json"
+    journal.write_text('{"day":"2026-01-01","shown":[["invalid",99]]}')
+    assert not LocalPhotoDeck(album.parent).refresh(2, True, NOW.date())
+
+
+def _upload(i=1, kind="JPEG"):
+    photo = Image.new("RGB", (58, 36), (i * 7, 255 - i * 5, 4))
+    exif = Image.Exif()
+    exif[274] = 6
+    exif[270] = "PRIVATE TEST CAPTION"
+    out = io.BytesIO()
+    photo.save(out, kind, exif=exif)
+    return out.getvalue() + b"EXTRA TEST DATA"
+
+
+def test_phone_import_keeps_orientation_sheds_metadata_and_deduplicates_retries(album):
+    assert save_jpeg(album.parent, _upload()) == 101
+    assert save_jpeg(album.parent, _upload()) == 101
+    assert not (album / "102.jpg").exists()
+    target = album / "101.jpg"
+    assert b"PRIVATE" not in target.read_bytes() and b"EXTRA" not in target.read_bytes()
+    if os.name == "posix":
+        assert target.stat().st_mode & 0o077 == 0
+    with Image.open(target) as photo:
+        assert photo.size == (36, 58) and not photo.getexif()
+    for raw in (b"", b"not an image", _upload(kind="PNG"), bytes(MAX_UPLOAD + 1)):
+        with pytest.raises(ValueError):
+            save_jpeg(album.parent, raw)
+    assert not (album / "102.jpg").exists()
+    (album.parent / "config.json").write_text("{}")
+    with pytest.raises(ValueError):
+        save_jpeg(album.parent, _upload(2))
+
+
+def test_phone_upload_fills_28_independent_slots_then_replaces_oldest_phone_copy(album):
+    originals = {p.name: p.read_bytes() for p in album.glob("*.jpg")}
+    for i in range(1, 29):
+        assert save_jpeg(album.parent, _upload(i)) == 100 + i
+    os.utime(album / "112.jpg", (12345678, 12345678))
+    assert save_jpeg(album.parent, _upload(29)) == 112
+    assert all((album / name).read_bytes() == raw for name, raw in originals.items())
+    assert not (album / "129.jpg").exists()
+
+
+def test_phone_upload_refuses_special_slot_or_interrupted_write(album):
+    with patch("flightwall.couple_photos.os.replace", side_effect=OSError):
+        with pytest.raises(OSError):
+            save_jpeg(album.parent, _upload())
+    assert not (album / "101.jpg").exists() and not list(album.glob(".upload-*"))
+    (album / "101.jpg").mkdir()
+    with pytest.raises(OSError):
+        save_jpeg(album.parent, _upload())
 
 
 @pytest.mark.parametrize("fill", [False, True])

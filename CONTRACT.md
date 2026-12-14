@@ -1,3 +1,28 @@
+## 0.4.75 Airport scenery, pantry estimates and private photos
+
+The illustrated flight uses the same visibility and position checks as
+0.4.74. Never add provider requests to fill a graphic. A gate label needs
+a validated provider value and an unambiguous matching feature to place
+a marker. Never snap a position to a gate or draw a guessed path on live
+data. Charts are north up. Retain public attribution on displayed charts.
+Example taxi paths belong only in explicitly synthetic offline previews.
+Keep route sheets, rotation data and any calendar inputs out of releases.
+
+Pairing, role, origin, guest and session checks apply to phone uploads
+and pantry writes. The TV reads private album slots 01-100 and phone slots
+101-128. Rotate the oldest device photo only when the device space fills.
+Keep anonymous display counts on disk through restart, keyed by local day.
+Exclude the cache, pantry and private media from archives and maintenance.
+
+Recipe browsing is read only. A submitted batch can suggest that skipped
+items are at home. Active shopping needs take precedence. Removed entries
+require confirmation and must not silently turn into purchases. Cooking
+and leftovers are explicit choices. Estimates age out for planning only.
+Keep weekly verification and menu dates independent. The existing daily
+OpenAI dinner request may include up to 36 tentative food names outside
+guest mode. Exclude raw shopping lists, household records and quantities.
+Keep the configured monthly limit and all existing generation gates.
+
 ## 0.4.74 Illustrated flight and one-night wake
 
 Only insert Buzz in 3D directly after an eligible Where's Buzz? for an

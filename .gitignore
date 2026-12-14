@@ -16,6 +16,10 @@ remote-oauth.json
 family-devices.json
 family-planner.json
 .family-planner.json*
+family-pantry.json
+.family-pantry.json*
+photo-rotation-cache.json
+.photo-rotation-cache.json*
 companion-usage.json
 camera-activities.json
 camera-count-usage.json

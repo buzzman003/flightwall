@@ -59,45 +59,72 @@ class _Glass:
             self.line(color, stroke, point(t, radius), point(t, radius-length))
 
     def glazing(self):
-        # Fine reflections near the edges leave the view straight ahead clear.
-        self.polygon((166, 205, 232, 9), (195, 70), (716, 50), (335, 681))
-        self.polygon((195, 221, 247, 8), (988, 68), (1094, 59), (592, 654))
-        self.polygon((151, 220, 248, 20), (1833, 0), (1920, 0), (1823, 788), (1560, 843))
-        self.polygon((180, 209, 238, 12), (1650, 762), (1920, 470), (1920, 627))
-        glow = (244, 172, 100, 21) if self.night else (202, 219, 244, 10)
-        self.line(glow, 4, (361, 680), (603, 681), (653, 676))
-        for x in (438, 525, 603):
-            self.disk(glow, x, 719, 14)
-        for x in (933, 1208):
-            self.dial(x, 643, 101, 126, 234, 9, glow, 2)
-        # Compression seals, cladding, and lighter edges of the two mullions.
-        for points in (
-            [(158, 0), (194, 136), (321, 788), (348, 870)],
-            [(1772, 0), (1708, 139), (1512, 752), (1476, 875)],
-        ):
-            for width, color in ((129, (6, 16, 24, 49)), (112, "#080d12"),
-                                 (99, self.edge), (94, self.enamel), (72, self.trim),
-                                 (61, self.edge), (55, self.trim)):
-                self.line(color, width, *points)
-            for (x, y), (u, v) in zip(points, points[1:]):
-                self.line(self.metal, 2, (x+35, y), (u+35, v))
-                self.line("#0c1017", 6, (x-28, y), (u-28, v))
-                for fraction in (.18, .73):
-                    self.bolt(x+(u-x)*fraction, y+(v-y)*fraction)
-        # Recessed windshield header and padded visor trim.
-        rim = [(0, 189), (148, 157), (256, 114), (380, 103), (1504, 101),
-               (1625, 113), (1706, 150), (1784, 149), (1920, 166)]
-        for offset, color in ((39, (9, 19, 29, 48)), (21, "#0b0f14"),
-                              (12, self.edge), (5, self.trim), (-15, self.enamel), (-26, "#0e131a")):
+        # Looking straight ahead from the right seat. The captain's pane
+        # is foreshortened on the left. The sliding side light and handgrip
+        # sit beyond the starboard pillar. Keep the central sightline clear.
+        self.polygon((160, 192, 221, 9), (0, 124), (399, 47), (541, 817), (0, 801))
+        self.polygon((129, 180, 223, 27), (1551, 0), (1920, 0), (1920, 791), (1370, 830))
+        self.polygon((183, 210, 240, 13), (497, 70), (1042, 56), (669, 575))
+        self.polygon((173, 215, 243, 9), (1168, 84), (1250, 94), (879, 645))
+        self.polygon((180, 209, 238, 19), (1500, 801), (1920, 392), (1920, 590))
+        glow = (244, 172, 100, 20) if self.night else (202, 219, 244, 10)
+        for x in (774, 847, 988):
+            self.disk(glow, x, 709, 14)
+        for x in (862, 1195):
+            self.dial(x, 588, 97, 126, 234, 9, glow, 2)
+
+        # The two front windshield seals follow a shallow V. The outside
+        # frame opens into a narrower side window with a recessed channel.
+        for x, y, a, b, cap, base in ((398, 73, 523, 830, 58, 48),
+                                      (1530, 116, 1408, 811, 82, 59)):
+            for inset, color in ((-20, (10, 19, 31, 50)), (-6, "#080c10"), (0, self.metal),
+                                 (5, self.enamel), (15, self.trim), (25, self.edge),
+                                 (30, self.trim)):
+                p, q = cap-inset, base-inset
+                self.polygon(color, (x-p,y), (x+p,y), (a+q,b), (a-q,b))
+            for f in (.114, .28, .72, .93):
+                self.bolt(x+(a-x)*f, y+(b-y)*f)
+            self.line("#090e15", 7, (x-cap+21, y), (a-base+18, b))
+            self.line(self.metal, 3, (x+cap-14, y), (a+base-14, b))
+        # Window release handle and slide rail on the starboard pane.
+        self.line("#080f18", 31, (1540, 364), (1571, 382), (1531, 629), (1497, 637))
+        self.line(self.edge, 21, (1540, 362), (1568, 379), (1528, 625), (1497, 634))
+        self.line(self.enamel, 15, (1563, 415), (1536, 589))
+        for x, y in ((1534, 365), (1487, 636)):
+            self.disk(self.enamel, x, y, 22)
+            self.disk(self.edge, x, y, 16)
+            self.bolt(x, y)
+        self.polygon("#0e131b", (1465, 792), (1920, 584), (1920, 1080), (1439, 1080))
+        for offset, color, width in ((0, self.edge, 6), (9, self.trim, 12), (16, self.metal, 3)):
+            self.line(color, width, (1465, 792+offset), (1920, 584+offset))
+
+        # Recessed brow, cladding, visor rails and centre post compass hood.
+        rim = [(0, 165), (304, 91), (383, 88), (478, 87), (1308, 118),
+               (1452, 134), (1514, 181), (1656, 177), (1920, 213)]
+        for offset, color in ((32, (9, 19, 29, 48)), (17, "#090e14"),
+                              (8, self.edge), (2, self.trim), (-22, self.enamel), (-29, "#0e131a")):
             self.polygon(color, (0, 0), *((x, y+offset) for x, y in rim), (1920, 0))
-        self.line(self.edge, 4, (277, 83), (498, 73), (1546, 71), (1627, 84))
-        for x in (333, 596, 945, 1294, 1557):
-            self.bolt(x, 94)
-        for x in (494, 1219):
-            self.box("#070b12", x, 57, 178, 27, 8)
-            self.box(self.trim, x+8, 58, 162, 15, 5)
+        self.line(self.edge, 5, (590, 59), (1428, 89), (1584, 138), (1920, 174))
+        for x in (625, 893, 1193, 1427):
+            self.bolt(x, 74+(x-590)*.036)
+        for x in (661, 1146):
+            y = 39+(x-590)*.036
+            self.box("#070b12", x, y, 184, 22, 8)
+            self.box(self.trim, x+8, y+2, 168, 12, 5)
             for u in (x+19, x+159):
-                self.bolt(u, 66)
+                self.bolt(u, y+8)
+        self.polygon(self.enamel, (222, 0), (502, 0), (486, 148), (404, 185), (321, 181))
+        self.box("#050911", 290, 127, 180, 129, 17)
+        self.box(self.trim, 295, 131, 170, 116, 14)
+        self.box(self.enamel, 306, 142, 148, 96, 10)
+        self.box("#080c15", 319, 155, 122, 71, 8)
+        for i in range(-6, 7):
+            x = 380+i*9.
+            self.line(self.letter, 2, (x, 182), (x, 191+(10 if i%3 == 0 else 0)))
+        self.line("#d9553a", 3, (380, 160), (380, 221))
+        for x in (303, 457):
+            self.bolt(x, 143)
+            self.bolt(x, 233)
 
     def wiper(self):
         # Park the right wiper along the sill. The blade, articulated arms

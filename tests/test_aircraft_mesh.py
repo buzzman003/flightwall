@@ -5,6 +5,7 @@ import pytest
 
 from flightwall.aircraft_mesh import aircraft_parts
 from flightwall.flight_cockpit import cockpit, cruise_disk
+from flightwall.flight_scene import _camera
 
 
 @pytest.fixture(scope="module")
@@ -13,7 +14,8 @@ def parts():
 
 
 def test_aircraft_batches_have_well_formed_front_faces(parts):
-    assert set(parts) == {"body", "gear", "flaps", "red", "green", "beacon", "strobe", "landing"}
+    assert set(parts) == {"body", "gear", "flaps", "slats", "stowed", "departure", "red", "green",
+                          "beacon", "strobe", "landing"}
     assert sum(map(len, parts.values())) <= 300_000
     for vertices in parts.values():
         assert vertices and len(vertices) % 3 == 0
@@ -44,6 +46,49 @@ def test_scene_orientation_and_wheel_contact(parts):
     assert any(z < -14 for x, z in wheels)
     assert any(x < -2 and z > 0 for x, z in wheels)
     assert any(x > 2 and z > 0 for x, z in wheels)
+
+
+def test_900er_stations_rudder_sweep_and_wing_controls(parts):
+    # Public 737-900ERW general dimensions, Boeing D6-58325-7, fig 2.2.8.
+    airframe = parts["body"]
+    assert max(v[1] for v in airframe) + 3.45 == pytest.approx(12.55)
+    wheel_points = [v[:3] for v in parts["gear"] if abs(v[1] + 3.45) < .001]
+    assert max(v[2] for v in wheel_points)-min(v[2] for v in wheel_points) == pytest.approx(17.17)
+    tail = [v[:3] for v in airframe if v[1] >= 2.23 and abs(v[0]) < .5 and v[2] >= 13]
+    rows = sorted({y for x, y, z in tail if abs(x) < 1e-6 and z > 18.5})
+    assert len(rows) >= 7
+    aft = [max(z for x, h, z in tail if h == y) for y in rows]
+    assert aft == sorted(aft)
+    assert min(v[2] for v in tail if v[1] == 9.1) > 19
+    for sign in (-1, 1):
+        slats = [v for v in parts["slats"] if v[0]*sign > 0]
+        assert min(abs(v[0]) for v in slats) > 5
+        assert max(abs(v[0]) for v in slats) > 16
+        flap = [v for v in parts["flaps"] if v[0]*sign > 0]
+        assert max(abs(v[0]) for v in flap) < 12.5  # leaves the outboard aileron clear
+        assert min(v[1] for v in flap) < min(v[1] for v in parts["departure"])
+        tip = [v[1] for v in airframe if v[0]*sign > 17.85]
+        assert min(tip) < 0 < 3 < max(tip)  # split scimitar
+
+
+def test_right_seat_banks_with_the_aircraft_and_taxi_stays_level():
+    flight = {"heading_degrees": 0, "phase": "airborne", "altitude_feet": 34000,
+              "groundspeed_knots": 450, "remaining_miles": 100}
+    def shot(seconds, phase="airborne"):
+        axes, inside, _, _ = _camera(flight | {"phase": phase}, (1920, 975), seconds)
+        assert inside
+        for name in ("rightV", "upV", "lookV"):
+            assert math.hypot(*axes[name]) == pytest.approx(1.)
+        assert sum(i*j for i, j in zip(axes["rightV"], axes["lookV"])) == pytest.approx(0.)
+        return axes["rightV"]
+
+    entry, bank, exit_ = (shot(t) for t in (8.3, 10.3, 12.3))
+    assert bank[1] == pytest.approx(-math.sin(math.radians(14)))
+    assert bank[1] < entry[1] < 0
+    assert entry[1] == pytest.approx(exit_[1])
+    assert -.04 < entry[2] < bank[2] < exit_[2] < .04
+    assert shot(10.3, "taxi_out") == pytest.approx((1., 0., 0.))
+    assert shot(30.3) == pytest.approx(bank)
 
 
 @pytest.mark.parametrize("size", [(512, 256), (1280, 720), (1920, 1080)])

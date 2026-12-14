@@ -39,6 +39,14 @@ def sample(*, taxi=False, wx="-TSRA"):
             "trip_weather": {"airports": [airport], "source": "AviationWeather.gov", "status": "partial"}}
 
 
+def test_gate_labels_are_short_provider_values_only():
+    state = sample(taxi=True)
+    state["operating_status"].update(gate_origin=" b18 ", gate_destination="not a gate!")
+    scene = flight_scene(state, NOW)
+    assert scene["gate_origin"] == "B18" and "gate_destination" not in scene
+    assert "gate_origin" not in flight_scene(sample(taxi=True), NOW)
+
+
 def test_scene_uses_exact_fix_and_no_private_records_or_extrapolation():
     state = sample()
     state.update(live={"latitude": 47}, presence={"chris": {"name": "private-phone"}})

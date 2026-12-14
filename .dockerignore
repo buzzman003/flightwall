@@ -33,6 +33,10 @@ personal-dinner-details.json
 family-agenda.json
 family-planner.json
 .family-planner.json*
+family-pantry.json
+.family-pantry.json*
+photo-rotation-cache.json
+.photo-rotation-cache.json*
 recipe-shopping.json
 echo-timer-import
 visit-activity.json

@@ -1,3 +1,26 @@
+0.4.75 AIRPORT SCENES, PANTRY AND THE PRIVATE ALBUM
+
+Windows OpenGL samples use artificial position, time, weather and gate
+data. Check the exterior tail, mapped terminals, gate ambiguity, the five
+Atlanta runways and a banked right-seat view. Confirm samples alone draw a
+taxi example. Field tiles are shaded artwork using public map geometry.
+Building heights, cabin details, flight controls and visibility are artistic.
+Only taxi-out and airborne fixes qualify. No arrival taxi or clearance feed.
+On a Radeon Vega 11 the offscreen sky shader alone took about 7-9 ms at
+1920x975 and 25 ms at 3840x1949. This excludes the plane, terminal, overlay,
+TV sync and normal board work. Neither live 4K HDMI nor a real in-flight
+pass was tested. Leave existing display timing and cooling settings intact.
+
+Test the paired Companion with synthetic photos, invalid data, guest mode
+and expired sessions. Verify summaries exclude photo bytes and names.
+Check the daily exposure budget across restarts, replacement and midnight.
+Verify unchecked ingredients, individual and bulk adds, requested versus
+removed groceries, independent lists, weekly checks, future dates and
+explicit cooking. A small GPT-6.2 Sol Responses test verified model access.
+Tests use mocks for full recipes, shopping writes and delivery. No purchase
+or email is needed to test. Physical client photo uploads remain a field
+check. Pantry verification lives inside Companion, with no push messages.
+
 0.4.74 BUZZ IN 3D AND ONE-NIGHT WAKE
 
 Use synthetic positions and verify exterior, cockpit and airport views,

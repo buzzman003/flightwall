@@ -9,7 +9,7 @@ import math
 
 from .buzz_board import buzz_summary
 from .card_preferences import card_enabled
-from .flight_alerts import stamp
+from .flight_alerts import provider_gate, stamp
 from .household_policy import _operating_map_available
 from .operating_map import distance_miles, route_endpoints
 from .trip_weather import CACHE_MAX_AGE, MAX_TRIP_AIRPORTS, METAR_MAX_AGE, _decode_token, _references
@@ -119,6 +119,10 @@ def flight_scene(state, now, config=None):
             "groundspeed_knots": _number(live.get("groundspeed"), 0, 2000),
             "weather": None, "weather_station": None,
         }
+        for key in ("gate_origin", "gate_destination"):
+            gate = provider_gate(provider.get(key))
+            if gate:
+                scene[key] = gate
     except (TypeError, KeyError, AttributeError, ValueError, OverflowError):
         return None
     try:

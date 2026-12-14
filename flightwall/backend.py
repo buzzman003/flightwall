@@ -634,7 +634,21 @@ class Runtime:
 
     def _shopping_edit(self, operation, payload):
         result = getattr(self.shopping_list, operation)(payload)
+        if result.get("changed"):
+            self._sample_local_pantry()
         return {"changed": result.get("changed", False), **self.get_shopping_list()}
+
+    def _sample_local_pantry(self):
+        from .family_pantry import Pantry
+        try:
+            config = self.config.get()
+            if (config.get("demo") is False and config.get("guest_mode") is False
+                    and config.get("dinner_options_enabled") is True):
+                items = self.shopping_list.snapshot()["items"]
+                Pantry(self.data_dir).observe((row["name"] for row in items),
+                                              datetime.now(ZoneInfo(config["timezone"])).date(), local=True)
+        except (OSError, ValueError, TypeError, KeyError, OverflowError, RecursionError):
+            pass  # Never retry an already committed shopping edit for an estimate.
 
     def clear_shopping_list(self, payload):
         return self._shopping_edit("clear", {"confirmation": payload.get("confirmed"),
@@ -999,12 +1013,27 @@ class Runtime:
             self.stop_event.wait(60)
 
     def _run_recipe_mail(self):
+        from .family_pantry import Pantry
+        from .echo_shopping import read_shopping_items
+        pantry = Pantry(self.data_dir)
+        next_sample = 0
         while not self.stop_event.is_set():
             for mail in (self.recipe_shopping, self.recipe_mail, self.shopping_mail):
                 try:
                     mail.poll()
                 except Exception:
                     pass  # Never log addresses, credentials, or SMTP bodies.
+            if time.monotonic() >= next_sample:
+                next_sample = time.monotonic() + 30
+                if self.shopping_list.path.exists():
+                    self._sample_local_pantry()
+                try:
+                    config = self.config.get()
+                    if self._shopping_mail_enabled() and config.get("dinner_options_enabled") is True:
+                        pantry.observe(read_shopping_items(self.data_dir),
+                                       datetime.now(ZoneInfo(config["timezone"])).date())
+                except (OSError, ValueError, TypeError, KeyError, OverflowError, RecursionError):
+                    pass  # A broken or unavailable list must never hold up recipe mail.
             self.stop_event.wait(5)
 
     def _run_camera_group_count(self):

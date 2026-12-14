@@ -1,19 +1,33 @@
 """Native-display-only photos from a fixed, private local directory."""
 from __future__ import annotations
 
+from datetime import date
+import hashlib
 import io
 import json
 import os
 from pathlib import Path
 import random
+import re
 import stat
+import tempfile
+import threading
 
 from PIL import Image, ImageOps
+from .config import private_json
 
 VIEW = "couple_photos"
 FOLDER = "couple-photos"
 ALWAYS_ON = "couple_photos_always_on"
-MAX_PHOTOS = 24
+ALBUM_SLOTS = 100
+MAX_PHOTOS = 128
+MAX_DAILY = 3
+MAX_UPLOAD = 12 * 1024 * 1024
+MAX_UPLOAD_PIXELS = 24_000_000
+_JOURNAL = "photo-rotation-cache.json"
+_JOURNAL_LIMIT = 256 * 1024
+_MAX_RECORDS = 1024
+_UPLOAD_LOCK = threading.Lock()
 MAX_BYTES = 4 * 1024 * 1024
 MAX_DIMENSION = 3840
 MAX_PIXELS = 3840 * 2160
@@ -68,11 +82,8 @@ def _read_file(path, identity, limit):
         return raw if len(raw) == identity[3] and _identity(os.fstat(stream.fileno())) == identity else None
 
 
-def _decode(path, identity):
+def _decode(raw):
     try:
-        raw = _read_file(path, identity, MAX_BYTES)
-        if raw is None:
-            return None
         with Image.open(io.BytesIO(raw)) as source:
             if (source.format != "JPEG" or max(source.size) > MAX_DIMENSION
                     or source.width * source.height > MAX_PIXELS):
@@ -84,8 +95,91 @@ def _decode(path, identity):
         return None
 
 
+def _album(data_dir, presence_eligible):
+    """Only read or add to an existing household album that was enabled locally."""
+    settings = data_dir / "config.json"
+    identity = _file_identity(settings, 256 * 1024)
+    if identity is None:
+        return None
+    try:
+        config = json.loads(_read_file(settings, identity, 256 * 1024))
+        if (not isinstance(config, dict) or config.get("couple_photos_enabled") is not True
+                or (not presence_eligible and config.get(ALWAYS_ON) is not True)):
+            return None
+        directory = data_dir / FOLDER
+        return directory if stat.S_ISDIR(directory.lstat().st_mode) else None
+    except (OSError, ValueError, TypeError, RecursionError):
+        return None
+
+
+def _prepared_jpeg(raw):
+    """Bake orientation and strip all EXIF, location, comments, profiles and appended data."""
+    if not isinstance(raw, bytes) or not 0 < len(raw) <= MAX_UPLOAD:
+        raise ValueError("Choose a JPEG up to 12 MiB.")
+    try:
+        with Image.open(io.BytesIO(raw), formats=("JPEG",)) as source:
+            if source.width * source.height > MAX_UPLOAD_PIXELS or max(source.size) > 10000:
+                raise ValueError("Photo is too large.")
+            bounds = (3840, 2160) if source.width >= source.height else (2160, 3840)
+            source.thumbnail(bounds, Image.Resampling.LANCZOS)
+            image = ImageOps.exif_transpose(source).convert("RGB")
+            image.info.clear()
+        for quality in (91, 82, 70, 58):
+            output = io.BytesIO()
+            image.save(output, "JPEG", quality=quality)
+            if output.tell() <= MAX_BYTES:
+                return output.getvalue()
+    except (OSError, TypeError, SyntaxError, ValueError, IndexError, Image.DecompressionBombError):
+        pass
+    raise ValueError("Choose a smaller, valid JPEG.")
+
+
+def save_jpeg(data_dir, raw_jpeg_bytes):
+    """Add an authenticated Companion upload. The weekly selection never owns these 28 slots."""
+    with _UPLOAD_LOCK:
+        folder = _album(Path(data_dir), True)
+        if folder is None:
+            raise ValueError("The shared album is unavailable.")
+        data = _prepared_jpeg(raw_jpeg_bytes)
+        # The same lock inode follows the weekly import through its directory exchange.
+        flags = os.O_CREAT | os.O_WRONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+        lock = folder / ".photo-refresh.lock"
+        with os.fdopen(os.open(lock, flags, 0o600), "wb") as handle:
+            if os.name == "posix":
+                import fcntl
+                fcntl.flock(handle, fcntl.LOCK_EX)
+            opened = os.fstat(handle.fileno())
+            if (not stat.S_ISREG(opened.st_mode) or _identity(opened) != _identity(lock.lstat())
+                    or _album(Path(data_dir), True) != folder):
+                raise OSError("Private album unavailable.")
+            candidates = []
+            for slot in range(ALBUM_SLOTS + 1, MAX_PHOTOS + 1):
+                target = folder / f"{slot:02d}.jpg"
+                try:
+                    current = target.lstat()
+                except FileNotFoundError:
+                    candidates.append((False, 0, slot))
+                    continue
+                if not stat.S_ISREG(current.st_mode):
+                    raise OSError("Invalid phone photo slot.")
+                if current.st_size == len(data) and _read_file(target, _identity(current), MAX_BYTES) == data:
+                    return slot  # A retried request must never evict another memory.
+                candidates.append((True, current.st_mtime_ns, slot))
+            slot = min(candidates)[-1]
+            fd, tmp = tempfile.mkstemp(prefix=".upload-", dir=folder)
+            try:
+                with os.fdopen(fd, "wb") as stream:
+                    stream.write(data)
+                    stream.flush()
+                    os.fsync(stream.fileno())
+                os.replace(tmp, folder / f"{slot:02d}.jpg")
+            finally:
+                Path(tmp).unlink(missing_ok=True)
+            return slot
+
+
 class LocalPhotoDeck:
-    """Rotate through the whole private album with a stable weekly shuffle."""
+    """One local-day exposure limit across normal, more and photos-only modes."""
 
     def __init__(self, data_dir):
         self.data_dir = Path(data_dir) if isinstance(data_dir, (str, os.PathLike)) else None
@@ -95,26 +189,17 @@ class LocalPhotoDeck:
         self._order = ()
         self._invalid = set()
         self._week = 0
-        self._recent = []
+        self._day = None
+        self._history = {}
+        self._hashes = {}
+        self._journal_ok = False
         self._file = self._picture = self._projection = None
 
     def _inventory(self, presence_eligible):
         if self.data_dir is None:
             return ()
-        settings = self.data_dir / "config.json"
-        config_id = _file_identity(settings, 256 * 1024)
-        if config_id is None:
-            return ()
-        try:
-            saved = json.loads(_read_file(settings, config_id, 256 * 1024))
-            if not isinstance(saved, dict) or saved.get("couple_photos_enabled") is not True:
-                return ()
-            if not presence_eligible and saved.get(ALWAYS_ON) is not True:
-                return ()
-            directory = self.data_dir / FOLDER
-            if not stat.S_ISDIR(directory.lstat().st_mode):
-                return ()
-        except (OSError, ValueError, TypeError, RecursionError):
+        directory = _album(self.data_dir, presence_eligible)
+        if directory is None:
             return ()
         found = []
         for number in range(1, MAX_PHOTOS + 1):
@@ -124,10 +209,53 @@ class LocalPhotoDeck:
                 found.append((number, path, identity))
         return tuple(found)
 
+    def _resume(self, day):
+        """Keep counts by image content, independent of file number, focus or restart."""
+        self._day, self._history = day, {}
+        path = self.data_dir / _JOURNAL
+        try:
+            identity = _file_identity(path, _JOURNAL_LIMIT)
+            if identity is None:
+                return not path.is_symlink() and not path.exists()
+            saved = json.loads(_read_file(path, identity, _JOURNAL_LIMIT))
+            previous = date.fromisoformat(saved["day"])
+            rows = saved["shown"]
+            if not isinstance(rows, list) or len(rows) > _MAX_RECORDS:
+                return False
+            for digest, count in rows:
+                if (not re.fullmatch("[0-9a-f]{64}", digest) or digest in self._history
+                        or type(count) is not int or not 0 <= count <= MAX_DAILY):
+                    return False
+                self._history[digest] = count
+            if day != previous:
+                # At midnight, continue an unfinished pass. Monday reseeds the
+                # weekly shuffle, keeping the last two photos at the back.
+                keep = MAX_PHOTOS if day.isocalendar()[:2] == previous.isocalendar()[:2] else 2
+                self._history = dict.fromkeys(list(self._history)[-keep:], 0)
+            return True
+        except (OSError, TypeError, KeyError, ValueError, RecursionError):
+            return False
+
+    def _record(self, digest):
+        count = self._history.pop(digest, 0)
+        self._history[digest] = count + 1
+        if len(self._history) > _MAX_RECORDS:
+            return False
+        try:
+            private_json(self.data_dir / _JOURNAL, {"day": self._day.isoformat(),
+                                                    "shown": list(self._history.items())})
+            return True
+        except OSError:
+            return False
+
+    def _available(self, entry):
+        return entry not in self._invalid and self._history.get(self._hashes.get(entry), 0) < MAX_DAILY
+
     def refresh(self, tick, permitted, local_day, *, presence_eligible=True):
         if not permitted:
             self._entries = self._order = ()
             self._invalid.clear()
+            self._hashes.clear()
             self._refresh_at = float("-inf")
             self.select(False)
             return False
@@ -140,15 +268,17 @@ class LocalPhotoDeck:
             self._entries = self._inventory(presence_eligible)
             self._invalid.intersection_update(self._entries)
             self._refresh_at = tick + 1
+        if self._entries and self._day != local_day:
+            self._journal_ok = self._resume(local_day)
         if week != self._week or self._entries != previous:
-            if week != self._week:
-                self._recent = self._recent[-2:]
             self._week = week
+            self._hashes = {entry: self._hashes[entry] for entry in self._entries if entry in self._hashes}
             entries = list(self._entries)
             if len(entries) > 2:
                 random.Random(week).shuffle(entries)
             self._order = tuple(entries)
-        available = any(entry not in self._invalid for entry in self._order)
+        # Finish displaying a third showing, including a paused frame.
+        available = self._journal_ok and (self._file in self._order or any(map(self._available, self._order)))
         if not available:
             self.select(False)
         return available
@@ -158,24 +288,37 @@ class LocalPhotoDeck:
         if visible and self._file in featured:
             return self._picture
         self._file = self._picture = self._projection = None
-        if not visible:
+        if not visible or not self._journal_ok:
             return None
-        # Keep recently shown photos at the back even across a weekly shuffle.
-        rank = {number: index for index, number in enumerate(self._recent)}
-        entries = sorted(featured, key=lambda item: rank.get(item[0], -1))
-        for entry in entries:
-            if entry in self._invalid:
+        # Hash only as needed. A fresh picture wins over every repeat. Once
+        # each has appeared, the least recently shown eligible picture wins.
+        rank = {key: i for i, key in enumerate(self._history)}
+        while True:
+            entry = min(filter(self._available, featured),
+                        key=lambda item: rank.get(self._hashes.get(item), -1), default=None)
+            if entry is None:
+                return None
+            _, path, identity = entry
+            try:
+                raw = _read_file(path, identity, MAX_BYTES)
+            except OSError:
+                raw = None
+            if raw is None:
+                self._invalid.add(entry)
                 continue
-            number, path, identity = entry
-            picture = _decode(path, identity)
+            digest = hashlib.sha256(raw).hexdigest()
+            if self._hashes.get(entry) != digest:
+                self._hashes[entry] = digest
+                if digest in rank:
+                    continue
+            picture = _decode(raw)
             if picture is not None:
-                if number in self._recent:
-                    self._recent.remove(number)
-                self._recent.append(number)
+                self._journal_ok = self._record(digest)
+                if not self._journal_ok:
+                    return None
                 self._file, self._picture = entry, picture
                 return picture
             self._invalid.add(entry)
-        return None
 
     def fit(self, size):
         """Keep the entire picture, with only one scaled surface cached."""

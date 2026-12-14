@@ -132,3 +132,32 @@ Rebuild with Python 3.11+ and Pillow using
 python scripts/build-relief.py path/to/NE1_HR_LC_SR_W_DR.zip
 The regional crop spans 130 to 60 degrees west and 14 to 58 degrees north.
 These are illustrative shaded textures without elevation measurements.
+
+Local illustrated airport tiles in field/
+© OpenStreetMap contributors, https://www.openstreetmap.org/copyright
+The derived field JSON databases are available under the Open Database
+License 1.0 at https://opendatacommons.org/licenses/odbl/1-0/
+Map artwork and diagrams incorporate these databases. Geofabrik regional
+extracts dated 2026-12-13 are available at https://download.geofabrik.de/
+The programs below reproduce the extraction and transformations from the
+source data. Geometry is in local metres east and south of the stored origin.
+
+Terrain uses Mapzen Terrarium tiles from AWS Open Data at zoom 12.
+https://registry.opendata.aws/terrain-tiles/
+US 3DEP and global GMTED2010 and SRTM data courtesy of the U.S. Geological
+Survey. Global ETOPO1 credits go to NOAA. Source and attribution details
+https://github.com/tilezen/joerd/blob/master/docs/attribution.md
+Output is shaded illustration. It is unsuitable for navigation.
+
+Developer rebuild only. Use a fresh working folder per source revision,
+since the builder reuses intermediate vectors. Use Python 3.11+ with
+Pillow, NumPy, osmium and shapely in a separate build environment.
+python scripts/fetch-airfield.py artifacts/terrain-261213 ATL north-america/us/georgia --snapshot 261213
+python scripts/build-airfield.py artifacts/terrain-261213 ATL
+Substitute GRR north-america/us/michigan, CHS north-america/us/south-carolina
+or NAS central-america/bahamas for the other fields. Use --snapshot latest
+with a new folder if historical snapshots have rotated out. Inspect the
+results before release, particularly islands, shorelines and gate labels.
+Use the normal Flight Wall build environment and an OpenGL display for
+python scripts/preview-airports.py --output artifacts/route-previews/sample --frames ATL-GRR
+Keep personal preview sets local. Only public field art ships with the app.

@@ -16,6 +16,7 @@ from .buzz_board import buzz_summary
 from .companion_voice import PhoneAI, MAX_PCM, PCM_RATE
 from .config import private_json
 from .family_cookbook import PHOTOS
+from .family_pantry import Pantry
 from .family_planner import FamilyPlanner, recipe_key
 from .onboarding import SetupError
 from .personal import dinner_daily_window, dinner_meal_date
@@ -25,6 +26,7 @@ LEGACY_TTL = 90 * 86400
 COOKIE = "FlightWallFamily"
 ASSETS = {"": ("family.html", "text/html"), "family.css": ("family.css", "text/css"),
           "inspiration-nudge.js": ("inspiration-nudge.js", "text/javascript"),
+          "photo-upload.js": ("photo-upload.js", "text/javascript"),
           "family.js": ("family.js", "text/javascript"), "recorder.js": ("recorder.js", "text/javascript")}
 ASSETS.update({path: (path, "image/png") for path in PHOTOS.values()})
 PEOPLE = ("chris", "lisa")
@@ -66,6 +68,7 @@ class Companion:
         self.callbacks = parent.callbacks
         self.path = parent.data_dir / "family-devices.json"
         self.planner = FamilyPlanner(parent.data_dir)
+        self.pantry = Pantry(parent.data_dir)
         self.codes = {}
         self.failures = deque(maxlen=12)
         self.recent = {}
@@ -242,7 +245,20 @@ class Companion:
                 favorite = self._favorite_pick(library, day, target, options, include_images)
             except (ValueError, OSError, TypeError, KeyError):
                 pass  # Keep dinner selections available if the planner needs repair.
+        pantry = None
+        if options:
+            try:
+                choices = {recipe_key(row): row for row in ideas["options"][:4]}
+                for entry in (library or {}).get("favorites", []):
+                    if entry["key"] not in choices:
+                        saved = self.planner.get(entry["key"], day)
+                        if saved:
+                            choices[entry["key"]] = saved
+                pantry = self.pantry.summary(day, choices.items(), menu_day=target)
+            except (ValueError, TypeError, KeyError, OSError, OverflowError):
+                pass  # Estimates are optional, including when the private file needs repair.
         return {"person": person, "today": str(day), "tomorrow": str(day + timedelta(days=1)),
+                "pantry": pantry,
                 "favoritePick": favorite, "desserts": library["desserts"] if library else {},
                 "dates": [str(day + timedelta(days=i)) for i in range(7)], "library": library,
                 "menuDate": str(target), "todayClosed": closed, "menuSource": ideas.get("source"),
@@ -259,10 +275,36 @@ class Companion:
         action = body.get("action")
         fields = {k: v for k, v in body.items() if k not in ("id", "confirm", "action")}
         args = {"request_id": request}
+        if action in ("pantry", "clear_idea"):
+            if self.callbacks["companion_dinner_options"](now, now.date(), preview=True)["status"] != "ready":
+                raise ValueError
+            if action == "pantry" and set(fields) == {"checks", "revision"}:
+                self.pantry.verify(fields["checks"], fields["revision"], now.date())
+            elif action == "clear_idea" and set(fields) == {"revision"}:
+                self.pantry.clear_idea(fields["revision"])
+            else:
+                raise ValueError
+            return {"saved": True}
+        if action == "made":
+            leftovers = fields.pop("leftovers")
+            recipe, _ = self._resolve_recipe(fields, now)
+            if fields["date"] != str(now.date()) or recipe.get("dessert"):
+                raise ValueError
+            self.pantry.made(recipe_key(recipe), recipe["ingredients"], now.date(), leftovers)
+            return {"saved": True}
         if action in ("ingredient", "ingredients", "gathered", "reopen"):
             index = fields.pop("index") if action in ("ingredient", "ingredients") else None
             recipe, checklist = self._resolve_recipe(fields, now)
-            return {"shopping": self.callbacks["companion_checklist"](checklist, recipe["ingredients"], action, index)}
+            result = self.callbacks["companion_checklist"](checklist, recipe["ingredients"], action, index)
+            if action == "gathered" or (action != "reopen" and result["ready"] and not result["gathered"]):
+                try:
+                    selected = [index] if action == "ingredient" else index or []
+                    self.pantry.shopping(recipe["ingredients"], result, now.date(), selected,
+                                         reviewed=action in ("ingredients", "gathered"))
+                except (OSError, TypeError, KeyError, ValueError, OverflowError):
+                    # Do not ask for a second shopping write if only estimates failed.
+                    result = result | {"pantryUnavailable": True}
+            return {"shopping": result}
         if action in ("favorite", "plan", "unplan"):
             today = now.date()
             if action == "favorite":
@@ -389,6 +431,29 @@ class Companion:
                 if len(recent) == recent.maxlen and time.monotonic() - recent[0] < 60:
                     return reply(429, {"error": "Wait a minute and try again."})
                 recent.append(time.monotonic())
+            if endpoint == "photo":
+                from .couple_photos import MAX_UPLOAD, save_jpeg
+                headers = handler.headers
+                lengths = headers.get_all("Content-Length", [])
+                if (headers.get("Transfer-Encoding") is not None or len(lengths) != 1
+                        or not re.fullmatch(r"[0-9]{1,8}", lengths[0])
+                        or not 1 <= int(lengths[0]) <= MAX_UPLOAD
+                        or headers.get_all("Content-Type", []) != ["image/jpeg"]):
+                    return reply(400, {"error": "Choose a smaller JPEG photo."})
+                raw = handler.rfile.read(int(lengths[0]))
+                if len(raw) != int(lengths[0]):
+                    raise ValueError
+                with self.lock:
+                    current = self.parent.config_getter()
+                    if (self._browser_slot(handler) != slot or current.get("demo") is not False
+                            or current.get("guest_mode") is not False
+                            or current.get("couple_photos_enabled") is not True):
+                        return reply(403, {"error": "Family photos are unavailable."})
+                    try:
+                        save_jpeg(self.parent.data_dir, raw)
+                    except (OSError, ValueError):
+                        return reply(400, {"error": "Couldn’t save this photo. Try a smaller image."})
+                return reply(200, {"saved": True})
             if endpoint == "audio":
                 audio = self._audio(handler)
                 if self._browser_slot(handler) != slot:
@@ -415,6 +480,10 @@ class Companion:
                 row, checklist = self._resolve_recipe(body, now)
                 recipe = {k: row[k] for k in ("ingredients", "steps", "servings", "minutes")}
                 recipe.update(key=recipe_key(row), cover=_photo(row))
+                try:
+                    recipe["likely"] = self.pantry.line_estimates(recipe["ingredients"], date.fromisoformat(body["date"]))
+                except (OSError, ValueError, TypeError, KeyError, OverflowError):
+                    pass
                 if row.get("dessert"):
                     recipe["dessert"] = True
                 if "saved" in body:

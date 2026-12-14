@@ -1,0 +1,327 @@
+"""Shared food estimates. Never retain a shopping list, quantities or free text."""
+from collections import Counter
+from datetime import date, timedelta
+import json
+from pathlib import Path
+import re
+import stat
+import threading
+import unicodedata
+
+from .config import private_json
+from .echo_timers import _private
+from .family_cookbook import DESSERTS, _MAINS
+
+_LOCK = threading.RLock()
+# Conservative full-name matching. Never turn "garlic powder" into garlic,
+# "coconut milk" into milk, or "peanut butter" into butter.
+_ALIASES = {
+    "garlic cloves": "garlic", "garlic clove": "garlic", "cloves garlic": "garlic",
+    "chicken breasts": "chicken breast", "chicken thighs": "chicken thigh",
+    "chicken stock": "chicken broth", "black bean": "black beans",
+    "ground cumin": "cumin", "ground cinnamon": "cinnamon", "ground black pepper": "black pepper",
+    "sea salt": "salt", "table salt": "salt", "all-purpose flour": "flour",
+    "granulated sugar": "sugar", "white sugar": "sugar", "egg": "eggs",
+    "low-sodium soy sauce": "soy sauce", "extra virgin olive oil": "olive oil",
+    "parmesan cheese": "parmesan", "cheddar cheese": "cheddar",
+    "mozzarella cheese": "mozzarella", "plain greek yogurt": "greek yogurt",
+    "apple cider vinegar": "cider vinegar", "chili flakes": "red pepper flakes",
+    "crushed red pepper": "red pepper flakes", "bacon strips": "bacon",
+    "green onions": "scallions", "half-and-half": "half and half",
+    "basil leaves": "basil", "english cucumbers": "cucumbers",
+    "english cucumber": "cucumbers", "jalapeno": "jalapenos",
+    "tomato": "tomatoes", "potato": "potatoes", "cherry tomato": "cherry tomatoes",
+    "bell pepper": "bell peppers", "red onion": "red onions", "banana": "bananas",
+    "apple": "apples", "lemon": "lemons", "lime": "limes", "avocado": "avocados",
+    "onion": "onions", "carrot": "carrots", "cucumber": "cucumbers",
+    "baby spinach": "spinach", "slider roll": "slider rolls", "tortilla": "tortillas",
+    "milk 2%": "milk", "whole milk": "milk", "salted butter": "butter",
+    "lean ground beef": "ground beef", "pound ground beef": "ground beef",
+    "lemon cut into wedges": "lemons", "lime cut into wedges": "limes",
+    "limes cut into wedges": "limes", "limes in wedges": "limes", "cracked black pepper": "black pepper",
+    "boneless skinless chicken breasts": "chicken breast", "chicken breast halves": "chicken breast",
+    "minced garlic cloves": "garlic", "minced garlic clove": "garlic", "minced ginger": "ginger",
+    "packed brown sugar": "brown sugar", "melted butter": "butter", "fine salt": "salt",
+    "crisp cooked bacon strips": "bacon", "deveined shrimp": "shrimp",
+}
+# Order matters. Remove quantities, packaging and preparation, not varieties.
+_QUANTITY = re.compile(r"^(?:[\d./⁄ -]+|(?:ounces?|oz|pounds?|lbs?|tbsp|tsp|teaspoons?|tablespoons?|"
+                       r"cups?|pints?|gallons?|packages?|bags?|boxes|blocks?|jars?|cans?|sheets?|slices?)\b\.?\s*)+")
+_PREP = re.compile(r"^(?:(?:cold|chilled|hot|warm|thinly|finely|roughly|freshly|toasted|beaten|"
+                   r"firm|halved|cubed|diced|sliced|grated|torn|drained|trimmed|crushed|chopped|"
+                   r"thawed|shredded|cooked|peeled|crumbled|softened|large|medium|small|fresh)\s+)+")
+_STAPLES = {"milk", "yogurt", "half and half", "lettuce", "cheese", "ground beef", "chicken",
+            "chicken breast", "steak", "fish", "salmon", "pork", "roast turkey", "turkey", "bread",
+            "bananas", "lemons", "limes", "flour tortillas", "tortillas", "pasta", "rice", "corn",
+            "coffee", "tea", "honey", "oats", "sugar", "olive oil", "butter", "garlic", "eggs",
+            "salt", "black pepper", "cumin", "paprika", "ground turkey", "beef", "tomatoes"}
+_DRY = {"salt", "pepper", "black pepper", "cumin", "paprika", "smoked paprika", "cinnamon",
+        "flour", "sugar", "brown sugar", "baking powder", "baking soda", "chili powder",
+        "garlic powder", "onion powder", "italian seasoning", "rice", "oats", "cornstarch",
+        "red pepper flakes", "olive oil", "vegetable oil", "cider vinegar", "white vinegar",
+        "soy sauce", "vanilla extract", "sesame oil", "honey", "dried oregano", "cayenne"}
+_SOURCES = {"have", "need", "skip", "list", "removed", "used"}
+_IDEAS = {
+    "steak": "Slice extra steak for fajita quesadillas with peppers and cheese.",
+    "beef": "Try the extra beef in rice bowls with cucumber and a splash of soy sauce.",
+    "turkey": "Turn extra turkey into sandwiches with cranberry sauce and greens.",
+    "chicken": "Shred the extra chicken for tacos with lime and slaw.",
+    "pork": "Tuck extra pork into toasted slider rolls with pickles and mustard.",
+    "shrimp": "Try the extra shrimp in a lime and avocado salad.",
+    "salmon": "Flake extra salmon into rice bowls with cucumber and scallions.",
+    "guacamole": "Try the extra guacamole on breakfast tacos with scrambled eggs.",
+    "vegetables": "Fold extra vegetables into an omelet or a tortilla wrap.",
+}
+
+
+def _plain(line):
+    s = unicodedata.normalize("NFKD", line.casefold()).replace("\u0303", "")
+    s = re.sub(r"\([^)]*\)", " ", s.split(",")[0].removeprefix("optional:"))
+    s = _PREP.sub("", _QUANTITY.sub("", " ".join(s.split())))
+    return _ALIASES.get(s, s)
+
+
+def _names(line):
+    if "optional" in line.casefold():
+        return ()
+    term = _plain(line)
+    if term in {"", "water"}:
+        return ()
+    if term == "each ground cumin and paprika":
+        return "cumin", "paprika"
+    if term in {"blueberries and raspberries", "peas and carrots"}:
+        return tuple(term.split(" and "))
+    return (term,)
+
+
+# Only names from the packaged cookbook and a short list of additional staples
+# can ever pass from a recipe or Alexa into the pantry.
+_FREQUENCY = Counter(k for meal in (*_MAINS, *DESSERTS) for line in meal.ingredients for k in _names(line))
+_FOODS = frozenset(_FREQUENCY) | _STAPLES | set(_ALIASES.values())
+
+
+def foods(lines, *, shopping=False):
+    keys = set()
+    for line in lines:
+        if not isinstance(line, str) or not 0 < len(line) <= 256:
+            continue
+        # Do not interpret unrelated text after a comma as a grocery.
+        if shopping and "," in line and not line.lstrip()[:1].isdigit():
+            continue
+        keys.update(k for k in _names(line) if k in _FOODS)
+    return keys
+
+
+def _status(row, day):
+    if not row:
+        return "unknown"
+    source, stamp = row
+    age = (day - date.fromisoformat(stamp)).days
+    if age < 0:
+        return "unknown"
+    return source
+
+
+def _have(items, day):
+    # Recheck intervals for planning, never expiration dates or safety advice.
+    return {k for k, row in items.items() if _status(row, day) in {"have", "skip"}
+            and (day - date.fromisoformat(row[1])).days < (28 if k in _DRY else 3)}
+
+
+def _listed(book):
+    # Alexa and Flight Wall are independent. Clearing one must not silently
+    # clear a replenishment request on the other.
+    return set(book["listed"]) | set(book["local"])
+
+
+def _suggestion(names):
+    for kind in _IDEAS:
+        if any(kind in name.split() and not name.endswith(("broth", "sauce")) for name in names):
+            return kind
+    return "vegetables" if names.intersection({"carrots", "broccoli", "spinach", "bell peppers"}) else None
+
+
+def _empty():
+    return {"schema": 1, "items": {}, "listed": [], "local": [], "verified": {}, "revision": 0,
+            "made": {}, "leftovers": None}
+
+
+class Pantry:
+    def __init__(self, data_dir):
+        self.path = Path(data_dir) / "family-pantry.json"
+
+    def _load(self):
+        try:
+            info = self.path.lstat()
+        except FileNotFoundError:
+            return _empty()
+        if (not stat.S_ISREG(info.st_mode) or not _private(info) or info.st_nlink != 1
+                or info.st_size > 100_000):
+            raise ValueError
+        try:
+            book = json.loads(self.path.read_bytes())
+            if isinstance(book, dict):
+                book.setdefault("local", [])
+            if (not isinstance(book, dict) or book.keys() != _empty().keys() or book["schema"] != 1
+                    or type(book["revision"]) is not int or book["revision"] < 0
+                    or any(not isinstance(book[k], list) or not set(book[k]) <= _FOODS
+                           for k in ("listed", "local"))
+                    or not isinstance(book["items"], dict) or not isinstance(book["verified"], dict)
+                    or not isinstance(book["made"], dict) or len(book["made"]) > 128):
+                raise ValueError
+            for name, (source, stamp) in book["items"].items():
+                if name not in _FOODS or source not in _SOURCES or str(date.fromisoformat(stamp)) != stamp:
+                    raise ValueError
+            for name, stamp in book["verified"].items():
+                if name not in _FOODS or str(date.fromisoformat(stamp)) != stamp:
+                    raise ValueError
+            for key, stamp in book["made"].items():
+                if not re.fullmatch(r"[a-f0-9]{24,64}", key) or str(date.fromisoformat(stamp)) != stamp:
+                    raise ValueError
+            if book["leftovers"] is not None:
+                kind, stamp = book["leftovers"]
+                if kind not in _IDEAS or str(date.fromisoformat(stamp)) != stamp:
+                    raise ValueError
+            return book
+        except (TypeError, KeyError, RecursionError) as exc:
+            raise ValueError from exc
+
+    def _save(self, book):
+        book["revision"] += 1
+        private_json(self.path, book)
+
+    def on_hand(self, today):
+        with _LOCK:
+            book = self._load()
+            return tuple(sorted(_have(book["items"], today) - _listed(book)))
+
+    def line_estimates(self, lines, today):
+        available = set(self.on_hand(today))
+        return [bool(terms) and terms <= available for terms in (foods([s]) for s in lines)]
+
+    def observe(self, lines, today, *, local=False):
+        """Learn only changes from each complete unchecked shopping snapshot."""
+        if lines is None:
+            return
+        source = "local" if local else "listed"
+        names = foods(lines, shopping=True)
+        with _LOCK:
+            book = self._load()
+            if names == set(book[source]):
+                return
+            previous = _listed(book)
+            book[source] = sorted(names)
+            listed = _listed(book)
+            for name in previous - listed:
+                row = book["items"].get(name)
+                if row and row[0] == "list":
+                    book["items"][name] = ["removed", str(today)]
+            for name in listed - previous:
+                book["items"][name] = ["list", str(today)]
+            self._save(book)
+
+    def shopping(self, lines, result, today, selected=(), *, reviewed=False):
+        """A deliberate bulk submit confirms skips. Browsing and cancelling do nothing."""
+        statuses = result["items"]
+        need = foods(lines[i] for i in selected if statuses[i] in {"pending", "added", "existing", "unconfirmed"})
+        skip = foods(line for i, line in enumerate(lines) if not statuses[i]) if reviewed else set()
+        with _LOCK:
+            book = self._load()
+            items = book["items"]
+            before = items.copy()
+            available = _have(before, today)
+            for name in skip - need - _listed(book):
+                if result.get("gathered"):
+                    items[name] = ["have", str(today)]
+                elif items.get(name, [None])[0] not in ("need", "list") and name not in available:
+                    items[name] = ["skip", str(today)]
+            for name in need:
+                items[name] = ["list", str(today)]
+            if items != before:
+                self._save(book)
+
+    def verify(self, checks, revision, today):
+        if (not isinstance(checks, list) or not 1 <= len(checks) <= 10
+                or any(not isinstance(pair, list) or len(pair) != 2 or not isinstance(pair[0], str) or pair[0] not in _FOODS
+                       or type(pair[1]) is not bool for pair in checks)
+                or len(set(pair[0] for pair in checks)) != len(checks)):
+            raise ValueError
+        with _LOCK:
+            book = self._load()
+            if type(revision) is not int or book["revision"] != revision:
+                raise ValueError("Pantry changed")
+            for name, present in checks:
+                book["items"][name] = ["have" if present else "need", str(today)]
+                book["verified"][name] = str(today)
+            self._save(book)
+
+    def made(self, key, lines, today, leftovers):
+        if type(leftovers) is not bool or not re.fullmatch("[a-f0-9]{24,64}", key):
+            raise ValueError
+        names = foods(lines)
+        with _LOCK:
+            book = self._load()
+            if book["made"].get(key) == str(today):
+                return
+            book["made"] = {k: v for k, v in book["made"].items() if v == str(today)}
+            if len(book["made"]) >= 128:
+                raise ValueError
+            book["made"][key] = str(today)
+            for name in names - _DRY - _listed(book):
+                book["items"][name] = ["used", str(today)]
+            kind = _suggestion(names)
+            book["leftovers"] = [kind, str(today)] if leftovers and kind else None
+            self._save(book)
+
+    def clear_idea(self, revision):
+        with _LOCK:
+            book = self._load()
+            if type(revision) is not int or revision != book["revision"]:
+                raise ValueError
+            book["leftovers"] = None
+            self._save(book)
+
+    def summary(self, today, choices, *, menu_day=None):
+        """Prioritize unresolved shopping and cooking changes, then useful staples."""
+        with _LOCK:
+            book = self._load()
+        items = book["items"]
+        listed = _listed(book)
+        available = _have(items, today) - listed
+        # Weekly checks always belong to this week, even when browsing next
+        # week's dinner. Recheck perishable estimates for the actual meal date.
+        for_meal = available & _have(items, menu_day) if menu_day else available
+        start = today - timedelta(days=today.weekday())
+        seen = {name for name, stamp in book["verified"].items() if start <= date.fromisoformat(stamp) <= today}
+        demand = Counter()
+        matches = []
+        for key, meal in choices:
+            if meal.get("dessert"):
+                continue
+            lines = [s for s in meal["ingredients"] if _names(s)]
+            names = foods(lines)
+            demand.update(names)
+            matched = names & for_meal
+            unmapped = sum(not foods([line]) for line in lines)
+            total = len(names) + unmapped
+            if len(matched) >= 2 and len(matched) * 3 >= total:
+                matches.append({"key": key, "hits": len(matched), "total": total,
+                                "check": sorted(names - for_meal), "unknown": unmapped})
+        matches.sort(key=lambda m: (-m["hits"]/m["total"], -m["hits"]))
+        due = sorted(_FOODS - seen, key=lambda k: (
+            0 if items.get(k, [None])[0] in {"removed", "used"} else 1,
+            k in available, -demand[k], -_FREQUENCY[k], k))
+        reminder = book["leftovers"]
+        idea = None
+        if reminder and 0 <= (today - date.fromisoformat(reminder[1])).days <= 1:
+            idea = _IDEAS[reminder[0]]
+        estimates = {name: _status(row, today) for name, row in items.items()}
+        for name, state in estimates.items():
+            if name in listed:
+                estimates[name] = "list"
+            elif state in {"have", "skip"} and name not in available:
+                estimates[name] = "recheck"
+        return {"revision": book["revision"], "week": str(start), "checked": len(seen),
+                "due": due[:40], "items": estimates,
+                "matches": matches[:3], "idea": idea,
+                "made": [key for key, stamp in book["made"].items() if stamp == str(today)]}

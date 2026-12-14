@@ -305,6 +305,20 @@ count and the newest counted email's date and time. The photo setting uses
 the existing approved album with Guest mode off, including when both adults
 are Home.
 
+The private couple-photos directory holds up to 100 album picks in 01.jpg
+through 100.jpg. Keep the first seven when refreshing 08.jpg through
+100.jpg. Companion uses separate slots 101.jpg through 128.jpg. When all
+28 phone slots are full the next upload replaces the oldest phone copy.
+Keep originals on your phone or in your album. Flight Wall stores resized
+JPEG copies without EXIF. The TV accepts copies up to 4 MiB and 3840 by
+2160 pixels, including portrait orientation.
+
+Normal rotation, More photos and Photos only share a three-showing limit
+per picture per local day. A paused photo counts once. After the last
+available photo the ordinary cards resume. The private photo-rotation-cache
+file stores the local day and ordered photo fingerprints and counts across
+restarts. No photos or counts go to the maintenance service.
+
 Setup, Connections includes Optional Home Today focus. It uses the saved
 OpenAI key to prioritize anonymous action categories with a fresh Chris Home
 report, up to four requests per UTC day. Urgent booking approvals and reported
