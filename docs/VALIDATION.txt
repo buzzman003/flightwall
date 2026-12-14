@@ -1,3 +1,11 @@
+0.4.70 PHONE AND TABLET PAIRING
+
+Pair each of the four browser slots through the same private HTTPS origin.
+Confirm that a 0.4.69 browser still works as the owner's phone. Replace one
+tablet, sign it out, and revoke the other tablet in Setup. Both phones should
+remain connected. The phone and tablet use the same household action limits.
+Verify microphone permission and one preview on each physical browser in use.
+
 0.4.69 FAMILY TRIPS AND BOOKING CHECKS
 
 Exercise the paired-browser flow through the actual loopback HTTP service

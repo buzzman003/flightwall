@@ -198,21 +198,28 @@ refresh().catch(()=>{});
 
 let lisaInviteId = "", lisaInviteClear;
 let hideFamilyCode;
-$('#family-owner').onchange = () => { $('#family-code').textContent = ''; };
+const familyOwner = $('#family-owner'), familyDevice = $('#family-device'), familyCode = $('#family-code');
+for (const choice of [familyOwner, familyDevice]) {
+  choice.onchange = () => { familyCode.textContent = ''; };
+}
 for (const [selector, action] of [['#family-pair', 'invite'], ['#family-revoke', 'revoke']]) {
-  $(selector).onclick = async () => {
-    const person = $('#family-owner').value, box = $('#family-code');
-    if (action === 'revoke' && !confirm('Disconnect the paired browser for ' + person + '?')) return;
+  $(selector).onclick = async event => {
+    const person = familyOwner.value, device = familyDevice.value;
+    const owner = familyOwner.selectedOptions[0].textContent;
+    if (action === 'revoke' && !confirm('Disconnect ' + owner + '’s ' + device + ' browser?')) return;
+    const button = event.currentTarget;
+    button.disabled = true;
     clearTimeout(hideFamilyCode);
-    box.textContent = '';
+    familyCode.textContent = '';
     try {
-      const result = await api('companion', {person, action});
-      if ($('#family-owner').value !== person) return;
-      box.textContent = result.revoked ? 'Browser disconnected.' :
-        'Open ' + result.url + ' on the phone. Enter ' + result.code.match(/.{4}/g).join(' ') +
+      const result = await api('companion', {person, device, action});
+      if (familyOwner.value !== person || familyDevice.value !== device) return;
+      familyCode.textContent = result.revoked ? 'Browser disconnected.' :
+        'Open ' + result.url + ' on ' + owner + '’s ' + device + '. Enter ' + result.code.match(/.{4}/g).join(' ') +
         ' within ten minutes. This code will hide in one minute.';
-      hideFamilyCode = setTimeout(() => { box.textContent = ''; }, 60000);
-    } catch (error) { box.textContent = error.message; }
+      hideFamilyCode = setTimeout(() => { familyCode.textContent = ''; }, 60000);
+    } catch (error) { familyCode.textContent = error.message; }
+    finally { button.disabled = false; }
   };
 }
 $('#create-lisa-invite').addEventListener('click', async event => {

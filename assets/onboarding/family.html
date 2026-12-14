@@ -6,10 +6,10 @@
 <header><span class="brand"><svg viewBox="0 0 48 48" fill="currentColor" aria-hidden="true"><path d="M22 4q2-6 4 0l1 14 17 12v4l-17-5-1 10 6 5v2l-8-2-8 2v-2l6-5-1-10-17 5v-4l17-12z"/></svg>Flight Wall</span><span id="who">Family</span></header>
 <div id="notice" role="status" aria-live="polite"></div>
 <section id="pair" hidden>
-<p class="tag">Family access</p><h1>Connect your phone</h1>
-<p>On the setup page, open Helpful connections → Family phone companion. Choose your name and create a pairing code.</p>
+<p class="tag">Family access</p><h1>Connect your device</h1>
+<p>On the setup page, open Helpful connections → Family phone companion. Choose your name and device, then create a pairing code.</p>
 <form id="connect"><label>One-time code<input id="code" placeholder="XXXX XXXX XXXX" maxlength="16" autocomplete="one-time-code" autocapitalize="characters" required></label><button class="primary">Pair this browser</button></form>
-<p class="hint">This private browser stays paired for up to 90 days. Use only on a phone you trust.</p></section>
+<p class="hint">This browser stays paired for up to 90 days. Pair only a device you trust.</p></section>
 <div id="home" hidden>
 <section class="flight" id="buzz">
 <div class="row"><p class="tag">Where’s Buzz?</p><button class="link" id="refresh">Refresh ↻</button></div>
@@ -18,7 +18,7 @@
 <div class="row request"><textarea rows="2" id="words" maxlength="600" aria-label="Family request" placeholder="Kennedy has gymnastics tomorrow at 4 PM"></textarea>
 <button type="button" id="mic" aria-label="Start microphone"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10v1a7 7 0 0 0 14 0v-1M12 18v4M8 22h8"/></svg></button></div>
 <div class="row"><span class="hint" id="record">Tap to speak · 20 s max</span><button id="understand">Preview request</button></div>
-<details><summary>How voice works</summary><p class="hint">Tap the microphone once to record, again to stop and transcribe. OpenAI receives this audio. Preview request sends your text to OpenAI to fill a draft. Nothing is saved to the board until you confirm. Quick controls skip transcription and interpretation. Up to 24 AI requests daily across both phones.</p></details>
+<details><summary>How voice works</summary><p class="hint">Tap the microphone once to record, again to stop and transcribe. OpenAI receives this audio. Preview request sends your text to OpenAI to fill a draft. Nothing is saved to the board until you confirm. Quick controls skip transcription and interpretation. The household shares up to 24 AI requests daily.</p></details>
 <div class="grid quick">
 <button data-act="appointment">＋ Appointment</button><button data-act="timer">◷ Timer</button>
 <button data-act="shopping">＋ Shopping item</button><button data-act="dinner">＋ Custom dinner</button>

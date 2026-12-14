@@ -12,6 +12,11 @@ perform actions. Require a confirmed structured selection from the fixed
 family action list. Never persist audio or AI drafts. Keep timers and ticker
 on the normal composition path, with photo eligibility rechecked each frame.
 
+From 0.4.70 each person has an independently replaceable phone and tablet
+browser. Preserve the original phone slot and cookie on upgrade. An invite,
+logout, or administrative revocation affects only its selected slot. Keep
+request limits shared across the existing identity and household scopes.
+
 Use the existing two-still camera request only. Optional, consented activity
 labels must come from the anonymous allowlist and expire with the clip.
 Keep 48-hour browsing and full playback available beside the 24-hour reel.

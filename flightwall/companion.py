@@ -23,6 +23,7 @@ COOKIE = "FlightWallFamily"
 ASSETS = {"": ("family.html", "text/html"), "family.css": ("family.css", "text/css"),
           "family.js": ("family.js", "text/javascript"), "recorder.js": ("recorder.js", "text/javascript")}
 PEOPLE = ("chris", "lisa")
+BROWSER_OWNERS = {"chris": "chris", "lisa": "lisa", "chris-tablet": "chris", "lisa-tablet": "lisa"}
 RESULTS = {"queued", "accepted", "unconfirmed", "expired", "unavailable"}
 
 
@@ -59,29 +60,31 @@ class Companion:
         if self.path.is_symlink() or self.path.stat().st_size > 4096:
             raise ValueError
         state = json.loads(self.path.read_text(encoding="utf-8"))
-        return {person: item for person, item in state.items()
-                if person in PEOPLE and 0 < item["expires"] - time.time() <= TTL}
+        return {slot: item for slot, item in state.items()
+                if slot in BROWSER_OWNERS and 0 < item["expires"] - time.time() <= TTL}
 
     def admin(self, data):
         # Called only inside the existing authenticated, CSRF-checked setup POST.
-        if set(data) != {"person", "action"} or data["person"] not in PEOPLE:
-            raise SetupError("Choose a family member.")
-        person = data["person"]
+        person, device = data.get("person"), data.get("device", "phone")
+        if set(data) - {"person", "action", "device"} or person not in PEOPLE or device not in ("phone", "tablet"):
+            raise SetupError("Choose a family member and a phone or tablet.")
+        # Keep the original phone keys so already-paired browsers survive the update.
+        slot = person if device == "phone" else f"{person}-tablet"
         with self.lock:
-            if data["action"] == "revoke":
-                self.codes.pop(person, None)
+            if data.get("action") == "revoke":
+                self.codes.pop(slot, None)
                 devices = self._devices()
-                devices.pop(person, None)
+                devices.pop(slot, None)
                 private_json(self.path, devices)
                 return {"revoked": True}
-            if data["action"] != "invite":
+            if data.get("action") != "invite":
                 raise SetupError("Use pair or disconnect.")
             cfg = self.parent.config_getter()
             root = cfg.get("public_url", "").rstrip("/")
             if cfg.get("demo") is not False or cfg.get("guest_mode") or not root.startswith("https://"):
                 raise SetupError("Use the live board with HTTPS and Guest mode off.")
             code = "".join(secrets.choice("ABCDEFGHJKLMNPQRSTUVWXYZ23456789") for _ in range(12))
-            self.codes[person] = (_hash(code), time.monotonic() + 600)
+            self.codes[slot] = (_hash(code), time.monotonic() + 600)
             self.failures.clear()
             return {"code": code, "url": root + "/companion", "expires_in": 600}
 
@@ -93,23 +96,24 @@ class Companion:
             now = time.monotonic()
             if len(self.failures) >= self.failures.maxlen and now - self.failures[0] < 600:
                 return None
-            for person, (target, end) in self.codes.items():
+            for slot, (target, end) in self.codes.items():
                 if now < end and hmac.compare_digest(candidate, target):
                     token = secrets.token_urlsafe(32)
                     devices = self._devices()
-                    devices[person] = {"digest": _hash(token), "expires": int(time.time()) + TTL}
+                    devices[slot] = {"digest": _hash(token), "expires": int(time.time()) + TTL}
                     private_json(self.path, devices)
-                    del self.codes[person]
+                    del self.codes[slot]
                     return token
             self.failures.append(now)
         return None
 
-    def _profile(self, handler):
+    def _browser_slot(self, handler):
         cookie = SimpleCookie(handler.headers.get("Cookie", "")).get(COOKIE)
         if not cookie or not re.fullmatch(r"[A-Za-z0-9_-]{43}", cookie.value):
             return None
         digest = _hash(cookie.value)
-        return next((p for p, item in self._devices().items() if hmac.compare_digest(digest, item["digest"])), None)
+        return next((slot for slot, item in self._devices().items()
+                     if hmac.compare_digest(digest, item["digest"])), None)
 
     def _state(self, person, config, now, include_images):
         board = self.callbacks["get_display_status"]()
@@ -229,12 +233,13 @@ class Companion:
                     return reply(401, {"error": "Check your code or request a new one in Setup."})
                 return reply(200, {"paired": True}, cookie=COOKIE + "=" + token + cookie + str(TTL))
             with self.lock:
-                person = self._profile(handler)
-                if not person:
+                slot = self._browser_slot(handler)
+                if not slot:
                     return reply(401, {"error": "Pair this browser with Flight Wall."})
+                person = BROWSER_OWNERS[slot]
                 if endpoint == "logout":
                     devices = self._devices()
-                    devices.pop(person, None)
+                    devices.pop(slot, None)
                     private_json(self.path, devices)
                     return reply(200, {"paired": False}, cookie=COOKIE + "=" + cookie + "0")
                 recent = self.recent.setdefault(person, deque(maxlen=60))
@@ -243,7 +248,7 @@ class Companion:
                 recent.append(time.monotonic())
             if endpoint == "audio":
                 audio = self._audio(handler)
-                if self._profile(handler) != person:
+                if self._browser_slot(handler) != slot:
                     return reply(401, {"error": "Pair again."})
                 return reply(200, self.ai.run("audio", audio, now))
             body = self.parent._body(handler, 4096)
@@ -254,7 +259,7 @@ class Companion:
             if endpoint == "apply":
                 with self.lock:
                     current = self.parent.config_getter()
-                    if (self._profile(handler) != person or current.get("demo") is not False
+                    if (self._browser_slot(handler) != slot or current.get("demo") is not False
                             or current.get("guest_mode") is not False or current["timezone"] != config["timezone"]):
                         raise ValueError
                     result = self._change(person, body, now)

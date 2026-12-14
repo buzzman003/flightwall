@@ -41,8 +41,8 @@ def phone(tmp_path):
     return post
 
 
-def join(phone, person="lisa"):
-    invite = phone.router.companion.admin({"person": person, "action": "invite"})
+def join(phone, person="lisa", **selection):
+    invite = phone.router.companion.admin({"person": person, "action": "invite", **selection})
     assert invite["url"] == ORIGIN + "/companion"
     h = phone("pair", {"code": invite["code"]})
     assert h.status == 200
@@ -73,7 +73,7 @@ def test_companion_real_loopback_handler_and_privilege_separation(phone, tmp_pat
         finally:
             conn.close()
     try:
-        assert b"Connect your phone" in send("/companion")[2]
+        assert b"Connect your device" in send("/companion")[2]
         status, admin, _ = send("/setup/login", {"token": ADMIN})
         assert status == 200
         csrf = json.loads(send("/setup/status", cookie=admin)[2])["csrf"]
@@ -158,6 +158,31 @@ def test_expiration_rotation_restart_disconnect_and_public_shell(phone):
     assert phone("state").status == 200
     assert phone("logout").status == 200
     assert phone("state").status == 401
+
+
+def test_four_browser_slots_preserve_legacy_phone_and_disconnect_independently(phone):
+    join(phone, "chris")
+    chris_phone = phone.cookie
+    join(phone, "lisa", device="phone")
+    lisa_phone = phone.cookie
+    join(phone, "chris", device="tablet")
+    chris_tablet = phone.cookie
+    join(phone, "lisa", device="tablet")
+    lisa_tablet = phone.cookie
+    for owner, cookie in [("chris", chris_phone), ("lisa", lisa_phone),
+                          ("chris", chris_tablet), ("lisa", lisa_tablet)]:
+        assert phone("state", Cookie=cookie).value()["person"] == owner
+
+    join(phone, "lisa", device="tablet")
+    assert phone("state", Cookie=lisa_tablet).status == 401
+    assert phone("state", Cookie=lisa_phone).status == 200
+    assert phone("logout").status == 200
+    assert phone("state", Cookie=lisa_phone).status == 200
+    phone.router.companion.admin({"person": "chris", "device": "tablet", "action": "revoke"})
+    assert phone("state", Cookie=chris_tablet).status == 401
+    assert phone("state", Cookie=chris_phone).status == 200
+    with pytest.raises(ValueError):
+        phone.router.companion.admin({"person": "chris", "device": "other", "action": "invite"})
 
 
 @pytest.mark.parametrize("attack", [change("settings"), change("shutdown"), change("calendar"),

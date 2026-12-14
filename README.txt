@@ -1,4 +1,4 @@
-FLIGHT WALL 0.4.69 — FAMILY TRIPS AND BOOKING CHECKS
+FLIGHT WALL 0.4.70 — FAMILY PHONE AND TABLET PAIRING
 
 Where’s Buzz? appears automatically with a fresh operating roster starting
 the day before duty, through matching layovers and for the hour after arrival.
@@ -7,11 +7,12 @@ changes each month. S → Cards and Timing control visibility and duration.
 
 Phone controls
 1. In the private setup page, open Helpful connections → Family phone
-   companion. Choose the phone owner and create a pairing code.
-2. Open the displayed HTTPS address ending in /companion on that phone.
+   companion. Choose the owner and Phone or Tablet / iPad, then create a code.
+2. Open the displayed HTTPS address ending in /companion on that device.
    Enter the one-time code within ten minutes. Keep the code private.
-   Each person can have one browser. Pair again to replace it, or use
-   Disconnect browser to revoke it. Pairing lasts up to 90 days.
+   Each person can pair a phone and a tablet. Their existing browser stays
+   paired as the phone. Pair again to replace a selected device, or use
+   Disconnect selected device. Pairing lasts up to 90 days.
 3. Tap a meal, enter a custom dinner or appointment, start a timer, add
    a shopping item or feature the existing photo album. Review and confirm.
    Appointments create a board card only. Choosing a numbered dinner queues
@@ -20,7 +21,7 @@ Phone controls
    ends automatically or when the service restarts. Guest mode hides it.
 4. Optional dictation sends up to 20 seconds to OpenAI for transcription.
    Preview request sends text for interpretation. Review and edit the form
-   before confirming. The two phones share 24 such API calls per UTC day.
+   before confirming. Household browsers share 24 such API calls per UTC day.
    Quick controls work without these calls. Use the saved API key with
    access to audio transcription and Responses. The microphone needs a
    compatible browser, HTTPS and microphone permission on that phone.
