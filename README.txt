@@ -1,4 +1,4 @@
-FLIGHT WALL 0.4.71 — FAMILY RECIPES AND YEARLY PAIRING
+FLIGHT WALL 0.4.72 — RECIPE SHOPPING
 
 Where’s Buzz? appears automatically with a fresh operating roster starting
 the day before duty, through matching layovers and for the hour after arrival.
@@ -39,6 +39,16 @@ Phone controls
 6. Lisa can dismiss her creative idea invitation or review it privately
    in Setup, under Lisa's private space and Helpful connections. A saved
    OpenAI key can be reused. Lisa chooses whether to enable inspiration.
+7. Open a recipe for either day and tap Add to shopping list beside each
+   ingredient you need. This sends its full line, including quantities, to
+   Alexa. Wait for Added or Already on list. Check Alexa means the result
+   is uncertain. Have everything or Everything gathered hides the buttons
+   for that recipe on paired devices. Edit checklist shows them again.
+   You can close the browser. Leave Flight Wall running on the TV for the
+   list email to Lisa 15 minutes after the last confirmed new ingredient.
+   Choose & email still selects dinner and sends the recipe separately.
+   The Quick control for a shopping item edits the separate Flight Wall
+   list. Recipe shopping needs the optional bridge in docs/ALEXA-SETUP.txt.
 
 Camera Highlights
 Press R on this card to switch between the 48-hour list and a 24-hour

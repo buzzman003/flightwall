@@ -42,3 +42,18 @@ dialog::backdrop{background:#030810bb}#sub{overflow-wrap:anywhere}#code{font:20p
 #editor{overscroll-behavior:contain}#editor .row{margin-top:12px}
 #recipe:not([hidden])~.row{position:sticky;bottom:-20px;background:#102034;padding:10px 0;border-top:1px solid var(--line)}
 @media(max-width:365px){.identity{font-size:12px}.meal em,.meal b{padding:0 8px}.meal small,.meal span{margin-inline:8px}}
+#recipe .groceries{border:0;padding:0;margin:0}
+.groceries>div,.groceries li{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.groceries>div strong{font-size:14px}
+.groceries.gathered>div strong,.groceries .existing,.groceries .added{color:#80e4bf}
+.groceries button{padding:7px 10px;color:var(--cyan);font-size:13px;min-height:44px}
+.groceries>div button,.groceries>.wide{color:var(--ink)}
+.groceries>div button{flex:0 0 auto}
+.groceries .hint{color:#bfd0e3}
+#recipe .groceries ul{list-style:none;padding:0;margin:0}
+#recipe .groceries li{border-top:1px solid var(--line);padding:8px 0;margin:0;line-height:1.35;font-size:15px}
+.groceries li>div{flex:0 0 110px;text-align:center;color:var(--sun);font-size:13px;font-weight:650}
+.groceries li>div:empty,.groceries .hint:empty{display:none}
+.groceries:not(.gathered) li>div:not(:empty){display:grid;align-items:center;min-height:48px}
+.groceries li button{width:100%;background:#12384d;border-color:#2a6073;line-height:1.2}
+@media(max-width:365px){.groceries li>div{flex-basis:96px}.groceries li button{padding:5px}.groceries>div{flex-wrap:wrap}}

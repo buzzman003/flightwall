@@ -58,6 +58,11 @@ phone-invites/
 timers.json
 timers.lock
 echo-timer-import/
+recipe-shopping.json
+recipe-add-*
+recipe-result-*
+recipe-claim-*
+recipe-ready.json
 echo-timers.json
 echo-alerts.json
 echo-shopping.json

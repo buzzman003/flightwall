@@ -201,6 +201,10 @@ class Companion:
         action = body.get("action")
         fields = {k: v for k, v in body.items() if k not in ("id", "confirm", "action")}
         args = {"request_id": request}
+        if action in ("ingredient", "gathered", "reopen"):
+            index = fields.pop("index") if action == "ingredient" else None
+            recipe = self._recipe(fields, now)
+            return {"shopping": self.callbacks["companion_checklist"](fields, recipe["ingredients"], action, index)}
         if action == "option" and set(fields) == {"option", "date", "generation"}:
             result = self.callbacks["companion_select_option"](args | fields)
             status = result.get("recipe_status")
@@ -314,7 +318,13 @@ class Companion:
                 return reply(200, state | {"session": session},
                              cookie=COOKIE + "=" + token + cookie + str(session["remaining"]))
             if endpoint == "recipe":
-                return reply(200, self._recipe(body, now))
+                recipe = self._recipe(body, now)
+                if callable(self.callbacks.get("companion_checklist")):
+                    try:
+                        recipe["shopping"] = self.callbacks["companion_checklist"](body, recipe["ingredients"])
+                    except (OSError, ValueError, KeyError, TypeError, RecursionError):
+                        pass  # A checklist failure should never hide a recipe.
+                return reply(200, recipe)
             if endpoint == "interpret" and set(body) == {"text"}:
                 return reply(200, self.ai.run("text", _line(body["text"], 600), now))
             if endpoint == "apply":

@@ -23,6 +23,7 @@ from .civic_alerts import CivicAlerts
 from .flight_brief_view import brief_rows
 from .commute import CommuteStore, attach_commute_plan
 from .recipe_mail import RecipeMail, ShoppingMail
+from .recipe_shopping import RecipeShopping
 from .household_calendar import HouseholdCalendars
 from .presence import PresenceStore
 from .messages import MessageFeeds
@@ -108,6 +109,8 @@ class Runtime:
         self.commute = CommuteStore(self.data_dir)
         self.recipe_mail = RecipeMail(data_dir, self.personal._locked, enabled=self._recipe_mail_enabled)
         self.shopping_mail = ShoppingMail(data_dir, self.personal._locked, enabled=self._shopping_mail_enabled)
+        self.recipe_shopping = RecipeShopping(data_dir, self._shopping_mail_enabled,
+                                              self.shopping_mail.schedule_recipe_list)
         self.timers = TimerStore(data_dir, self.config.get)
         self.flight_watches = FlightWatchStore(data_dir, self.config.get)
         self.personal_travel = PersonalTravel(data_dir, self.config.get)
@@ -982,7 +985,7 @@ class Runtime:
 
     def _run_recipe_mail(self):
         while not self.stop_event.is_set():
-            for mail in (self.recipe_mail, self.shopping_mail):
+            for mail in (self.recipe_shopping, self.recipe_mail, self.shopping_mail):
                 try:
                     mail.poll()
                 except Exception:
@@ -1040,6 +1043,7 @@ class Runtime:
             "companion_dinner_options": self.dinner_options.companion_dinner_options,
             "companion_select_option": lambda payload: self.select_dinner_option(payload, companion=True),
             "companion_recipe": self.recipe_mail.selection_status,
+            "companion_checklist": self.recipe_shopping.checklist,
             "update_presence": self.update_presence,
             "receive_notification": self.receive_notification,
             "setup_get": self.setup_get, "setup_save": self.setup_save,

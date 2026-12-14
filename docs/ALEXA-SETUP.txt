@@ -51,10 +51,31 @@ events while Flight Wall runs. The TV option "Shopping ticker" hides it.
 The existing Flight Wall list can share the ticker; edits in the skill
 continue to apply to that separate list. The fixed-recipient email command
 uses only a fresh, complete native shopping list.
-Bridge 1.1.2 requests Amazon's total unchecked-item count. Once it has that
+Bridge 1.2.0 requests Amazon's total unchecked-item count. Once it has that
 many distinct unchecked entries, it can send the complete list without
 reading old checked-off groceries. It follows additional pages when needed.
 If it cannot verify the whole list, it withholds the email.
+
+RECIPE SHOPPING (0.4.72)
+
+Install the matching flightwall_echo 1.2.0 component from the source archive
+in the private Home Assistant installation, keeping the existing Alexa Devices
+account and exchange mount. Updating the TV executable alone cannot do this.
+With the shopping mirror set up, the owner can opt in by creating an empty
+recipe-add-enabled file (owner root, mode 0600) alongside shopping-enabled
+in /userdata/system/configs/flightwall/echo-timer-import. Removing that marker
+stops new additions. The helper accepts only a fresh single-list connection.
+Keep Alexa enabled in Flight Wall and Guest mode off. A ready connection
+shows ingredient buttons in Companion. No Lambda or skill change is needed.
+
+Each tap requests one complete ingredient line. Identical active lines are
+skipped. Different descriptions or amounts can appear separately. Flight Wall
+will not automatically retry an uncertain write. Check the Amazon app if
+you see Check Alexa. On a full list (100 active items), check off purchased
+items before adding more. The existing shopping email binding also controls
+automatic list emails. A full list goes out after 15 minutes of no further
+new recipe items, provided at least one remains unchecked. It requires a
+fresh complete snapshot and expires after one additional hour of waiting.
 
 DINNER COMMAND UPDATE (0.4.1)
 

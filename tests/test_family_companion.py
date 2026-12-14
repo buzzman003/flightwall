@@ -27,6 +27,7 @@ def phone(tmp_path):
     calls = {"get_display_status": lambda: status, "companion_meals": runtime.personal.list_items,
              "companion_photo_focus": runtime.set_photo_focus, "companion_key": lambda: "synthetic",
              "companion_recipe": runtime.recipe_mail.selection_status,
+             "companion_checklist": runtime.recipe_shopping.checklist,
              "companion_dinner_options": runtime.dinner_options.companion_dinner_options,
              "companion_select_option": lambda p: runtime.select_dinner_option(p, companion=True),
              "select_dinner_option": runtime.select_dinner_option, "create_personal_item": runtime.create_personal_item,
@@ -247,6 +248,101 @@ def test_menu_preview_then_confirm_tomorrow_and_guard_stale_recipe(phone, tmp_pa
     assert phone("state").value()["meals"][state["tomorrow"]]["title"] == state["options"][2]["title"]
     phone.runtime.config.update({"guest_mode": True})
     assert phone("recipe", body).status == 403
+
+
+@pytest.fixture
+def groceries(phone, tmp_path):
+    join(phone)
+    phone.runtime.config.update({"alexa_enabled": True})
+    exchange = tmp_path / "echo-timer-import"
+    exchange.mkdir(mode=0o700, exist_ok=True)
+    for marker in ("shopping-enabled", "recipe-add-enabled"):
+        (exchange / marker).touch(mode=0o600)
+    sample = {"schema": 1, "sampled_at": datetime.now(timezone.utc).isoformat()}
+    private_json(exchange / "recipe-ready.json", sample)
+    private_json(exchange / "echo-shopping.json", sample | {"complete": True, "items": ["unrelated item"]})
+    state = phone("state", {"menu": "tomorrow"}).value()
+    return exchange, dict(option=3, date=state["tomorrow"], generation=state["generation"])
+
+
+def test_recipe_shopping_add_and_finish(phone, groceries, tmp_path):
+    exchange, menu = groceries
+    checklist = phone.runtime.recipe_shopping
+    checklist.schedule = Mock(return_value="scheduled")
+    recipe = phone("recipe", menu).value()
+    assert recipe["shopping"]["ready"] and not checklist.path.exists()
+    assert "unrelated item" not in str(recipe)
+    add = change("ingredient", **menu, index=0)
+    assert phone("apply", add).value()["shopping"]["items"][0] == "pending"
+    # A second paired family member cannot double-add the same ingredient.
+    join(phone, "chris", device="tablet")
+    assert phone("apply", add | {"id": "c"*32}).value()["shopping"]["items"][0] == "pending"
+    request, = exchange.glob("recipe-add-*.json")
+    job = json.loads(request.read_text(encoding="utf-8"))
+    assert job["item"] == recipe["ingredients"][0]
+    assert job["item"] not in checklist.path.read_text(encoding="utf-8")
+    assert phone("apply", change("gathered", **menu)).value()["shopping"]["gathered"]
+    assert phone("apply", add | {"index": 1}).value()["shopping"]["items"][1] is None
+    checklist.poll()
+    checklist.schedule.assert_not_called()
+    private_json(exchange / f"recipe-result-{job['id']}.json", {"schema": 1, "id": job["id"], "status": "added"})
+    checklist.poll()
+    checklist.poll()
+    checklist.schedule.assert_called_once_with(job["item"])
+    assert not list(exchange.glob("recipe-add-*.json"))
+    state = phone("recipe", menu).value()["shopping"]
+    assert state["gathered"] and state["items"][0] == "added"
+    assert not phone("apply", change("reopen", **menu)).value()["shopping"]["gathered"]
+    assert phone("apply", add).value()["shopping"]["items"][0] == "added"
+    assert not list(exchange.glob("recipe-add-*.json"))
+    assert not (tmp_path / "recipe-outbox.json").exists() and not phone.runtime.personal.list_items()
+
+
+def test_gathered_without_adds_is_shared_but_isolated_by_recipe(phone, groceries):
+    exchange, menu = groceries
+    assert phone("apply", change("gathered", **menu)).value()["shopping"]["gathered"]
+    assert phone("recipe", menu).value()["shopping"]["gathered"]
+    assert not phone("recipe", menu | {"option": 4}).value()["shopping"]["gathered"]
+    assert not list(exchange.glob("recipe-add-*.json"))
+    assert not phone.runtime.shopping_mail.outbox.exists()
+
+
+def test_ingredient_requires_exact_menu_index_and_private_connection(phone, groceries):
+    exchange, menu = groceries
+    add = change("ingredient", **menu, index=0)
+    assert phone("apply", add, Cookie="").status == 401
+    for invalid in ({"item": "other"}, {"recipient": "test"}, {"index": True}, {"index": -1},
+                    {"index": 100}, {"confirm": False}, {"generation": "1"*24}):
+        assert phone("apply", add | invalid).status == 400
+    (exchange / "recipe-add-enabled").unlink()
+    assert not phone("apply", add).value()["shopping"]["ready"]
+    phone.runtime.config.update({"guest_mode": True})
+    assert phone("apply", add).status == 403
+    assert not list(exchange.glob("recipe-add-*.json"))
+
+
+@pytest.mark.parametrize("status", ["unavailable", "existing", "unconfirmed", "timeout"])
+def test_no_mail_on_duplicate_or_failure(phone, groceries, status):
+    exchange, menu = groceries
+    add = change("ingredient", **menu, index=0)
+    phone("apply", add)
+    job = json.loads(next(exchange.glob("recipe-add-*.json")).read_text(encoding="utf-8"))
+    token = job["id"]
+    checklist = phone.runtime.recipe_shopping
+    checklist.schedule = Mock()
+    if status == "timeout":
+        (exchange / f"recipe-claim-{token}").touch(mode=0o600)
+        saved = checklist._load()
+        next(iter(saved.values()))["items"]["0"]["at"] = (datetime.now(timezone.utc)-timedelta(minutes=4)).isoformat()
+        private_json(checklist.path, saved)
+        status = "unconfirmed"
+    else:
+        private_json(exchange / f"recipe-result-{token}.json", {"schema": 1, "id": token, "status": status})
+    checklist.poll()
+    checklist.schedule.assert_not_called()
+    assert phone("recipe", menu).value()["shopping"]["items"][0] == status
+    phone("apply", add | {"id": "a"*32})
+    assert bool(list(exchange.glob("recipe-add-*.json"))) == (status == "unavailable")
 
 
 def test_evening_switch_and_read_only_today(phone):

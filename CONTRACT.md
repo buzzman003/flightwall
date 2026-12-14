@@ -1,3 +1,20 @@
+## 0.4.72 Recipe shopping
+
+With the local recipe-add opt-in, paired family devices can request an
+addition by index from today's or tomorrow's exact recipe. Never accept a
+raw item, account, list or recipient on this path. The local adapter checks
+the single native Amazon shopping list and claims each request durably.
+Verify the addition against a complete read. Never repeat a write whose
+outcome is unknown. Gathering a recipe only hides its controls. Preserve
+the receipt when editing resumes. Keep checklists private for three days.
+
+In addition to explicit voice sends, a confirmed new recipe item can
+schedule one automatic email of the full, current unchecked Alexa list to
+the locally bound recipient. Reset the 15-minute delay on further distinct
+additions. Require a verified list still containing an added item. Expire
+unsent batches an hour after their due time. Keep the recipe email and the
+separate Flight Wall list independent. No change to normal offline launch.
+
 ## 0.4.71 Browser lifetime and dinner previews
 
 Each browser has an absolute 365-day lifetime from pairing. On the first

@@ -77,7 +77,8 @@ def _source_files(source: Path, private_key: Path | None = None):
                       "shopping", "echo-timer-import", "echo-alert-inbox", "flightwall-highlights",
                       "phone-invites", "updates", "logs", "trip-weather"}
     forbidden_names.update({"echo-timers.json", "echo-shopping.json", "echo-alerts.json",
-                            "shopping-mail-outbox.json", "shopping-mail-recipient.json"})
+                            "shopping-mail-outbox.json", "shopping-mail-recipient.json",
+                            "recipe-shopping.json", "recipe-ready.json"})
     files = []
     total = 0
     for path in sorted(source.rglob("*")):
@@ -95,6 +96,7 @@ def _source_files(source: Path, private_key: Path | None = None):
             raise UpdateError("The application contains a special file that cannot be packaged.")
         name = path.name.lower()
         if (name in forbidden_names or name.endswith(("-private.pem", ".key", ".token", "token.txt", "-cache.json"))
+                or name.lstrip(".").startswith(("recipe-add-", "recipe-claim-", "recipe-result-", "recipe-shopping.json"))
                 or name.startswith("client_secret_") or name.startswith(".env.")):
             raise UpdateError("The source contains a potential credentials file; remove it before packaging.")
         with path.open("rb") as handle:

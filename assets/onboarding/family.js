@@ -2,6 +2,7 @@
 const $ = id => document.getElementById(id);
 const tell = text => { $('notice').textContent=text; };
 const node = (tag, text) => { const el=document.createElement(tag); el.textContent=text; return el; };
+const newId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,'0')).join('');
 const labels = {queued:'Recipe email queued.',accepted:'Gmail accepted the recipe email.',
   unconfirmed:'Recipe email status unknown.',expired:'Recipe email expired.',unavailable:'Could not queue the recipe email.'};
 let data, current, requestId, pending, capture, busy=false, session=0, menu, receivedAt;
@@ -169,7 +170,7 @@ async function edit(action, values={}) {
   const menuLabel=data.menuDate===data.today?'Today':'Tomorrow';
   const closed=action==='option' && data.todayClosed && data.menuDate===data.today;
   current={action, date:data.menuDate,generation:data.generation,option:values.number,moreToday};
-  requestId=Array.from(crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,'0')).join('');
+  requestId=newId();
   pending=null;
   const visible={title:date||action==='timer'||action==='shopping',sides:action==='dinner',
     date,clock:date,minutes:['appointment','timer','only','more'].includes(action)&&!moreToday};
@@ -213,13 +214,90 @@ async function edit(action, values={}) {
     const recipe=await api('recipe',{option,date,generation});
     if(current!==selection || !$('editor').open)return;
     $('recipe').replaceChildren();
-    for(const [label,tag,lines] of [['Ingredients','ul',recipe.ingredients],['Directions','ol',recipe.steps]]) {
-      const list=node(tag,'');
-      for(const text of lines)list.append(node('li',text));
-      $('recipe').append(node('h3',label),list);
-    }
+    showIngredients(selection,recipe);
+    const directions=node('ol','');
+    for(const text of recipe.steps)directions.append(node('li',text));
+    $('recipe').append(node('h3','Directions'),directions);
     $('apply').disabled=closed;
   } catch(e) { if(current===selection)$('recipe').textContent=e.message; }
+}
+function showIngredients(selection,recipe) {
+  const {option,date,generation}=selection, menuKey={option,date,generation};
+  const panel=node('section',''), note=node('p',''), list=node('ul',''), tools=node('div','');
+  panel.className='groceries';note.className='hint';note.setAttribute('role','status');
+  const rows=recipe.ingredients.map(text=>{
+    const row=node('li',''),control=node('div','');
+    row.append(node('span',text),control);list.append(row);
+    return control;
+  });
+  panel.append(node('h3','Ingredients'),tools,note,list);
+  $('recipe').append(panel);
+  const active=()=>current===selection && $('editor').open && panel.isConnected;
+  const states={added:'✓ Added',existing:'✓ Already on list',pending:'Adding…',unconfirmed:'Check Alexa'};
+  let state=recipe.shopping, timer, revision=0, writing=false;
+  function button(title,action,index) {
+    const el=node('button',title);
+    el.type='button';
+    if(index!==undefined)el.setAttribute('aria-label',title+' · '+recipe.ingredients[index]);
+    el.onclick=()=>update(action,index);
+    return el;
+  }
+  function render() {
+    clearTimeout(timer);
+    if(!active())return;
+    if(!state) {note.textContent='Shopping controls unavailable. Reopen this recipe to try again.';return;}
+    const pending=state.items.includes('pending'), added=state.items.includes('added');
+    panel.classList.toggle('gathered',state.gathered);
+    tools.replaceChildren();
+    const done=state.items.some(Boolean)?'Everything gathered':'Have everything';
+    if(state.gathered)tools.append(node('strong','✓ Everything gathered'),button('Edit checklist','reopen'));
+    else tools.append(node('strong','Alexa shopping list'),button(done,'gathered'));
+    const notes=[];
+    if(state.items.includes('unconfirmed'))notes.push('Check Alexa for unconfirmed items before adding them by hand.');
+    if(!state.gathered && !state.ready)notes.push('Alexa is offline. Keep Flight Wall open on the TV and try again shortly.');
+    if(state.items.includes('unavailable'))notes.push('An item couldn’t be added. Retry it or check Alexa.');
+    if(state.mailUnavailable)notes.push('List email unavailable. Check the Alexa app.');
+    else if(added||pending||!state.gathered && state.ready)
+      notes.push('List email for Lisa · 15 min after the last new ingredient. Keep Flight Wall open on the TV.');
+    note.textContent=notes.join(' ');
+    rows.forEach((control,i)=>{
+      const status=state.items[i];
+      control.replaceChildren();
+      if(status && states[status]) {
+        const badge=node('span',states[status]);badge.className=status;
+        control.append(badge);
+      } else if(!state.gathered && state.ready) {
+        control.append(button(status==='unavailable'?'Retry add':'+ Add to shopping list','ingredient',i));
+      }
+    });
+    if(!state.gathered && rows.length>5)list.after(bottom);
+    bottom.hidden=state.gathered;
+    bottom.disabled=false;
+    bottom.textContent=done;
+    if(pending || !state.ready && !state.gathered)timer=setTimeout(()=>update(),pending?3500:15000);
+  }
+  async function update(action,index) {
+    if(!active() || writing)return;
+    if(!action && document.hidden) {timer=setTimeout(()=>update(),5000);return;}
+    const seq=++revision;
+    if(action) {
+      writing=true;
+      for(const el of panel.querySelectorAll('button'))el.disabled=true;
+    }
+    try {
+      const result=action?await api('apply',{action,...menuKey,index,confirm:true,id:newId()}):await api('recipe',menuKey);
+      if(!active() || seq!==revision)return;
+      state=result.shopping;
+      render();
+    } catch(e) {
+      if(!active() || seq!==revision)return;
+      note.textContent=e.message+' Reopen the recipe to check your list.';
+      for(const el of panel.querySelectorAll('button'))el.disabled=true;
+    } finally {if(action)writing=false;}
+  }
+  const bottom=button('Have everything','gathered');
+  bottom.className='wide';
+  render();
 }
 for(const button of document.querySelectorAll('[data-act]')) button.onclick=()=>edit(button.dataset.act);
 $('close').onclick=()=>$('editor').close();

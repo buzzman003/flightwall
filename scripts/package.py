@@ -37,12 +37,14 @@ def main():
     private_dirs = {"__pycache__", "couple-photos", "echo-timer-import", "echo-alert-inbox", "flightwall-highlights"}
     private_files = {"visit-activity.json", "guest-ops-snapshot.json", "host-checkin.json", "hospitable.key"}
     private_files.update({"echo-timers.json", "echo-shopping.json", "echo-alerts.json",
-                          "shopping-mail-outbox.json", "shopping-mail-recipient.json"})
+                          "shopping-mail-outbox.json", "shopping-mail-recipient.json",
+                          "recipe-shopping.json", "recipe-ready.json"})
     # Audit the frozen tree once, then preserve every runtime file verbatim.
     _source_files(release)
 
     def private_path(path):
         return (any(part.casefold() in private_dirs for part in path.parts)
+                or path.name.casefold().lstrip(".").startswith(("recipe-add-", "recipe-claim-", "recipe-result-", "recipe-shopping.json"))
                 or path.name.casefold() in private_files or path.suffix == ".pyc")
 
     def source_filter(entry):

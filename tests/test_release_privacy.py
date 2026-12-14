@@ -28,6 +28,8 @@ class ReleasePrivacyTests(unittest.TestCase):
 
     def test_detached_runtime_files_cannot_be_signed_as_application_files(self):
         names = ("config.json", "state.json", "google-client.json", "google-token.json", "gmail-token.json",
+                 "recipe-shopping.json", "recipe-ready.json", "recipe-add-enabled", "recipe-add-abc.json",
+                 "recipe-result-def.json", "recipe-claim-abc", ".recipe-add-abc.json123",
                  "family-devices.json", "companion-usage.json", "camera-activities.json", "camera-count-usage.json",
                  "calendar-cache.json", "household-cache.json", "household-calendars.json", "messages-cache.json",
                  "research-cache.json", "inspiration-cache.json", "personal.json", "personal-dinner-details.json", "content.json", "layovers.json",

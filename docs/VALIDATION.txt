@@ -1,3 +1,15 @@
+0.4.72 RECIPE SHOPPING
+
+Test both menu days, two paired devices, stale or forged ingredient indices,
+gather and reopen, missing opt-in, ambiguous lists and lost replies. Check
+that one late addition postpones delivery and that fresh complete data and
+the same recipient are required at submission. Use synthetic lists and SMTP.
+The isolated browser preview exercised adding, gathering and reopening a
+sample recipe at phone width. Live confirmation still requires a real item
+the family wants and checking the resulting Alexa entry and Gmail delivery.
+Keep the TV app running for the separately installed 1.2.0 Echo bridge.
+Leaving the app can interrupt the list refresh and prevent delivery.
+
 0.4.71 YEARLY PAIRING AND RECIPES
 
 Check the 90-day browser migration, expired and replaced cookies, same-slot
