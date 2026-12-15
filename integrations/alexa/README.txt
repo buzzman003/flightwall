@@ -1,3 +1,11 @@
+DINNER CHOICES (0.4.80)
+
+Open the Flight Wall skill. Say "select menu option five" for the displayed
+favorite or "select menu option six" for the leftover idea. The existing
+number slot handles both after deploying the new Lambda and board. The
+first three choices are mains. The fourth is a dessert on new menus.
+If nobody has starred a recipe yet, the sixth choice keeps its number.
+
 TIMER FOLLOW-UP UPDATE (0.4.14)
 
   "Alexa, tell Flight Wall to set a pasta timer for two minutes."

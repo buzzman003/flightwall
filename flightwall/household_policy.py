@@ -353,17 +353,31 @@ def dinner_options_visible(status, config, now=None):
     except (ValueError, TypeError, OverflowError, ZoneInfoNotFoundError):
         return False
     if (not isinstance(options.get("generation"), str) or not re.fullmatch(r"[a-f0-9]{24}", options["generation"])
-            or not isinstance(options.get("options"), list) or len(options["options"]) != 4):
+            or not _valid_dinner_rows(options.get("options"))):
         return False
+    page = status.get("dinner_page", 0)
+    return page == 0 or page == 1 and _has_dinner_extras(options, config)
+
+
+def _has_dinner_extras(options, config):
+    return config.get("guest_mode", False) is False and _valid_dinner_rows(options.get("extras"), extras=True)
+
+
+def _valid_dinner_rows(rows, *, extras=False):
+    """Keep the four daily ideas intact if the optional second page is missing or invalid."""
+    if not isinstance(rows, list) or len(rows) not in ((1, 2) if extras else (4,)):
+        return False
+    slots = (5, 6) if extras else (1, 2, 3, 4)
+    dessert_slot = 5 if extras else 4
     numbers = set()
     def plain(value, maximum, *, empty=False):
         return (isinstance(value, str) and (empty or bool(value.strip())) and len(value) <= maximum
                 and not any(ord(char) < 32 or ord(char) == 127 or 0xD800 <= ord(char) <= 0xDFFF
                             or char in "\u2028\u2029" for char in value))
-    for row in options["options"]:
+    for row in rows:
         if (not isinstance(row, dict) or set(row) - {"number", "title", "sides", "minutes", "image_data", "dessert"}
-                or type(row.get("number")) is not int or not 1 <= row["number"] <= 4 or row["number"] in numbers
-                or "dessert" in row and (row["dessert"] is not True or row["number"] != 4)
+                or type(row.get("number")) is not int or row["number"] not in slots or row["number"] in numbers
+                or "dessert" in row and (row["dessert"] is not True or row["number"] != dessert_slot)
                 or not plain(row.get("title"), 80) or not plain(row.get("sides", ""), 120, empty=True)
                 or type(row.get("minutes")) is not int or not 1 <= row["minutes"] <= 120):
             return False
@@ -371,7 +385,7 @@ def dinner_options_visible(status, config, now=None):
         if data is not None and (not isinstance(data, str) or len(data) > 1_100_000 or not data.startswith("data:image/png;base64,")):
             return False
         numbers.add(row["number"])
-    return numbers == {1, 2, 3, 4}
+    return True
 
 
 def _cards(value):
@@ -644,6 +658,8 @@ def build_rotation(status, config, now=None, *, static_cards_open=True):
                 {"legs": travel[start:start + ROWS_PER_PAGE]})
     if dinner_options_visible(status, config, now):
         add("dinner_options")
+        if _has_dinner_extras(status["dinner_options"], config):
+            add("dinner_options", "dinner_options:extras", dinner_page=1)
     pending = pending_dinner(status, config, now)
     if pending is not None:
         add("personal", "personal:dinner-pending", pending)

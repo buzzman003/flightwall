@@ -694,7 +694,7 @@ def test_ambiguous_normalized_titles_require_a_number_without_writing(setup):
     document["options"][0]["title"], document["options"][1]["title"] = "Chicken-rice", "Chicken rice"
     private_json(feed.path, document)
     assert result["status"] == "ready"
-    with pytest.raises(PersonalError, match="select menu one, two, three, or four"):
+    with pytest.raises(PersonalError, match="select menu and the displayed number"):
         feed.select({"title": "CHICKEN, RICE", "date": result["date"],
                      "generation": result["generation"], "request_id": "ambiguous-title"}, NOW)
     assert personal.list_items(NOW) == []

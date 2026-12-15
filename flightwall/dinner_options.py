@@ -10,6 +10,7 @@ import base64
 import copy
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
+from functools import lru_cache
 from io import BytesIO
 import hashlib
 import json
@@ -27,7 +28,7 @@ from zoneinfo import ZoneInfo
 from PIL import Image
 
 from .config import DINNER_MAX_MONTHLY_LIMIT_USD, private_json
-from .family_cookbook import PHOTOS, family_recipes
+from .family_cookbook import PHOTOS, family_recipes, leftover_recipe
 from .household_policy import both_adults_away
 from .personal import PersonalError, PersonalStore, dinner_daily_window, dinner_meal_date
 
@@ -183,6 +184,17 @@ def _thumbnail(value):
     except (Image.DecompressionBombError, Image.DecompressionBombWarning) as error:
         raise ValueError("Invalid meal thumbnail") from error
     return value
+
+
+@lru_cache(maxsize=8)
+def _cookbook_image(title):
+    """Only package-owned serving suggestions may supply a missing image."""
+    root = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parents[1]))
+    path = root / "assets" / "onboarding" / PHOTOS[title]
+    try:
+        return _thumbnail("data:image/png;base64," + base64.b64encode(path.read_bytes()).decode("ascii"))
+    except (OSError, ValueError, EOFError, SyntaxError):
+        return None
 
 
 def parse_text(response, servings, max_minutes):
@@ -525,7 +537,31 @@ class DinnerOptions:
             day = None
         return {"status": status, "date": day, "generation": None, "generated_at": None, "options": []}
 
-    def status(self, now=None, include_recipes=False):
+    def _extras(self, today, target, options):
+        """Share the same two recipe snapshots across TV, phone and voice."""
+        from .family_pantry import Pantry
+        from .family_planner import recipe_key
+
+        shown = {row["title"].casefold() for row in options}
+        extra = []
+        try:
+            favorite = self.planner.daily_favorite(today, target, shown)
+            if favorite:
+                extra.append(favorite)
+                shown.add(favorite["title"].casefold())
+        except (OSError, ValueError, TypeError, KeyError, OverflowError, RecursionError):
+            pass  # A damaged planner does not block the other choices.
+        try:
+            kind = Pantry(self.data_dir).leftover_kind(today, target)
+        except (OSError, ValueError, TypeError, KeyError, OverflowError, RecursionError):
+            kind = None
+        extra.append(leftover_recipe(target, kind, shown))
+        for row in extra:
+            binding = f"{target}/{row['number']}/{recipe_key(row)}"
+            row["generation"] = hashlib.sha256(binding.encode("ascii")).hexdigest()[:24]
+        return extra
+
+    def status(self, now=None, include_recipes=False, *, companion=False):
         now = _now(now)
         try:
             config, zone, _, _, _, cap = self._settings()
@@ -547,6 +583,25 @@ class DinnerOptions:
                     fields |= {"servings", "ingredients", "steps"}
                 result["options"] = [{key: copy.deepcopy(row[key]) for key in fields | {"dessert"} if key in row}
                                      for row in document["options"]]
+                if result["status"] == "ready" and config.get("guest_mode") is False:
+                    target = date.fromisoformat(day)
+                    extra = self._extras(target, target, result["options"])
+                    if not companion:
+                        # Alexa has a single menu token, so bind it to both
+                        # cards. Changes to a favorite must invalidate stale
+                        # speech without disturbing the four original receipts.
+                        binding = "|".join([result["generation"], *(r["generation"] for r in extra)])
+                        if include_recipes:
+                            result["base_generation"] = result["generation"]
+                        result["generation"] = hashlib.sha256(binding.encode("ascii")).hexdigest()[:24]
+                    if include_recipes:
+                        result["extras"] = extra
+                    else:
+                        result["extras"] = [{k: row[k] for k in fields | {"dessert"} if k in row}
+                                            for row in extra]
+                        for row in result["extras"]:
+                            if not row.get("image_data") and row["title"] in PHOTOS:
+                                row["image_data"] = _cookbook_image(row["title"])
                 return result
             if day in usage["attempts"]:
                 return self._empty("failed", now)
@@ -576,7 +631,7 @@ class DinnerOptions:
             window = dinner_daily_window(config, now)
             if not window or (now >= window[1] and not preview):
                 return empty | {"status": "closed"}
-            current = self.status(now, include_recipes=True)
+            current = self.status(now, include_recipes=True, companion=True)
             if current["status"] == "ready" and current["date"] == day.isoformat():
                 return current | {"source": "generated"}
         # Use the same recipe, date, option and delivery checks as an AI menu.
@@ -586,7 +641,8 @@ class DinnerOptions:
         canonical = json.dumps([day.isoformat(), rows], sort_keys=True, ensure_ascii=True)
         generation = hashlib.sha256(canonical.encode("ascii")).hexdigest()[:24]
         return {"status": "ready", "source": "local", "date": day.isoformat(),
-                "generation": generation, "options": [row | {"image_data": None} for row in rows]}
+                "generation": generation, "options": [row | {"image_data": None} for row in rows],
+                "extras": self._extras(today, day, rows)}
 
     def voice_context(self, now=None):
         now = _now(now)
@@ -799,10 +855,11 @@ class DinnerOptions:
         return {"item": item, "created": created, "speech": "Dessert saved." if created else "Already saved."}
 
     def select(self, payload, now=None, *, on_selected=None, on_replay=None, companion=False):
+        from .family_planner import recipe_key
+
         now = _now(now)
         saved = companion and isinstance(payload, dict) and set(payload) == {"saved", "date", "request_id"}
         if saved:
-            from .family_planner import recipe_key
             config = self.config_getter()
             today = now.astimezone(ZoneInfo(config["timezone"])).date()
             pinned = self.planner.get(payload["saved"], today)
@@ -813,17 +870,17 @@ class DinnerOptions:
         selectors = ({"option", "date", "generation", "request_id"},
                      {"title", "date", "generation", "request_id"})
         if (not isinstance(payload, dict) or set(payload) not in selectors
-                or "option" in payload and (type(payload["option"]) is not int or not 1 <= payload["option"] <= 4)
+                or "option" in payload and (type(payload["option"]) is not int or not 1 <= payload["option"] <= 6)
                 or not isinstance(payload["generation"], str) or not _GENERATION.fullmatch(payload["generation"])
                 or not isinstance(payload["request_id"], str) or not 1 <= len(payload["request_id"]) <= 512
                 or not payload["request_id"].strip() or any(ord(c) < 32 or ord(c) == 127 for c in payload["request_id"])):
-            raise PersonalError("Choose one of today's four saved dinner options with its current date and generation.")
+            raise PersonalError("Choose a displayed dinner option with its current date and generation.")
         try:
             title = _selection_title(payload["title"]) if "title" in payload else None
             if title == "":
                 raise ValueError("A displayed dinner title is required")
         except ValueError:
-            raise PersonalError("Choose a displayed dinner title, or say select menu one, two, three, or four.") from None
+            raise PersonalError("Choose a displayed dinner title or menu number.") from None
         with self.storage._locked():
             try:
                 zone = ZoneInfo(self.config_getter().get("timezone", "UTC"))
@@ -835,29 +892,35 @@ class DinnerOptions:
                 if title is not None:
                     raise PersonalError("Choose a numbered dinner option.")
                 current = self.companion_dinner_options(now, _day(payload["date"]))
-                if saved and current["status"] == "ready":
-                    # A favorite still on this menu uses the same email receipt
-                    # as tapping its numbered card. Other meals use a snapshot.
-                    match = next((row for row in current["options"]
-                                  if recipe_key(row) == payload["generation"]), None)
-                    if match:
-                        payload.update(generation=current["generation"], option=match["number"])
-                    else:
-                        current = dict(current, generation=payload["generation"], options=[pinned])
-                        payload["option"] = 1
             else:
                 current = self.status(now, include_recipes=True)
             if (current["status"] != "ready" or payload["date"] != current["date"]
-                    or payload["generation"] != current["generation"]):
+                    or not companion and payload["generation"] != current["generation"]):
                 raise PersonalError("Those dinner options are no longer current. Refresh today's options before choosing.")
-            if title is None:
-                option = current["options"][payload["option"] - 1]
+            # Five can be absent. Never use a list index to resolve six.
+            menu = current["options"] + current.get("extras", [])
+            base_generation = current.get("base_generation", current["generation"])
+            if saved:
+                option = next((row for row in menu if recipe_key(row) == payload["generation"]), None)
+                if option is None:
+                    option, base_generation = pinned, payload["generation"]
+            elif title is None:
+                option = next((row for row in menu if row["number"] == payload["option"]), None)
+                if option is None or (companion and payload["generation"] != option.get("generation", base_generation)):
+                    raise PersonalError("That choice is no longer on this menu. Refresh before choosing.")
             else:
-                matches = [row for row in current["options"] if _selection_title(row["title"]) == title]
+                matches = [row for row in menu if _selection_title(row["title"]) == title]
                 if len(matches) != 1:
                     raise PersonalError("That title does not identify one of today's dinner choices. "
-                                        "Say select menu one, two, three, or four.")
+                                        "Say select menu and the displayed number.")
                 option = matches[0]
+            if option["number"] >= 5:
+                # One recipe may also be among the original four. Reuse
+                # its first receipt across saved, numbered and voice choices.
+                key = recipe_key(option)
+                option = next(row for row in menu if recipe_key(row) == key)
+            receipt = option.get("generation", base_generation)
+            option = {k: v for k, v in option.items() if k != "generation"}
             chosen = {"kind": "dinner", "title": option["title"], "date": current["date"],
                       "source": "manual", "request_id": payload["request_id"]}
             if option["sides"]:
@@ -868,15 +931,12 @@ class DinnerOptions:
                 result = self.personal.create(chosen)
             if not option.get("dessert") and (option.get("image_data") or option["title"] in PHOTOS):
                 try:
-                    image = option.get("image_data")
-                    if not image:
-                        root = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parents[1]))
-                        path = root / "assets" / "onboarding" / PHOTOS[option["title"]]
-                        image = "data:image/png;base64," + base64.b64encode(path.read_bytes()).decode("ascii")
-                    self._save_picture(result["item"], image, now)
+                    image = option.get("image_data") or _cookbook_image(option["title"])
+                    if image:
+                        self._save_picture(result["item"], image, now)
                 except (OSError, ValueError, TypeError, KeyError, OverflowError, PersonalError):
                     pass
             callback = on_selected if result.get("created") else on_replay
             if callback is not None and not result["item"].get("cancelled"):
-                callback(option, current["date"], current["generation"])
+                callback(option, current["date"], receipt)
             return result

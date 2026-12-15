@@ -26,7 +26,7 @@ def test_selection_maps_actual_daily_option_and_voice_context_never_exposes_reci
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
     ConfigStore(data).update({"timezone": "America/Chicago", "alexa_enabled": True, "control_port": port,
-                              "demo": False, "dinner_options_enabled": True,
+                              "demo": False, "guest_mode": False, "dinner_options_enabled": True,
                               "dinner_options_monthly_limit_usd": 3})
     rows = [{"number": index, "title": f"Fictional choice {index}", "sides": "Fictional peas",
              "minutes": 30 if index < 4 else 55, "servings": 8,
@@ -73,8 +73,9 @@ def test_selection_maps_actual_daily_option_and_voice_context_never_exposes_reci
         try:
             with patch.dict("os.environ", environment), patch.object(alexa, "build_opener", return_value=Transport()):
                 context = alexa.BoardClient().context()
+                generation = runtime.dinner_options.status(NOW)["generation"]
                 assert context["dinner_options_date"] == "2026-11-01"
-                assert context["dinner_options_generation"] == GENERATION
+                assert context["dinner_options_generation"] == generation
                 assert not {"options", "recipes", "presence", "kids", "title", "image_data"}.intersection(context)
                 envelope = {"context": {"System": {"application": {"applicationId": SKILL}}},
                             "request": {"type": "IntentRequest", "locale": "en-US", "requestId": "fictional-choice-request",
@@ -83,7 +84,7 @@ def test_selection_maps_actual_daily_option_and_voice_context_never_exposes_reci
                 assert "Saved Fictional choice 3" in response["response"]["outputSpeech"]["text"]
                 assert "Recipe email queued." in response["response"]["outputSpeech"]["text"]
                 assert writes == [("/api/v1/dinner-options/select", {"option": 3, "date": "2026-11-01",
-                                  "generation": GENERATION, "request_id": "fictional-choice-request"})]
+                                  "generation": generation, "request_id": "fictional-choice-request"})]
                 replay = alexa.lambda_handler(envelope, None)
                 assert "Already saved" in replay["response"]["outputSpeech"]["text"]
                 assert "Recipe email queued." in replay["response"]["outputSpeech"]["text"]
@@ -150,6 +151,45 @@ def test_selection_maps_actual_daily_option_and_voice_context_never_exposes_reci
                 assert "can't confirm" in select(4, "new-utterance-same-option")
                 assert runtime.recipe_mail.status()["recent"]["unconfirmed"] == 1
                 assert smtp.send_message.call_count == 2
+                smtp.send_message.side_effect = None
+                runtime.recipe_mail.next_connection = 0  # Skip the mock SMTP disconnect's retry delay.
+                _check_second_card(runtime, envelope, smtp, writes, rows[0])
                 paid_provider.assert_not_called()
         finally:
             runtime.stop()
+
+
+def _check_second_card(runtime, envelope, smtp, writes, base_recipe):
+    feed = runtime.dinner_options
+    feed.planner.save(base_recipe | {"title": "Fictional shared favorite"}, NOW.date(), favorite=True)
+    menu = feed.status(NOW, include_recipes=True)
+    extras = {row["number"]: row for row in menu["extras"]}
+    assert set(extras) == {5, 6}
+    assert extras[5]["title"] == "Fictional shared favorite"
+    context = alexa.BoardClient().context()
+    assert context["dinner_options_generation"] == menu["generation"]
+    assert not {"extras", "favorites", "options", "ingredients", "steps"}.intersection(context)
+    for number, word in [(5, "five"), (6, "six")]:
+        request = deepcopy(envelope)
+        request_id = f"fictional-second-card-{number}"
+        request["request"]["requestId"] = request_id
+        request["request"]["intent"]["slots"]["OptionNumber"]["value"] = word
+        recipe = extras[number]
+        before = smtp.send_message.call_count
+        for expected in ("Saved", "Already saved"):
+            reply = alexa.lambda_handler(request, None)
+            assert writes[-1] == ("/api/v1/dinner-options/select",
+                                  {"option": number, "date": "2026-11-01", "generation": menu["generation"],
+                                   "request_id": request_id})
+            speech = reply["response"]["outputSpeech"]["text"]
+            assert expected in speech and recipe["title"] in speech and "Recipe email queued." in speech
+            assert "synthetic-recipient" not in json.dumps(reply)
+        assert runtime.personal.list_items(NOW)[0]["title"] == recipe["title"]
+        assert runtime.recipe_mail.status()["recent"]["queued"] == 1
+        runtime.recipe_mail.poll()
+        runtime.recipe_mail.poll()
+        assert smtp.send_message.call_count == before + 1
+        message = smtp.send_message.call_args.args[0]
+        assert str(message["To"]) == "synthetic-recipient@example.net"
+        assert recipe["title"] in message["Subject"]
+        assert all(line in message.get_content() for line in recipe["ingredients"] + recipe["steps"])

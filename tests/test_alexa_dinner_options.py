@@ -115,9 +115,10 @@ def test_uncertain_selection_retry_keeps_original_date_generation_option_and_req
 
 
 def test_unknown_option_reasks_without_saving_and_pins_generation_at_first_request(board):
-    for value in (None, "0", "5", "-1", "1.0", "three", True):
+    for value in (None, "0", "7", 7, "-1", "1.0", "three or six", "05", "six tomorrow", True):
         response = alexa.lambda_handler(event(number=value), None)
         assert "Which dinner option?" in speech(response)
+        assert "one through six" in speech(response)
         assert not board.calls
     first = alexa.lambda_handler(event(number=None), None)
     board.context_value["dinner_options_generation"] = "c3" * 12
@@ -200,7 +201,7 @@ def test_selection_model_uses_bounded_number_slot_and_clear_phrase():
     assert "select dinner option {OptionNumber}" in intent["samples"]
 
 
-@pytest.mark.parametrize("number", ["1", "2", "3", "4"])
+@pytest.mark.parametrize("number", ["1", "2", "3", "4", "5", "6"])
 def test_menu_option_phrase_selects_today_number_and_never_guesses_when_unready(board, number):
     model_path = Path(__file__).resolve().parents[1] / "integrations/alexa/interaction-model-en-US.json"
     intents = json.loads(model_path.read_text())["interactionModel"]["languageModel"]["intents"]
@@ -220,6 +221,47 @@ def test_menu_option_phrase_selects_today_number_and_never_guesses_when_unready(
     unavailable = alexa.lambda_handler(event(matches[0]["name"], number=number, request_id="unready-menu"), None)
     assert "not ready" in speech(unavailable)
     assert len(board.calls) == 1
+
+
+@pytest.mark.parametrize("number,expected", [("five", 5), ("Six", 6), (5, 5), (6, 6)])
+def test_extra_numbers_retain_the_original_generation_on_retry(board, number, expected):
+    board.fail_after_save = True
+    failed = alexa.lambda_handler(event(number=number), None)
+    assert "could not confirm" in speech(failed)
+    board.context_value["dinner_options_generation"] = "b2" * 12
+    retried = alexa.lambda_handler(event("AMAZON.YesIntent", previous=failed, request_id="retry"), None)
+    assert board.calls == [{"option": expected, "date": "2026-11-01", "generation": GENERATION,
+                            "request_id": "synthetic-select"}] * 2
+    assert "Already saved" in speech(retried)
+    assert len(board.store.list_items(NOW)) == 1
+
+
+@pytest.mark.parametrize("title,expected", [
+    ("menu option five", 5), ("menu six", 6), ("option number 6", 6), ("five", 5), ("number six", 6),
+    ("the favorite", 5), ("leftover idea", 6),
+])
+def test_wide_select_intent_recovers_exact_second_card_commands(board, title, expected):
+    response = alexa.lambda_handler(title_event(title), None)
+    assert board.calls == [{"option": expected, "date": "2026-11-01", "generation": GENERATION,
+                            "request_id": "synthetic-title-select"}]
+    assert "Fictional board-selected curry" in speech(response)
+
+
+def test_leftover_dish_is_still_a_title_and_missing_extras_cannot_set_dinner(board):
+    assert alexa._displayed_number("Leftover turkey soup") is None
+    assert alexa._displayed_number("Favorite turkey pasta") is None
+    with patch.object(board, "select_dinner_option", side_effect=alexa.BoardError(
+            retryable=False, public_message="No favorite is displayed.")):
+        response = alexa.lambda_handler(event(number="5"), None)
+    assert "No favorite is displayed." in speech(response)
+    assert not board.store.list_items(NOW)
+
+
+def test_dessert_selection_is_read_back_as_dessert(board):
+    result = board.select_dinner_option({"date": "2026-11-01", "request_id": "test-dessert"})
+    result["item"].update(title="Peach crumble", dessert=True)
+    response = alexa._saved_personal_response(result, "dinner", {})
+    assert "Peach crumble for dessert today" in speech(response)
 
 
 def test_title_select_sends_only_bounded_title_and_pinned_identity_reads_server_result(board):

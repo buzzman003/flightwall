@@ -67,9 +67,12 @@ dialog::backdrop{background:#030810bb}#sub{overflow-wrap:anywhere}#code{font:20p
 .ideaStar:focus-visible{outline-offset:2px;outline-width:3px}
 .featured,.favoriteSlot{grid-column:1/-1}
 .featured .meal{border-color:#957746;background:linear-gradient(115deg,#312b24,#172c42)}
-.featured:not(.noPhoto) .meal{display:grid;grid-template-columns:35% minmax(0,1fr);grid-template-rows:auto auto 1fr auto;padding:0;align-items:start}
-.featured .meal img{grid-row:1/5;width:100%;height:100%;min-height:118px;aspect-ratio:auto;object-fit:cover}
-.featured .meal b{grid-row:4;padding-bottom:11px}
+.featured:not(.noPhoto) .meal{position:relative;padding-left:35%;min-height:120px}
+.featured .meal img{position:absolute;inset:0 auto 0 0;width:35%;height:100%;aspect-ratio:auto;object-fit:cover}
+.featured.noPhoto .meal{padding-top:4px}
+.featured.noPhoto .meal small:first-child{margin-right:58px;min-height:34px}
+.leftover .meal,.favoriteSlot.leftover{border-color:#337d7a;background:linear-gradient(115deg,#103b43,#132940)}
+.leftover .meal small,.favoriteSlot.leftover{color:#90e7d3}
 .featured .meal.selected{border-color:var(--sun)}
 .featured:not(.noPhoto) .ideaStar{left:6px;right:auto}
 .mealTile.dessert:not(.featured) .meal{background:linear-gradient(150deg,#432e48,#1d273f)}

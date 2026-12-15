@@ -173,6 +173,49 @@ _MAINS = tuple(group[(start + index * stride) % len(group)]
                for index in range(20) for group, start, stride in _ROTATIONS)
 
 
+# Point at complete, illustrated recipes and make the leftover substitution
+# explicit in the ingredient checklist as well as the emailed instructions.
+_REUSE = (
+    ("turkey", "Turkey apple and brie panini", "roast turkey", 1, "1 1/2 lb sliced cooked turkey"),
+    ("chicken", "Pesto chicken tortellini", "roast chicken", 3, "4 cups shredded cooked chicken"),
+    ("pork", "Peach BBQ pulled pork bowls", "pulled pork", 0, "2 lb shredded cooked pork"),
+    ("vegetables", "Spinach and feta quesadillas", "cooked vegetables", 1,
+     "3 cups chopped cooked spinach or other vegetables, drained"),
+    ("shrimp", "Pineapple shrimp rice bowls", "cooked shrimp", 0, "2 lb cooked peeled shrimp"),
+    ("beef", "Ginger bulgogi beef bowls", "roast beef", 1, "2 lb sliced cooked roast beef"),
+    ("chicken", "Barbecue chicken loaded potatoes", "shredded chicken", 3, "2 lb shredded cooked chicken"),
+    ("salmon", "Golden salmon cakes", "baked salmon", 0, "3 lb cooked salmon, flaked and deboned"),
+    ("guacamole", "Black bean and sweet corn tacos", "guacamole", 6, "2 cups guacamole"),
+    ("steak", "Beef gyro pitas", "sliced steak", 0, "2 lb thinly sliced cooked steak"),
+)
+_BY_TITLE = {meal.title: meal for meal in _MAINS}
+
+
+def leftover_recipe(day, kind, shown):
+    """Prefer a reported ingredient, otherwise rotate conditional suggestions."""
+    start = day.toordinal() % len(_REUSE)
+    choices = _REUSE[start:] + _REUSE[:start]
+    choices = [row for row in choices if row[1].casefold() not in shown]
+    _, title, food, slot, amount = next((row for row in choices if row[0] == kind), choices[0])
+    meal = _BY_TITLE[title]
+    ingredients, steps = list(meal.ingredients), list(meal.steps)
+    ingredients[slot] = amount
+    if title == "Spinach and feta quesadillas":
+        steps[0] = "Heat oven to 425°F. Pat the vegetables dry and mix with feta, mozzarella and scallions."
+    elif title == "Black bean and sweet corn tacos":
+        steps[1] = "Stir lime juice into the guacamole. Warm tortillas in a dry skillet and wrap in a clean towel."
+        steps[2] = steps[2].replace("avocado", "guacamole")
+    elif title == "Beef gyro pitas":
+        steps[2] = "Warm sliced steak in batches with a splash of water in a covered skillet. Warm pitas separately."
+    elif title == "Golden salmon cakes":
+        steps[2] = steps[2].replace("160°F", "165°F")
+    steps.insert(0, "Check that you have enough safely stored " + food
+                 + " or prepare it fresh. When reheating leftovers, check for 165°F throughout before serving.")
+    return {"number": 6, "title": title, "sides": "If you have " + food + " • " + meal.sides,
+            "servings": 8, "minutes": meal.minutes, "ingredients": ingredients, "steps": steps,
+            "image_data": None}
+
+
 def family_recipes(day: date) -> list[dict]:
     """Keep a preview stable overnight, with different choices on consecutive days."""
     offset = (day - _ANCHOR).days

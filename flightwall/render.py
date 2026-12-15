@@ -680,20 +680,20 @@ def _dinner_kids_allowed(state, config, now):
     return isinstance(context, dict) and context.get("kids_home") is True
 
 
-def _draw_title(draw, title, xy, width, height, scales=(4, 3, 2), color=WHITE):
+def _draw_title(draw, title, xy, width, height, scales=(4, 3, 2), color=WHITE, *, gap=9):
     """Fit a complete short title, wrapping words before reducing its size."""
     title = " ".join(_clean(title).split())
     for scale in scales:
         chars = max(1, (width + scale) // (6 * scale))
         lines = textwrap.wrap(title, width=chars, break_long_words=True, break_on_hyphens=False)
-        line_height = 7 * scale + 9
-        capacity = max(1, (height + 9) // line_height)
+        line_height = 7 * scale + gap
+        capacity = max(1, (height + gap) // line_height)
         if len(lines) <= capacity:
             break
     if len(lines) > capacity:
         lines = lines[:capacity]
         lines[-1] = lines[-1][:max(0, chars - 2)].rstrip() + ".."
-    text_height = len(lines) * line_height - 9
+    text_height = len(lines) * line_height - gap
     x, y = xy
     y += max(0, (height - text_height) // 2)
     for index, line in enumerate(lines):
@@ -846,8 +846,78 @@ def _dinner_option_photo_box(index):
     return 22 + index * 122, 90, 104, 53
 
 
+def _dinner_tiles(state):
+    """Use identical photo bounds on the LED board and the presentation layer."""
+    menu = state["dinner_options"]
+    if state.get("dinner_page") == 1:
+        extras = {row["number"]: row for row in menu["extras"]}
+        for index, number in enumerate((5, 6)):
+            yield number, (22, 67 + 86 * index, 70, 70), extras.get(number)
+    else:
+        for option in sorted(menu["options"], key=lambda row: row["number"]):
+            number = option["number"]
+            yield number, _dinner_option_photo_box(number - 1), option
+
+
+@lru_cache(maxsize=2)
+def _dinner_symbol(number):
+    """Pixel illustrations for saved recipes that have no photo."""
+    art = Image.new("RGB", (70, 70), BG)
+    pen = ImageDraw.Draw(art)
+    pen.ellipse((4, 4, 65, 65), fill=PANEL, outline=LINE)
+    if number == 5:
+        pen.polygon([(35, 12), (42, 27), (58, 29), (46, 41), (49, 57),
+                     (35, 49), (21, 57), (24, 41), (12, 29), (28, 27)], fill=AMBER)
+        pen.polygon([(35, 12), (35, 35), (12, 29), (28, 27)], fill=(255, 223, 133))
+        pen.polygon([(35, 35), (58, 29), (46, 41), (49, 57)], fill=(237, 133, 49))
+        for x, y in ((17, 18), (53, 16), (58, 46)):
+            pen.line((x - 2, y, x + 2, y), WHITE)
+            pen.line((x, y - 2, x, y + 2), WHITE)
+    else:
+        for x, y in ((24, 20), (35, 14), (46, 20)):
+            pen.line([(x, 31), (x + 2, 27), (x - 2, y + 4), (x, y)], fill=WHITE, width=2)
+        pen.rectangle((26, 54, 44, 56), fill=CYAN)
+        pen.chord((12, 18, 58, 53), 0, 180, fill=CYAN)
+        pen.line((12, 36, 58, 36), fill=BG, width=2)
+        pen.line((11, 34, 59, 34), fill=GREEN, width=2)
+        pen.line([(18, 40), (22, 45), (28, 48)], fill=WHITE, width=2)
+    return art
+
+
+def _dinner_extra(draw, image, panel, number, box, option):
+    from .display import decode_artwork
+    from PIL import ImageOps
+    x, y, w, h = box
+    top = y - 6
+    color = AMBER if number == 5 else CYAN
+    label = "FAMILY FAVORITE" if number == 5 else "LEFTOVER IDEA"
+    draw.rectangle((15, top, 497, top + 81), fill=panel, outline=LINE)
+    picture = decode_artwork(option.get("image_data")) if option else None
+    if picture is None:
+        picture = _dinner_symbol(number)
+    else:
+        picture = ImageOps.fit(picture, (w, h), method=Image.Resampling.LANCZOS)
+    image.paste(picture, (x, y))
+    if not option:
+        _text(draw, (107, top + 17), label, MUTED, tracking=1)
+        hint = ("Star a recipe in the Companion" if number == 5
+                else "Tap 'We made this' to log leftovers")
+        _draw_title(draw, hint, (107, top + 32), 380, 37, scales=(2, 1))
+        return
+    draw.rectangle((105, top + 4, 124, top + 21), fill=color)
+    _text(draw, (110, top + 6), str(number), BG, 2)
+    _text(draw, (134, top + 11), label, color, tracking=1)
+    if option.get("dessert"):
+        _text(draw, (250, top + 11), "DESSERT", CYAN)
+    _text(draw, (487, top + 11), f"{option['minutes']} MIN", MUTED, align="right")
+    sides = option.get("sides")
+    _draw_title(draw, option["title"], (107, top + 26), 380, 32 if sides else 52, scales=(2, 1), gap=4)
+    if sides:
+        _paragraph(draw, sides, (107, top + 61), 380, lines=2, color=MUTED, gap=3)
+
+
 def _dinner_options(draw, image, state, config, now):
-    """Four numbered ideas; warm context after lunch, without alerts or sound."""
+    """Daily ideas and optional second page share the same afternoon palette."""
     from .display import decode_artwork
     local = now.astimezone(_tz(config))
     choosing = (local.hour, local.minute) >= (14, 30)
@@ -856,9 +926,11 @@ def _dinner_options(draw, image, state, config, now):
     image.paste(background, (0, 0, 512, 256))
     _header(draw, state, now, "WHAT'S FOR DINNER?", page_scale=2, page_color=AMBER if choosing else CYAN)
     _text(draw, (497, 44), local.strftime("%a %d %b"), AMBER, align="right", max_width=170)
-    options = sorted(state["dinner_options"]["options"], key=lambda row: row["number"])
-    for index, option in enumerate(options):
-        photo_x, photo_y, photo_width, photo_height = _dinner_option_photo_box(index)
+    for number, box, option in _dinner_tiles(state):
+        if number in (5, 6):
+            _dinner_extra(draw, image, panel, number, box, option)
+            continue
+        photo_x, photo_y, photo_width, photo_height = box
         x = photo_x - 7
         draw.rectangle((x, 61, x + 116, 228), fill=panel, outline=LINE)
         _text(draw, (x + 8, 68), str(option["number"]), AMBER, 2)

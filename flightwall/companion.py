@@ -64,6 +64,36 @@ def _photo(row):
     return "/companion/" + path if path else None
 
 
+def _menu_rows(menu):
+    """Return each recipe with its own version, even if the first four don't change."""
+    if menu.get("status") != "ready":
+        return
+    for row in menu["options"][:4]:
+        yield row, menu["generation"]
+    for row in menu.get("extras", []):
+        if row["number"] in (5, 6):
+            yield row, row["generation"]
+
+
+def _tile(choice, images):
+    item = {k: choice[k] for k in ("number", "title", "minutes", "sides", "servings")}
+    item.update(key=recipe_key(choice), cover=_photo(choice))
+    if choice.get("dessert") is True:
+        item["dessert"] = True
+    if images:
+        item["image"] = choice.get("image_data")
+    return item
+
+
+def _featured_picks(menu, images):
+    picks = {"favoritePick": None, "leftoverPick": None}
+    for row, generation in _menu_rows(menu):
+        if row["number"] in (5, 6):
+            name = "favoritePick" if row["number"] == 5 else "leftoverPick"
+            picks[name] = _tile(row, images) | {"generation": generation}
+    return picks
+
+
 class Companion:
     def __init__(self, parent):
         self.parent = parent
@@ -164,22 +194,6 @@ class Companion:
             row["cover"] = _photo(row)
         return library
 
-    def _favorite_pick(self, library, today, target, options, images):
-        """Rotate one saved recipe independently of the four numbered choices."""
-        favorites = library["favorites"]
-        if not favorites:
-            return None
-        shown = {row["title"].casefold() for row in options}
-        start = target.toordinal() % len(favorites)
-        order = favorites[start:] + favorites[:start]
-        pick = next((row for row in order if row["title"].casefold() not in shown), order[0])
-        if images:
-            saved = self.planner.get(pick["key"], today)
-            if not saved:
-                return None
-            return pick | {"image": saved.get("image_data")}
-        return pick
-
     def _resolve_recipe(self, body, now):
         day = _week_day(body["date"], now.date())
         menu = self.callbacks["companion_dinner_options"](now, day, preview=True)
@@ -189,18 +203,23 @@ class Companion:
             recipe = self.planner.get(body["saved"], now.date())
             if not recipe:
                 raise SetupError("That recipe is no longer saved. Refresh your planner.")
-            match = next((row for row in menu["options"] if recipe_key(row) == body["saved"]), None)
-            return recipe, {"date": body["date"], "option": (match or recipe)["number"],
-                            "generation": menu["generation"] if match else body["saved"]}
-        if (set(body) != {"option", "date", "generation"} or type(body["option"]) is not int
-                or not 1 <= body["option"] <= 4 or not isinstance(body["generation"], str)
-                or not re.fullmatch("[a-f0-9]{24}", body["generation"])):
-            raise ValueError
-        if menu["generation"] == body["generation"]:
-            for row in menu["options"]:
-                if row["number"] == body["option"]:
-                    return row, body
-        raise SetupError("The menu changed. Refresh before choosing a recipe.")
+        else:
+            if (set(body) != {"option", "date", "generation"} or type(body["option"]) is not int
+                    or not 1 <= body["option"] <= 6 or not isinstance(body["generation"], str)
+                    or not re.fullmatch("[a-f0-9]{24}", body["generation"])):
+                raise ValueError
+            recipe = next((row for row, generation in _menu_rows(menu)
+                           if row["number"] == body["option"] and generation == body["generation"]), None)
+            if not recipe:
+                raise SetupError("The menu changed. Refresh before choosing a recipe.")
+            if body["option"] <= 4:
+                return recipe, body
+        # A favorite can repeat a daily pick. Share the ingredient checklist
+        # with that pick and with the same recipe opened through the planner.
+        key = recipe_key(recipe)
+        match, generation = next(((row, token) for row, token in _menu_rows(menu)
+                                  if recipe_key(row) == key), (recipe, key))
+        return recipe, {"date": body["date"], "option": match["number"], "generation": generation}
 
     def _state(self, person, config, now, include_images, menu_day=None):
         board = self.callbacks["get_display_status"]()
@@ -215,15 +234,10 @@ class Companion:
             target = _week_day(menu_day, day)
         ideas = self.callbacks["companion_dinner_options"](now, target, preview=True)
         options = []
+        picks = {"favoritePick": None, "leftoverPick": None}
         if ideas.get("status") == "ready" and ideas.get("date") == str(target):
-            for choice in ideas.get("options", [])[:4]:
-                option = {k: choice.get(k) for k in ("number", "title", "minutes", "sides", "servings")}
-                option.update(key=recipe_key(choice), cover=_photo(choice))
-                if choice.get("dessert") is True:
-                    option["dessert"] = True
-                if include_images:
-                    option["image"] = choice.get("image_data")
-                options.append(option)
+            options = [_tile(choice, include_images) for choice in ideas["options"][:4]]
+            picks = _featured_picks(ideas, include_images)
         meals = {}
         if config.get("personal_enabled"):
             for item in self.callbacks["companion_meals"]():
@@ -233,25 +247,28 @@ class Companion:
                         meals[str(when)] = {k: item.get(k) for k in ("title", "sides", "ready_at")}
         recipe = None
         meal = meals.get(str(target), {})
-        selected = [o for o in ideas.get("options", []) if meal.get("title") == o.get("title")
-                    and (meal.get("sides") or "") == (o.get("sides") or "")]
-        if (len(selected) == 1 and ideas.get("date") == str(target) and ideas.get("generation")
-                and callable(self.callbacks.get("companion_recipe"))):
-            recipe = self.callbacks["companion_recipe"](selected[0]["number"], str(target), ideas["generation"])
+        if meal and options and callable(self.callbacks.get("companion_recipe")):
+            matches = [(row, generation) for row, generation in _menu_rows(ideas)
+                       if not row.get("dessert") and meal.get("title") == row["title"]
+                       and (meal.get("sides") or "") == (row.get("sides") or "")]
+            if len({recipe_key(row) for row, _ in matches}) == 1:
+                for row, generation in matches:
+                    recipe = self.callbacks["companion_recipe"](row["number"], str(target), generation)
+                    if recipe in RESULTS:
+                        break
         focus = board.get("photo_focus")
         if focus and datetime.fromisoformat(focus["until"]) <= now:
             focus = None
-        library = favorite = None
+        library = None
         if options:
             try:
                 library = self._library(day)
-                favorite = self._favorite_pick(library, day, target, options, include_images)
             except (ValueError, OSError, TypeError, KeyError):
                 pass  # Keep dinner selections available if the planner needs repair.
         pantry = None
         if options:
             try:
-                choices = {recipe_key(row): row for row in ideas["options"][:4]}
+                choices = {recipe_key(row): row for row, _ in _menu_rows(ideas)}
                 for entry in (library or {}).get("favorites", []):
                     if entry["key"] not in choices:
                         saved = self.planner.get(entry["key"], day)
@@ -263,7 +280,7 @@ class Companion:
         return {"person": person, "today": str(day), "tomorrow": str(day + timedelta(days=1)),
                 "pantry": pantry,
                 "media": family_media.summary(self.parent.data_dir, person, config.get("couple_photos_enabled") is True),
-                "favoritePick": favorite, "desserts": library["desserts"] if library else {},
+                **picks, "desserts": library["desserts"] if library else {},
                 "dates": [str(day + timedelta(days=i)) for i in range(7)], "library": library,
                 "menuDate": str(target), "todayClosed": closed, "menuSource": ideas.get("source"),
                 "inspirationOffer": person == "lisa" and config.get("inspiration_enabled") is False,
@@ -348,8 +365,7 @@ class Companion:
             if action == "favorite":
                 target = _week_day(fields["date"], today)
                 menu = self.callbacks["companion_dinner_options"](now, target, preview=True)
-                return {"library": library, "favoritePick": self._favorite_pick(
-                    library, today, target, menu["options"], True)}
+                return {"library": library, **_featured_picks(menu, True)}
             return {"library": library}
         if action == "option" and set(fields) in ({"option", "date", "generation"}, {"saved", "date"}):
             result = self.callbacks["companion_select_option"](args | fields)

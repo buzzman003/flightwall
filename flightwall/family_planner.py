@@ -28,15 +28,18 @@ _LOCK = threading.Lock()
 
 def _content(recipe):
     """Use the dinner generator's bounds for both cookbook and generated meals."""
+    if isinstance(recipe, dict) and recipe.get("number") in (5, 6) and "generation" in recipe:
+        _key(recipe["generation"])
+        recipe = {k: v for k, v in recipe.items() if k != "generation"}
     if not isinstance(recipe, dict) or set(recipe) - {"image_data", "dessert"} != _FIELDS:
         raise ValueError("Invalid recipe fields")
-    for field, low, high in (("number", 1, 4), ("servings", 1, 20), ("minutes", 20, 60)):
+    for field, low, high in (("number", 1, 6), ("servings", 1, 20), ("minutes", 20, 60)):
         if type(recipe[field]) is not int or not low <= recipe[field] <= high:
             raise ValueError("Invalid recipe number, time or portions")
     result = {"title": _plain(recipe["title"], 80), "sides": _plain(recipe["sides"], 120, empty=True),
               "servings": recipe["servings"], "minutes": recipe["minutes"]}
     if "dessert" in recipe:
-        if recipe["dessert"] is not True or recipe["number"] != 4:
+        if recipe["dessert"] is not True or recipe["number"] not in (4, 5):
             raise ValueError("Invalid dessert option")
         result["dessert"] = True
     for field, count, width in (("ingredients", 20, 180), ("steps", 12, 240)):
@@ -59,7 +62,11 @@ def _snapshot(recipe):
         image = _thumbnail(recipe.get("image_data"))
     except (OSError, SyntaxError, EOFError) as error:
         raise ValueError("Invalid recipe image") from error
-    return {**content, "number": recipe["number"], "image_data": image}
+    # Extra slots are display positions. Keep snapshots readable by prior releases.
+    number = recipe["number"]
+    if number in (5, 6):
+        number = 4 if content.get("dessert") else 1
+    return {**content, "number": number, "image_data": image}
 
 
 def _key(value):
@@ -209,6 +216,20 @@ class FamilyPlanner:
     def get(self, key, today):
         with _LOCK:
             return deepcopy(self._load(today)["recipes"].get(_key(key)))
+
+    def daily_favorite(self, today, target, titles):
+        """Use the same rotation as the Companion, from one consistent planner read."""
+        _check_day(target, today)
+        with _LOCK:
+            document = self._load(today)
+            keys = document["favorites"]
+            if not keys:
+                return None
+            start = target.toordinal() % len(keys)
+            recipes = document["recipes"]
+            pick = next((key for key in keys[start:] + keys[:start]
+                         if recipes[key]["title"].casefold() not in titles), keys[start])
+            return deepcopy(recipes[pick]) | {"number": 5}
 
     def save(self, recipe, today, *, favorite=None, day=None):
         if ((favorite is not None and type(favorite) is not bool)

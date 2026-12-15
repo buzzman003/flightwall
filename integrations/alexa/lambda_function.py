@@ -35,7 +35,9 @@ HELP = ("You can say, start a pasta timer for five minutes, list timers, or canc
         "Say shopping list to show it, or email the shopping list to Lisa. "
         "I confirm appointments and flight requests before saving. For dinner instructions, say dinner help.")
 DINNER_HELP = ("Say, set dinner card to chicken teriyaki. "
-               "I'll ask about sides and time.")
+               "For the favorite, say select menu five. For leftovers, say select menu six.")
+DINNER_OPTION_PROMPT = "Which dinner option? Say select menu followed by a displayed number from one through six."
+DINNER_NUMBERS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6}
 DINNER_DAY_INTENTS = {"AddDinnerTodayIntent": 0, "AddDinnerTomorrowIntent": 1}
 DINNER_TEXT_SLOTS = {"AddDinnerIntent": "Meal", **dict.fromkeys(DINNER_DAY_INTENTS, "Meal"),
                      "SetDinnerSidesIntent": "Sides", "SetDinnerReadyTimeIntent": "ReadyTime"}
@@ -275,11 +277,31 @@ def _dinner_generation(value):
 
 
 def _dinner_option(value):
-    if type(value) is int and 1 <= value <= 4:
+    if type(value) is int and 1 <= value <= 6:
         return value
-    if isinstance(value, str) and re.fullmatch(r"[1-4]", value):
-        return int(value)
+    if isinstance(value, str):
+        if re.fullmatch(r"[1-6]", value):
+            return int(value)
+        if value.casefold() in DINNER_NUMBERS:
+            return DINNER_NUMBERS[value.casefold()]
     raise ValueError("dinner option")
+
+
+def _displayed_number(title):
+    # Alexa may match "select {OptionTitle}" before the NUMBER intent.
+    # Only whole selectors are shortcuts. Never reinterpret a custom Meal.
+    words = title.casefold().removeprefix("the ")
+    if words in {"favorite", "favorite option"}:
+        return 5
+    if words in {"leftovers", "leftover option", "leftover idea"}:
+        return 6
+    match = re.fullmatch(r"(?:(?:menu|dinner) )?(?:option )?(?:number )?(\S+)", words)
+    if match:
+        try:
+            return _dinner_option(match[1])
+        except ValueError:
+            pass
+    return None
 
 
 def _dinner_option_title(value):
@@ -799,8 +821,9 @@ def _saved_personal_response(result, kind, context):
         local_start, local_end = start.astimezone(zone), end.astimezone(zone)
         actual_day = local_start.date().isoformat()
         if kind == "dinner":
+            course = "dessert" if item.get("dessert") is True else "dinner"
             if display_end <= _now():
-                return _speech(f"{saved} {title} for dinner on {_human_date(actual_day)}. "
+                return _speech(f"{saved} {title} for {course} on {_human_date(actual_day)}. "
                                "Its display window has already ended, so it will not appear. "
                                "I have not moved it to tomorrow." + duplicate + recipe + hidden, end=True)
             sides = " with " + _sides(item["sides"]) if item.get("sides") else ""
@@ -817,7 +840,7 @@ def _saved_personal_response(result, kind, context):
                     ready = (" Ready between " + _human_time(clock.astimezone(zone).strftime("%H:%M"))
                              + " and " + _human_time(until.astimezone(zone).strftime("%H:%M")))
             policy = " Menus show afternoons when Kids are Home." if context.get("dinner_requires_kids_home") is True else ""
-            return _complete(f"{saved} {title}{sides} for dinner {_dinner_day_words(actual_day, zone)}."
+            return _complete(f"{saved} {title}{sides} for {course} {_dinner_day_words(actual_day, zone)}."
                              + (ready.rstrip(".") + "." if ready else "") + duplicate + recipe + hidden + policy)
         minutes = int((end.astimezone(timezone.utc) - start.astimezone(timezone.utc)).total_seconds() / 60)
         until = _human_time(local_end.strftime("%H:%M"))
@@ -889,14 +912,19 @@ def _dinner_option_dialog(client, values, pending, request, context, *, by_title
     pending.pop("title", None)
     if by_title:
         try:
-            pending["title"] = _dinner_option_title(values.get("OptionTitle"))
+            title = _dinner_option_title(values.get("OptionTitle"))
         except ValueError:
             return _speech("Which displayed meal? Say select dinner, followed by its title.", pending)
+        number = _displayed_number(title)
+        if number is None:
+            pending["title"] = title
+        else:
+            pending["option"] = number
     else:
         try:
             pending["option"] = _dinner_option(values.get("OptionNumber"))
         except ValueError:
-            return _speech("Which dinner option? Say, select dinner option one, two, three, or four.", pending)
+            return _speech(DINNER_OPTION_PROMPT, pending)
     return _select_dinner_option(client, pending, context)
 
 
@@ -1126,7 +1154,7 @@ def _repeat_pending(pending):
             action = pending["action"]
             return _speech(f"What item should I {action}? Say, {action} olives.", pending)
     if kind == "dinner_option" and phase == "collect":
-        return _speech("Say, select dinner option one, two, three, or four. You can also say select dinner followed by the title.", pending)
+        return _speech(DINNER_OPTION_PROMPT, pending)
     return None
 
 
@@ -1232,7 +1260,7 @@ def lambda_handler(event, lambda_context):
                                          by_title=name == "SelectDinnerTitleIntent")
         if name == "AMAZON.YesIntent" and pending["kind"] == "dinner_option":
             if pending.get("phase") != "retry":
-                return _speech("Say, select dinner option one, two, three, or four.", pending)
+                return _speech(DINNER_OPTION_PROMPT, pending)
             return _select_dinner_option(client, pending, context)
         if name in {"SetDinnerSidesIntent", "SetDinnerReadyTimeIntent", "SetDinnerReadyWindowIntent",
                     "SkipDinnerDetailIntent", "SaveDinnerIntent"} or (

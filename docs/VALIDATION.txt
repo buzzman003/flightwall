@@ -1,3 +1,13 @@
+0.4.80 SECOND DINNER CARD
+
+Synthetic tests cover adjacent pages during photo boosts, fallback artwork,
+the shared favorites and pantry rotation, missing stars, guest mode, menu
+changes, saved desserts, shopping receipts and one queued email per selection.
+The Alexa test uses a local server and simulated delivery. Phone and tablet
+layout checks use sample data. A real Echo requires the matching Lambda
+upload. A chosen main hides both pages, so check TV rotation during an open
+menu with the kids home. Do not clear a real dinner to run this check.
+
 0.4.79 HYBRID TRACKS AND TAXI REPLAY
 
 Synthetic tests exercise the matched FlightAware to ADSB.lol to TV path,

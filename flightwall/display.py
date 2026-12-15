@@ -172,6 +172,7 @@ def entry_render_state(status, config, entry, now=None):
              "presence": status.get("presence", {}),
              "kids": status.get("kids", {}),
              "dinner_options": status.get("dinner_options", {}),
+             "dinner_page": entry.get("dinner_page", 0),
              "dinner_today_selected": status.get("dinner_today_selected", False),
              "timers": status.get("timers", []), "custody_outlook": status.get("custody_outlook", {}),
              "agenda_page": entry.get("agenda_page", 0),
@@ -333,9 +334,10 @@ def _featured_photos(entries, focus, wall_now):
         return [dict(album[idx % len(album)], key=f"album-{idx}") for idx in range(2)]
     deck = []
     for i in range(0, len(rest), 3):
-        # Keep the live view immediately beside its Where's Buzz? card.
+        # An inserted photo must not split a pair of related cards.
         copy = dict(album[(i//3) % len(album)], key=f"featured-{i}")
-        if deck and deck[-1]["view"] == "buzz_board" and rest[i]["view"] == "flight_scene":
+        if deck and ((deck[-1]["view"], rest[i]["view"]) == ("buzz_board", "flight_scene")
+                     or (deck[-1]["key"], rest[i]["key"]) == ("dinner_options", "dinner_options:extras")):
             deck.insert(-1, copy)
         else:
             deck.append(copy)
@@ -931,13 +933,13 @@ def attach_dinner_photos(frame, state, config, screen_size, now):
     """Place bounded meal photography after the LED composition."""
     from PIL import ImageOps
     from .household_policy import dinner_options_visible
-    from .render import _dinner_kids_allowed, _dinner_option_photo_box, _selected_personal
+    from .render import _dinner_kids_allowed, _dinner_tiles, _selected_personal
     photos = []
     view = state.get("view")
     if view == "dinner_options" and dinner_options_visible(state, config, now):
-        options = sorted(state["dinner_options"]["options"], key=lambda row: row["number"])
-        for index, option in enumerate(options[:4]):
-            photos.append((_dinner_option_photo_box(index), decode_artwork(option.get("image_data"))))
+        for _, box, option in _dinner_tiles(state):
+            if option:
+                photos.append((box, decode_artwork(option.get("image_data"))))
     elif view == "personal" and card_enabled(view, config, state.get("selected_personal_item")):
         item = _selected_personal(state, now, config)
         if (item and item.get("kind") == "dinner" and item.get("dinner_pending") is not True

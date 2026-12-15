@@ -1,3 +1,18 @@
+FLIGHT WALL 0.4.80 — TWO DINNER CARDS
+
+The first What's for dinner? card shows three mains and a dessert. The
+next card shows a shared favorite at 5 and a leftover idea at 6. Star a
+recipe on the phone to fill slot 5. Slot 6 works even before the first star.
+Mark leftovers when you make a meal to guide the next suggestion. Otherwise
+the card suggests a recipe you could make if you have the ingredient.
+Neither extra choice needs another paid recipe or image request.
+
+When the kids are home and the daily menu is ready, both cards appear from
+5 AM until 7 PM local time. Choosing a main replaces both with your dinner
+during the dinner window. A dessert can be chosen separately. With the
+updated Alexa function, open the Flight Wall skill and say "select menu
+option five" or "select menu option six" for today's displayed choices.
+
 FLIGHT WALL 0.4.79 — TAXI TRACKS AND REPLAY
 
 Buzz in 3D can show a taxi trail on the airport map when FlightAware
@@ -97,8 +112,8 @@ Phone controls
    do not apply custom generation preferences.
    The usual kids, presence and spending limits still apply to AI menus.
    Tap the star beside a recipe to save it in Shared favorites. After the
-   first star, a favorite appears below the four regular choices. This
-   extra pick rotates daily. The TV and Alexa keep numbers 1 through 4.
+   first star, a favorite appears as option 5. Find a leftover recipe
+   at 6. Both have the same recipe, shopping and planning controls.
    Open Weekly dinner planner to browse today and the next six days.
    In a recipe pick a day and tap Save plan to share a draft. This sends
    no mail. To set that dinner, open the planned recipe on its intended

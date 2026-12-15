@@ -83,6 +83,13 @@ function recipeRef(selection) {
   const {option,date,generation,saved}=selection;
   return saved?{saved,date}:{option,date,generation};
 }
+function menuChoices(board) {
+  return [...board.options,board.favoritePick,board.leftoverPick].filter(Boolean);
+}
+function choiceLabel(meal) {
+  const role=meal.number===5?' · Favorite':meal.number===6?' · Leftover idea':'';
+  return 'Option '+meal.number+role+(meal.dessert===true?' · Dessert':'');
+}
 function photo(meal) {
   const src=meal.image?.startsWith('data:image/png;base64,')?meal.image:meal.cover;
   if(!src || !(src.startsWith('data:image/png;base64,') || /^\/companion\/cookbook\/(?:\d{2}|d(?:0[1-9]|1\d|2[0-4]))\.png$/.test(src)))return null;
@@ -111,16 +118,16 @@ function updateLibrary(result) {
   drawLibrary();
   if(Object.hasOwn(result,'favoritePick')) {
     data.favoritePick=result.favoritePick;
+    data.leftoverPick=result.leftoverPick;
     drawIdeas();
     $('favoriteStatus').textContent='';
   }
 }
-async function toggleFavorite(meal,featured,event) {
+async function toggleFavorite(meal,event) {
   if(busy || !data?.library || $('editor').open)return;
   const value=!isFavorite(meal.key), board=data;
-  const slot=featured?'favorite':String(meal.number);
-  const ref=recipeRef({date:data.menuDate,option:meal.number,generation:data.generation,
-    saved:featured?meal.key:undefined});
+  const slot=String(meal.number);
+  const ref=recipeRef({date:data.menuDate,option:meal.number,generation:meal.generation||data.generation});
   busy=true;
   $('favoriteStatus').textContent='';
   $('ideas').setAttribute('aria-busy','true');
@@ -148,17 +155,26 @@ function isSelected(recipe,date) {
 function drawIdeas() {
   const ideas=$('ideas');
   ideas.replaceChildren();
-  function appendMeal(meal,featured=false) {
+  const kinds=data.options.some(row=>row.dessert===true)?'3 mains + dessert':
+    data.menuSource==='generated'?'From Flight Wall':'Family cookbook';
+  const hint=data.menuDate===data.today && data.todayClosed?'Dinner closed. Recipes only.':
+    data.menuSource==='local'?'Fixed recipes. Check ingredients.':'Preview before you choose.';
+  const sizes=new Set(menuChoices(data).map(row=>row.servings));
+  $('choices').textContent=data.options.length?
+    [dayName(data.menuDate),kinds,data.favoritePick && 'Favorite',data.leftoverPick && 'Leftover idea',
+      sizes.size===1 && 'Serves '+data.options[0].servings,hint].filter(Boolean).join(' · '):
+    'Meal ideas are off. You can still set your own dinner.';
+  function appendMeal(meal) {
     const tile=node('article','');
-    tile.className=featured?'mealTile featured':'mealTile';
-    const card=control('',()=>edit('option',featured?{saved:meal}:{number:meal.number}),'meal');
+    tile.className=meal.number>4?'mealTile featured':'mealTile';
+    if(meal.number===6)tile.classList.add('leftover');
+    const card=control('',()=>edit('option',{number:meal.number}),'meal');
     const img=photo(meal);
     if(img)card.append(img);
-    else if(data.library)tile.classList.add('noPhoto');
+    else tile.classList.add('noPhoto');
     const selected=isSelected(meal,data.menuDate), dessert=meal.dessert===true;
     if(dessert)tile.classList.add('dessert');
-    const caption=featured?(dessert?'Favorite dessert':'Favorite'):'Option '+meal.number+(dessert?' · Dessert':'');
-    card.append(node('small',caption+' · '+meal.minutes+' min'+(selected?' · ✓ Selected':'')),node('span',meal.title));
+    card.append(node('small',choiceLabel(meal)+' · '+meal.minutes+' min'+(selected?' · ✓ Selected':'')),node('span',meal.title));
     if(meal.sides)card.append(node('em',meal.sides));
     const match=data.pantry?.matches.find(m=>m.key===meal.key);
     if(match)card.append(node('small',match.hits+' of '+match.total+' likely on hand'));
@@ -166,22 +182,31 @@ function drawIdeas() {
     if(selected)card.classList.add('selected');
     tile.append(card);
     if(data.library) {
-      const star=control('',event=>toggleFavorite(meal,featured,event),'ideaStar');
-      star.dataset.slot=featured?'favorite':String(meal.number);
+      const star=control('',event=>toggleFavorite(meal,event),'ideaStar');
+      star.dataset.slot=String(meal.number);
       labelStar(star,meal.key,meal.title);
       tile.append(star);
     }
     ideas.append(tile);
   }
   for(const meal of data.options)appendMeal(meal);
-  if(!data.library || !data.options.length)return;
-  if(data.favoritePick)appendMeal(data.favoritePick,true);
-  else {
+  if(!data.options.length)return;
+  if(data.favoritePick)appendMeal(data.favoritePick);
+  else if(data.library) {
     const empty=node('div',''), icon=node('span','☆'), text=node('div','');
     empty.className='favoriteSlot';icon.setAttribute('aria-hidden','true');
-    text.append(node('strong','A spot for a favorite'),node('p',data.library.favorites.length?
+    text.append(node('strong','Option 5 · Favorite'),node('p',data.library.favorites.length?
       'Find all your saved recipes in Shared favorites below.':'Tap a star above to save a recipe for both of you.'));
     empty.append(icon,text);ideas.append(empty);
+  }
+  if(data.leftoverPick)appendMeal(data.leftoverPick);
+  else if(data.pantry) {
+    const empty=node('div','');
+    empty.className='favoriteSlot leftover';
+    const text=node('div','');
+    text.append(node('strong','Option 6 · Leftover idea'),
+      node('p','Open a main dish for today and tap “We made this” to tell us about leftovers.'));
+    empty.append(text);ideas.append(empty);
   }
 }
 function drawLibrary() {
@@ -282,18 +307,15 @@ function draw(next) {
     if(!meal.image && previous?.generation===next.generation)
       meal.image=previous.options.find(m=>m.number===meal.number)?.image;
   }
-  if(next.favoritePick && !next.favoritePick.image && next.favoritePick.key===previous?.favoritePick?.key)
-    next.favoritePick.image=previous.favoritePick.image;
+  for(const field of ['favoritePick','leftoverPick']) {
+    const pick=next[field];
+    if(pick && !pick.image && pick.key===previous?.[field]?.key)pick.image=previous[field].image;
+  }
   $('favoriteStatus').textContent='';
   $('menuDate').textContent=menuDate(next.menuDate);
   if(next.pantry?.week!==previous?.pantry?.week)extraChecks=0;
   drawPantry();
   drawIdeas();
-  $('choices').textContent=next.options.length?
-    dayName(next.menuDate)+' · '+(next.options.some(row=>row.dessert===true)?'3 mains + dessert':
-      next.menuSource==='generated'?'From Flight Wall':'Family cookbook')+' · Serves '+next.options[0].servings+
-    (today&&next.todayClosed?' · Dinner closed. Recipes only.':next.menuSource==='local'?' · Fixed recipes. Check ingredients.':' · Preview before you choose.'):
-    'Meal ideas are off. You can still set your own dinner.';
   $('focus').textContent=next.photos ? (next.photos.mode==='only'?'Album only':'Extra album time')+' until '+at(next.photos.until):'Usual rotation';
   window.familyMedia?.draw(next.media);
 }
@@ -312,7 +334,10 @@ async function refresh(images=false, day=menu) {
     if(data && data.today!==s.today && day!==undefined) {
       day=undefined;s=await api('state',{images:true});
     } else if(!images && s.options.length && (s.generation!==data?.generation ||
-        s.favoritePick && !s.favoritePick.cover && !s.favoritePick.image && s.favoritePick.key!==data?.favoritePick?.key))
+        ['favoritePick','leftoverPick'].some(field=>{
+          const pick=s[field];
+          return pick && !pick.cover && !pick.image && pick.key!==data?.[field]?.key;
+        })))
       s=await api('state',{images:true,menu:day});
     menu=day;
     draw(s);
@@ -345,13 +370,14 @@ async function edit(action, values={}) {
     dinner:'Set dinner',option:'Choose dinner',only:'Album only',more:'More album time',normal:'Resume usual rotation'};
   if(action==='buzz') { $('buzz').scrollIntoView();return refresh(); }
   if(!Object.hasOwn(names,action)) return tell('Try one family request at a time, or use a quick control.');
-  const chosen=values.saved || data.options.find(m=>m.number===values.number);
-  if(action==='option' && !chosen) return tell('That dinner option is unavailable. Check today’s choices.');
+  const chosen=values.saved || menuChoices(data).find(m=>m.number===values.number);
+  if(action==='option' && !chosen) return tell('That dinner option is unavailable. Check the choices for '+dayName(data.menuDate)+'.');
   const date=action==='appointment'||action==='dinner', moreToday=action==='more'&&!values.minutes;
   const menuLabel=menuDate(data.menuDate);
   const closed=action==='option' && data.todayClosed && data.menuDate===data.today;
   const dessert=action==='option' && chosen.dessert===true;
-  current={action,date:data.menuDate,generation:data.generation,option:values.number,saved:values.saved?.key,moreToday,dessert};
+  current={action,date:data.menuDate,generation:chosen?.generation||data.generation,
+    option:values.number,saved:values.saved?.key,moreToday,dessert};
   requestId=newId();
   pending=null;
   const visible={title:date||action==='timer'||action==='shopping',sides:action==='dinner',
@@ -359,8 +385,8 @@ async function edit(action, values={}) {
   for(const [field,show] of Object.entries(visible)) {
     const label=$(field+'Label'); label.hidden=!show; label.querySelector('input').disabled=!show;
   }
-  $('preview').textContent=action==='option'?menuLabel+(values.saved?' · Saved recipe':' · Option '+chosen.number)+
-    (dessert?' · Dessert':''):'Review change';
+  $('preview').textContent=action==='option'?menuLabel+' · '+
+    (values.saved?(dessert?'Saved dessert':'Saved recipe'):choiceLabel(chosen)):'Review change';
   $('heading').textContent=action==='option'?chosen.title:names[action];
   $('sub').textContent=action==='option'?[chosen.sides,chosen.minutes+' min','Serves '+chosen.servings].filter(Boolean).join(' · '):
     moreToday?'Show family photos and videos more often until midnight.':'';
@@ -445,6 +471,12 @@ function showPlanner(selection,recipe) {
       const result=await api('apply',{action,...args,id:newId(),confirm:true});
       if(!data||current!==selection)return;
       updateLibrary(result);labels();
+      if(selection.option>4 && !menuChoices(data).some(row=>row.number===selection.option &&
+          row.generation===selection.generation)) {
+        $('editor').close();
+        tell('Your favorites changed. Check the new dinner choices.');
+        return;
+      }
       if(action==='favorite')note.textContent=args.value?'Saved to shared favorites.':'Removed from shared favorites.';
       if(action==='plan')note.textContent=(dessert?'Dessert planned for ':'Planned for ')+menuDate(args.target)+'. Open that day in the planner to choose it.';
       if(action==='unplan')note.textContent='Plan removed. Your selections are unchanged.';
@@ -487,7 +519,7 @@ function drawPantry() {
   }
   const matches=node('div','');
   for(const match of pantry.matches) {
-    const meal=data.options.find(m=>m.key===match.key);
+    const meal=menuChoices(data).find(m=>m.key===match.key);
     const saved=data.library?.favorites.find(m=>m.key===match.key);
     if(!meal && !saved)continue;
     const button=control('',()=>edit('option',meal?{number:meal.number}:{saved}),'pantryPick');
@@ -584,7 +616,7 @@ function showCooked(selection,recipe) {
       await api('apply',{action:'made',...recipeRef(selection),leftovers,confirm:true,id:newId()});
       pantryDirty=true;
       if(current===selection && $('editor').open)
-        panel.textContent='✓ Made today · Pantry updated.'+(leftovers?' Check What’s on hand for leftover ideas.':'');
+        panel.textContent='✓ Made today · Pantry updated.'+(leftovers?' Go back to see the leftover idea in option 6.':'');
     } catch(e) {panel.replaceChildren(node('p',e.message),start);}
   }
   panel.append(start);

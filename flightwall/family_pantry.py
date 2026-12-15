@@ -281,6 +281,17 @@ class Pantry:
             book["leftovers"] = None
             self._save(book)
 
+    def leftover_kind(self, today, target):
+        """An explicitly saved leftover can guide the next meal through the following day."""
+        with _LOCK:
+            reminder = self._load()["leftovers"]
+        if reminder:
+            kind, stamp = reminder
+            made = date.fromisoformat(stamp)
+            if made <= today <= target <= made + timedelta(days=1):
+                return kind
+        return None
+
     def summary(self, today, choices, *, menu_day=None):
         """Prioritize unresolved shopping and cooking changes, then useful staples."""
         with _LOCK:

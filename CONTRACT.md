@@ -1,3 +1,16 @@
+## 0.4.80 Second dinner card
+
+Keep the daily generated batch and its charges at four recipes. Append
+an adjacent page of local suggestions only when the menu is eligible and
+guest mode is off. Option 5 rotates shared favorites. Preserve any explicit
+dessert marker. Without a star, keep the empty slot and allow option 6.
+Option 6 prefers a leftover marked when cooking on the meal date or one
+day earlier. Treat every suggestion as conditional, never proof of inventory.
+Keep all ingredient checks and saved recipe snapshots tied to content.
+Bind spoken selections to the complete dated menu, and paired selections
+to the displayed choice. Reject stale picks before writing or queuing mail.
+Only the paired recipe view and mail worker need full ingredients and steps.
+
 ## 0.4.79 Hybrid taxi tracking
 
 Local opt-in requires Nearby, FlightAware, a fresh operating roster, a matched
@@ -122,7 +135,7 @@ browsing, saving or starring. Keep existing generation and TV visibility gates.
 Paired devices share up to 32 favorites and independent main and dessert
 plans per date from today through six days ahead in private family-planner.json.
 Keep the confirmed dessert in that store. Do not replace or cancel the main.
-Only an explicit dessert marker on option four denotes dessert. Old cached
+In the original batch only an explicit marker on option four denotes dessert. Old cached
 menus with four main courses keep their original behavior. Show one rotating
 favorite separately from the four numbered suggestions. Prefer a dish outside
 those four. Match saved recipes by content, independent of photo or position.
