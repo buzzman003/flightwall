@@ -1423,6 +1423,7 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
             initial_status=None, startup_config=None):
     import pygame
     from .render import _text, PANEL, CYAN, WHITE, AMBER, MUTED
+    from .share_power import LivePower
     from .share_viewer import ShareViewer
 
     pygame.display.init()
@@ -1475,7 +1476,14 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
     taxi_replay = TaxiReplay()
     wake_window = None
     share = ShareViewer(connection)
+    live_power = LivePower()
     shared_since = None
+
+    def window_focused():
+        try:
+            return bool(pygame.display.get_active() and pygame.key.get_focused())
+        except Exception:
+            return False
 
     def save_setting(name, value):
         nonlocal error, guest_hide_latch
@@ -1688,6 +1696,7 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
                 state = {"timers": current_status.get("timers", [])}
                 frame, progress = add_overlays(frame, state, now, wall_now, permitted=True)
                 screen.draw(frame, config)
+                live_power.update(running and kind == "live" and picture is not None and window_focused())
                 if frame_complete():
                     break
                 revealing = 0 < progress < 1 or progress != timer_transition.target
@@ -1701,6 +1710,7 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
                     clock.tick(30 if revealing or kind == "live" else rate)
                 continue
             if shared_since is not None:
+                live_power.update(False)
                 elapsed = now - shared_since
                 cursor.started_at += elapsed
                 if cursor.stopped_at is not None:
@@ -1811,10 +1821,7 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
             elif thumbnail is not None:
                 frame.info["camera_highlight_thumbnail"] = (THUMB_BOX, thumbnail)
             agenda_shown_ids = tuple(frame.info.pop("agenda_shown_ids", ()))
-            try:
-                focused = bool(pygame.display.get_active() and pygame.key.get_focused())
-            except Exception:
-                focused = False
+            focused = window_focused()
             visible_nearby = (state["view"] == "nearby" and focused and backend_available
                               and not (settings_open or help_open or sleeping or error)
                               and config.get("nearby_enabled") is True and card_enabled("nearby", config))
@@ -1904,6 +1911,7 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
                 clock.tick((30 if screen.gl else 12) if transitioning else
                            (12 if screen.gl or animated_radar or logo_sweep else 8 if weather_motion else 4))
     finally:
+        live_power.close()
         if getattr(screen, "_share_texture", None) is not None:
             screen._forget_motion()
         share.close()

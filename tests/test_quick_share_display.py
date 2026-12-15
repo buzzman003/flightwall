@@ -206,6 +206,13 @@ def sharing_status(kind="photo", **settings):
     }
 
 
+@pytest.fixture(autouse=True)
+def power(monkeypatch):
+    power = Mock()
+    monkeypatch.setitem(sys.modules, "flightwall.share_power", SimpleNamespace(LivePower=lambda: power))
+    return power
+
+
 def test_real_tv_status_and_viewer_expire_before_the_next_poll(monkeypatch, tmp_path):
     from flightwall.backend import Runtime
     from flightwall import share_viewer
@@ -283,6 +290,33 @@ def test_live_waits_for_new_frame_instead_of_sleeping_after_vsync(monkeypatch, v
     for call in viewer.wait_for_frame.call_args_list:
         image, seconds = call.args
         assert image is viewer.picture and seconds == pytest.approx(1/30)
+
+
+def test_live_power_tracks_visible_picture_focus_and_exit(monkeypatch, viewer, power):
+    pygame = pytest.importorskip("pygame")
+    viewer.frame = Mock(side_effect=[None, viewer.picture, viewer.picture, viewer.picture, None, viewer.picture, None])
+    viewer.active = True
+    with patch.object(pygame.display, "get_active", return_value=True), \
+            patch.object(pygame.key, "get_focused", side_effect=[True, True, False, True, True]):
+        gui(monkeypatch, [[], [], [], [], [], [], [key(pygame, pygame.K_g)]], status=sharing_status("live"))
+    assert [call.args[0] for call in power.update.call_args_list] == [False, True, True, False, False, True, False]
+    power.close.assert_called_once_with()
+
+
+def test_live_power_released_on_viewer_failure(monkeypatch, viewer, power):
+    viewer.frame = Mock(side_effect=RuntimeError("Share failed"))
+    with pytest.raises(RuntimeError, match="Share failed"):
+        gui(monkeypatch, [[]], status=sharing_status("live"))
+    power.close.assert_called_once_with()
+
+
+@pytest.mark.parametrize("kind", ["photo", "video"])
+def test_photos_and_video_loops_never_request_live_power(monkeypatch, viewer, power, kind):
+    pygame = pytest.importorskip("pygame")
+    with patch.object(pygame.display, "get_active", return_value=True), patch.object(pygame.key, "get_focused", return_value=True):
+        gui(monkeypatch, [[], [key(pygame, pygame.K_ESCAPE)]], status=sharing_status(kind))
+    assert not any(call.args[0] for call in power.update.call_args_list)
+    power.close.assert_called_once_with()
 
 
 def test_echo_alert_overlays_share_and_clears_without_dismissing_it(monkeypatch, viewer):

@@ -1,3 +1,15 @@
+0.4.83 TEMPORARY LIVE DISPLAY POWER
+
+The automatic guard is covered with simulated CPU controls. Verify on a
+compatible Batocera machine with live synthetic motion, including the
+active policy and recovery after dismissal. The feature needs the system
+Python interpreter and writable acpi-cpufreq policies. Unsupported systems
+retain the current governor. Other cards and shared files stay unchanged.
+The earlier 0.4.82 desktop test on the HP mini PC used generated 1080p
+motion. A private direct connection and a temporary performance policy
+showed 210 color changes in eight seconds at the HDMI framebuffer. This
+does not measure the physical panel, actual screen capture or WAN speed.
+
 0.4.82 LIVE AREA SHARING
 
 Run tools/windows-share/Build.ps1 with -Test and a private -OutDir. Offline

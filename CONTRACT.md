@@ -1,3 +1,11 @@
+## 0.4.83 Temporary live display power
+
+Only a visible and focused live picture may request the temporary CPU
+boost. Use it only on Batocera with acpi-cpufreq policies all starting in
+powersave. Restore on dismissal, focus loss, exit, or a missing display
+heartbeat. Respect subsequent policy changes. No permanent configuration
+or fan writes. Screen sharing still works without power controls.
+
 ## 0.4.82 Live screen sharing
 
 The desktop sender can start live sharing and submit size-limited JPEG

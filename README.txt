@@ -1,4 +1,4 @@
-FLIGHT WALL 0.4.82 — LIVE AREA SHARING
+FLIGHT WALL 0.4.83 — LIVE AREA SHARING
 
 Right-click the Windows tray plane. Set Show for and optionally check
 Lock area to 16:9. Choose Live share area and drag a rectangle on one
@@ -13,6 +13,13 @@ The sender aims for 30 frames per second at up to 1920 × 1080. Resolution
 can step down on a slow link. The Companion browser also targets 30 fps.
 Refresh any already-open page. Use the tray for a fixed region and the
 browser for a single tab or window. Existing pairings carry over.
+
+For fast local sharing, use the private Tailscale connection to the TV.
+When away, keep Tailscale connected and use the same paired Companion
+page. Phones and tablets can send a photo, screenshot or supported video.
+Live screen capture requires a browser that offers the screen picker.
+On compatible Batocera PCs the processor speeds up for a visible live
+share, then returns to quiet mode. No permanent fan settings change.
 
 FLIGHT WALL 0.4.81 — SHARE TO TV
 
