@@ -1,3 +1,19 @@
+0.4.81 SHARE TO TV
+
+Use test images without private information. Verify phone and tablet sessions
+survive desktop pairing. Check both rendering paths with a portrait photo,
+an active timer, Guest mode, manual dismissal and timed return to rotation.
+The loopback tests cover sender isolation, revocation, late frames and expiry.
+The Windows tray has a separate offline build test. A real capture requires
+the user's browser picker and permission. Screen capture support and frame
+rate vary by browser, network and background tab throttling. The live view
+targets about seven frames per second at up to 1600 by 900, without sound.
+Use a direct video upload for smoother playback. H.264 or HEVC MOV/MP4 up to
+512 MiB and 10 minutes requires the Batocera FFmpeg tools. Still JPEG, PNG
+or HEIC files can be up to 20 MiB. Test sharing while the TV is awake.
+Normal cards carry the date header. Full-screen shares and the flight scene
+retain their own layout.
+
 0.4.80 SECOND DINNER CARD
 
 Synthetic tests cover adjacent pages during photo boosts, fallback artwork,

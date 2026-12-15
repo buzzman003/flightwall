@@ -1,3 +1,21 @@
+## 0.4.81 Temporary TV sharing
+
+An authenticated family browser can present one still, silent video loop or
+browser-selected live surface. Each family member has an independent desktop
+browser slot. A separate local desktop sender can only push a still or stop.
+Keep its random secret protected by Windows DPAPI. The private data directory
+contains only its SHA-256 digest in desktop-share.sha256. Do not reuse a
+family session, voice or maintenance credential for this sender.
+
+The live TV checks the current sender, Guest and Demo restrictions. Dismiss
+with Escape or Stop sharing. Limit display to 30, 120 or 300 seconds or until
+dismissed. End live sharing on a six-second gap in frames. Never put shares
+in the family album or MCP. Only the native, loopback display with the static
+credential can receive frames. Use the local MOV demuxer and an anonymous
+temporary video file. Do not accept URLs, file paths or remote commands.
+Fit presentations at native resolution while preserving timers and Echo alerts.
+The normal LED composition, pause and rotation resume when a share ends.
+
 ## 0.4.80 Second dinner card
 
 Keep the daily generated batch and its charges at four recipes. Append

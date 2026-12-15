@@ -9,7 +9,8 @@ let data, current, requestId, pending, capture, busy=false, session=0, menu, rec
 let pantryDirty=false, extraChecks=0, checkingPantry=false;
 function clearPage() {
   session++;
-  window.familyMedia?.reset();
+  window.familyMedia?.reset?.();
+  window.familyShare?.reset();
   data=null;menu=undefined;current=null;
   window.showInspirationNudge?.(null);
   $('expiry').hidden=true;$('pairing').open=false;$('renewCode').value='';
@@ -265,9 +266,9 @@ function draw(next) {
   const previous=data;
   data=next;
   $('pair').hidden=true; $('home').hidden=false;
-  const device=next.session.device==='tablet'?'Tablet / iPad':'Phone';
+  const device=next.session.device==='tablet'?'Tablet / iPad':next.session.device==='desktop'?'Desktop browser':'Phone';
   const name=next.person==='lisa'?'Lisa':'Chris';
-  $('who').textContent=name+' · '+(next.session.device==='tablet'?'Tablet':'Phone');
+  $('who').textContent=name+' · '+(next.session.device==='tablet'?'Tablet':next.session.device==='desktop'?'Desktop':'Phone');
   window.showInspirationNudge?.(next.person, next.inspirationOffer);
   receivedAt=performance.now();
   $('sessionInfo').textContent='Paired until '+new Date(next.session.expires*1000).toLocaleDateString('en-US',{dateStyle:'long'});
@@ -317,11 +318,12 @@ function draw(next) {
   drawPantry();
   drawIdeas();
   $('focus').textContent=next.photos ? (next.photos.mode==='only'?'Album only':'Extra album time')+' until '+at(next.photos.until):'Usual rotation';
-  window.familyMedia?.draw(next.media);
+  window.familyMedia?.draw?.(next.media);
 }
 async function refresh(images=false, day=menu) {
   if(busy) return;
   busy=true;
+  const started=performance.now();
   $('todayMenu').disabled=$('tomorrowMenu').disabled=true;
   try {
     let s;
@@ -341,6 +343,7 @@ async function refresh(images=false, day=menu) {
       s=await api('state',{images:true,menu:day});
     menu=day;
     draw(s);
+    window.familyShare?.draw(s,started);
   } catch(e) {
     if(data && data.session.remaining*1000<=performance.now()-receivedAt)clearPage();
     tell(e.message);

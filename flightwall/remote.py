@@ -170,6 +170,8 @@ class RemoteServer:
             self._server.shutdown()
             self._thread.join(timeout=5)
         self._server.server_close()
+        if self._onboarding is not None:
+            self._onboarding.companion.share.stop()
 
     def revoke_oauth(self):
         """Local CLI operation: disconnect every OAuth client immediately."""
@@ -472,13 +474,38 @@ class RemoteServer:
                     if self._auth():
                         self._action("get_status", {})
                     return
+                transfer = re.fullmatch(r"/api/v1/quick-share/([a-f0-9]{32})/([0-9]{1,15})", path)
+                if transfer:
+                    if not self._display_peer():
+                        return
+                    manager = owner._onboarding and owner._onboarding.companion.share
+                    frame = manager and manager.read(transfer[1], int(transfer[2]))
+                    if frame is None:
+                        return self._reply(410, {"ended": True})
+                    seq, raw = frame
+                    if raw is None:
+                        return self._reply(204)
+                    self.send_response(200)
+                    self.send_header("Content-Type", "image/jpeg")
+                    self.send_header("Content-Length", str(len(raw)))
+                    self.send_header("X-Frame", str(seq))
+                    self.send_header("Cache-Control", "no-store")
+                    self.send_header("X-Content-Type-Options", "nosniff")
+                    self.end_headers()
+                    self.wfile.write(raw)
+                    return
                 if path == "/api/v1/display":
                     if self._auth(static=True):
                         callback = owner.callbacks.get("get_display_status")
                         if callback is None:
                             return self._reply(503, {"error": "Display status is not available"})
                         try:
-                            self._reply(200, owner._redact(callback()))
+                            result = owner._redact(callback())
+                            if owner._onboarding is not None:
+                                share = owner._onboarding.companion.share.state()
+                                if share:
+                                    result["quick_share"] = share
+                            self._reply(200, result)
                         except Exception:
                             self._reply(500, {"error": "Display status failed; inspect the local application"})
                     return
@@ -497,6 +524,18 @@ class RemoteServer:
                     return
                 self._reply(404, {"error": "Not found"})
 
+            def _display_peer(self):
+                # A Tailscale reverse proxy is also a loopback client. Require
+                # the native Host and a static token, and reject browser requests.
+                if (self.headers.get_all("Host") != [f"127.0.0.1:{owner.address[1]}"]
+                        or "Origin" in self.headers or "X-Forwarded-For" in self.headers
+                        or "Forwarded" in self.headers or len(self.headers.get_all("Authorization", [])) != 1
+                        or not ipaddress.ip_address(self.client_address[0]).is_loopback):
+                    self.close_connection = True
+                    self._reply(403, {"error": "Native display only"})
+                    return False
+                return self._auth(static=True)
+
             def do_POST(self):
                 if not self._guard():
                     return
@@ -504,6 +543,16 @@ class RemoteServer:
                 try:
                     if self._setup_dispatch("POST", path):
                         return
+                    if path == "/api/v1/quick-share/stop":
+                        if not self._display_peer():
+                            return
+                        body = self._body()
+                        if (not isinstance(body, dict) or set(body) != {"id"}
+                                or not isinstance(body["id"], str) or not re.fullmatch("[a-f0-9]{32}", body["id"])):
+                            raise ValueError("Invalid presentation")
+                        if owner._onboarding is not None:
+                            owner._onboarding.companion.share.stop(body["id"])
+                        return self._reply(200, {"ok": True})
                     device = re.fullmatch(r"/api/v1/(presence|notifications)/(chris|lisa)", path)
                     if device:
                         return self._device_action(device[1], device[2])

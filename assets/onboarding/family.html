@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#08121f"><meta name="apple-mobile-web-app-capable" content="yes">
-<title>Flight Wall · Family</title><link rel="stylesheet" href="/companion/family.css"><script defer src="/companion/inspiration-nudge.js"></script><script defer src="/companion/family.js"></script><script defer src="/companion/photo-upload.js"></script></head>
+<title>Flight Wall · Family</title><link rel="stylesheet" href="/companion/family.css"><script defer src="/companion/inspiration-nudge.js"></script><script defer src="/companion/family.js"></script><script defer src="/companion/photo-upload.js"></script><script defer src="/companion/share-tv.js"></script></head>
 <body><main>
 <header><span class="brand"><svg viewBox="0 0 48 48" fill="currentColor" aria-hidden="true"><path d="M22 4q2-6 4 0l1 14 17 12v4l-17-5-1 10 6 5v2l-8-2-8 2v-2l6-5-1-10-17 5v-4l17-12z"/></svg>Flight Wall</span><div class="identity"><span id="who">Family</span><button class="link" id="expiry" hidden></button></div></header>
 <div id="notice" role="status" aria-live="polite"></div>
@@ -14,6 +14,39 @@
 <section class="flight" id="buzz">
 <div class="row"><p class="tag">Where’s Buzz?</p><button class="link" id="refresh">Refresh ↻</button></div>
 <h1 id="route"></h1><div id="flightDetails"></div></section>
+<details id="share-tv">
+<summary>
+<svg viewBox="0 0 32 32" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+<rect x="2" y="5" width="28" height="19" rx="3"/><path d="M11 28h10M16 28v-4M16 20V10m-5 5 5-5 5 5"/></svg>
+<span>Share to TV<small id="shareSubtitle">Temporary · Separate from the album</small></span></summary>
+<div id="shareBody">
+<div id="shareActive" hidden>
+<div class="row"><span id="sharePlaying" role="status"></span><span id="shareTime"></span></div>
+<button type="button" id="shareStop">Stop sharing</button></div>
+<div id="shareOptions">
+<label for="shareDuration">Show for</label>
+<select id="shareDuration">
+<option value="30">30 seconds · Quick glance</option>
+<option value="120" selected>2 minutes</option>
+<option value="300">5 minutes · Family discussion</option>
+<option value="0">Until dismissed</option>
+</select>
+<p class="hint" id="sharePrivacy">Everyone in the room can see it. Nothing is added to the family album.</p>
+<input id="shareFile" type="file" accept="image/jpeg,image/png,.heic,.heif,video/mp4,video/quicktime,.mov,.mp4" hidden>
+<div id="shareSources">
+<button type="button" id="shareChoose"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="3"/><circle cx="8" cy="10" r="2"/><path d="m3 17 4-3 3 2 5-6 7 7"/></svg>Photo or video</button>
+<button type="button" id="sharePaste" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="2" width="8" height="5" rx="1"/><path d="M8 4H5a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1V5a1 1 0 0 0-1-1h-3M8 12h8M8 16h6"/></svg>Paste image</button>
+<button type="button" id="shareScreen" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8m-4-4v4m0-8V7m-3 3 3-3 3 3"/></svg>Share screen</button>
+</div>
+<p class="hint" id="shareSupport"></p>
+<p class="hint" id="shareLimits">JPEG, PNG or HEIC up to 20 MiB. MP4 or MOV up to 10 min and 512 MiB.</p>
+<div id="sharePreview" hidden>
+<div id="shareVisual"></div>
+<p id="shareCaption"></p>
+<div class="row"><button type="button" id="shareClear">Clear</button>
+<button type="button" id="shareSend" class="primary" aria-describedby="sharePrivacy">Show on TV</button></div>
+</div></div>
+<p id="shareStatus" role="status" aria-atomic="true"></p></div></details>
 <section><h2>What do you need?</h2>
 <div class="row request"><textarea rows="2" id="words" maxlength="600" aria-label="Family request" placeholder="Kennedy has gymnastics tomorrow at 4 PM"></textarea>
 <button type="button" id="mic" aria-label="Start microphone"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10v1a7 7 0 0 0 14 0v-1M12 18v4M8 22h8"/></svg></button></div>
@@ -38,8 +71,9 @@
 <p class="hint">Plan a main dish and dessert separately for each day. Choose &amp; email puts that recipe on the TV and sends it to Lisa.</p>
 <div id="weekRows"></div></details></div>
 <button class="wide" data-act="dinner">Set our own dinner</button></section>
-<section id="familyMedia"><p class="tag">On the TV</p><h2>Family photos &amp; videos</h2>
+<section id="familyMedia"><p class="tag">Saved album</p><h2>Family photos &amp; videos</h2>
 <div id="sendPhotos" hidden>
+<p class="hint">Files added here stay in the family album. For a temporary view, use <a href="#share-tv">Share to TV</a>.</p>
 <input hidden id="photoFiles" type="file" accept="image/*,video/*,.heic,.heif" multiple>
 <button type="button" id="choosePhotos" class="wide" aria-describedby="mediaLimits">
 <svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">

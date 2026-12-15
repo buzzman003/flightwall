@@ -1,3 +1,21 @@
+FLIGHT WALL 0.4.81 — SHARE TO TV
+
+In Companion open Share to TV. Choose Photo or video, or paste a screenshot
+with Ctrl+V. Ctrl+Shift+S in Companion opens the sharing panel and previews
+a copied image when your browser allows it. Check the preview before choosing
+Show on TV. Choose 30 seconds, 2 minutes (default), 5 minutes or Until dismissed.
+Share screen in a compatible desktop browser opens the browser's own picker.
+Choose one tab, window or screen and keep Companion open. The TV shows only
+the selected surface. Videos and live sharing are silent. Short clips loop.
+Stop sharing in Companion or press Escape on the TV to return to the board.
+The regular cards now show weekday, date, local time and zone at top right.
+
+For Windows installation and revocation see tools/windows-share/README.md
+in the Git repository. Windows+Shift+S snips a region. Ctrl+Alt+F immediately
+sends the current clipboard image to everyone watching the TV. The tray icon
+lets you pick a file, set the duration or stop sharing. Browser and tray
+pairings are separate. Neither needs a change to your phone or iPad.
+
 FLIGHT WALL 0.4.80 — TWO DINNER CARDS
 
 The first What's for dinner? card shows three mains and a dessert. The
@@ -81,10 +99,11 @@ changes each month. S → Cards and Timing control visibility and duration.
 
 Phone controls
 1. In the private setup page, open Helpful connections → Family phone
-   companion. Choose the owner and Phone or Tablet / iPad, then create a code.
+   companion. Choose the owner and Phone, Tablet / iPad or Desktop browser,
+   then create a code.
 2. Open the displayed HTTPS address ending in /companion on that device.
    Enter the one-time code within ten minutes. Keep the code private.
-   Each person can pair a phone and a tablet. Their existing browser stays
+   Each person can pair a phone, tablet and desktop. Their existing browser stays
    paired as the phone. Pair again to replace a selected device, or use
    Disconnect selected device. Pairing lasts up to 365 days. Open Companion
    once in each existing paired browser before its old 90 days run out to

@@ -24,7 +24,7 @@ from zoneinfo import ZoneInfo
 
 from PIL import Image, ImageDraw, ImageOps
 
-from .render import (PANEL, SHOPPING_PIXELS_PER_SECOND, SHOPPING_TEXT_X, SHOPPING_TICKER_TOP, _text,
+from .render import (BASE_SIZE, PANEL, SHOPPING_PIXELS_PER_SECOND, SHOPPING_TEXT_X, SHOPPING_TICKER_TOP, _text,
                      compose_display_overlays, render_frame, shopping_ticker_names, visible_timers)
 from .feeds import parse_time
 from .household_policy import (HOME_BRIEFING_VIEWS, build_rotation, card_visible, filter_personal_items,
@@ -776,6 +776,9 @@ def display_viewport(screen_size, frame_size=(512, 256), mode="fit"):
 
 
 def _screen_viewport(screen_size, frame, config):
+    if "quick_share" in frame.info:
+        # Use the physical display, even when the 2:1 LED board is inset.
+        return 0, 0, *screen_size
     mode = "fill" if config.get("display_fill_enabled") is True else config.get("display_scale_mode", "fit")
     return display_viewport(screen_size, frame.size, mode)
 
@@ -1046,8 +1049,28 @@ def _present_shopping_scroll(output, frame, config, *, ticker_top=SHOPPING_TICKE
 
 
 def _present_frame(frame, config, size):
-    """Use the same direct pixel path for the card, ticker and timer."""
+    """Fit a temporary share to the TV, or draw the normal pixel-exact card."""
     viewport = (0, 0, *size)
+    if "quick_share" in frame.info:
+        output = Image.new("RGB", size)
+        source = frame.info["quick_share"]
+        if isinstance(source, Image.Image) and source.mode == "RGB" and min(source.size) > 0:
+            scale = min(size[0] / source.width, size[1] / source.height)
+            width, height = (max(1, round(n * scale)) for n in source.size)
+            if source.size != (width, height):
+                quality = Image.Resampling.LANCZOS if frame.info.get("share_still") else Image.Resampling.BILINEAR
+                source = source.resize((width, height), quality)
+            output.paste(source, ((size[0] - width) // 2, (size[1] - height) // 2))
+    else:
+        output = _present_card(frame, config, size, viewport)
+    for image, (x, y) in _alert_tiles(frame, config, viewport):
+        output.paste(image, (x, y))
+    if "quick_share" not in frame.info:
+        _present_shopping_scroll(output, frame, config)
+    return _dimmed(output, config)
+
+
+def _present_card(frame, config, size, viewport):
     output = _render_led(frame, config, size)
     patch = geographic_patch(frame, viewport)
     if patch:
@@ -1083,10 +1106,7 @@ def _present_frame(frame, config, size):
         image, (x, y, width, height) = camera_media
         media_tile = ImageOps.pad(image, (width, height), method=Image.Resampling.BILINEAR, color=(0, 0, 0))
         output.paste(media_tile, (x, y))
-    for image, (x, y) in _alert_tiles(frame, config, viewport):
-        output.paste(image, (x, y))
-    _present_shopping_scroll(output, frame, config)
-    return _dimmed(output, config)
+    return output
 
 
 def _alert_tiles(frame, config, viewport):
@@ -1125,6 +1145,7 @@ class DisplayScreen:
         self.gl = None
         self.flight_renderer = None
         self.scene_unavailable = False
+        self._shared_still = None
         flags = pygame.FULLSCREEN if fullscreen else pygame.RESIZABLE
         try:
             from OpenGL import GL
@@ -1200,6 +1221,18 @@ class DisplayScreen:
         pygame = self.pygame
         width, height = self.screen.get_size()
         x, y, dest_w, dest_h = _screen_viewport((width, height), frame, config)
+        # A photo can stay up indefinitely. Reuse precisely one completed
+        # still, only while the very same pixels remain on screen. A new
+        # slide, resize, dimmer change or alert invalidates it immediately.
+        still = frame.info.get("quick_share") if frame.info.get("share_still") else None
+        if still is None or not dest_w or not dest_h or frame.info.get("timer_tiles") or "echo_alert" in frame.info:
+            self._shared_still = None
+        else:
+            cached = getattr(self, "_shared_still", None)
+            if (cached is None or cached[0] is not still or cached[1] != config.get("brightness")
+                    or cached[2].size != (dest_w, dest_h)):
+                self._shared_still = (still, config.get("brightness"), _present_frame(frame, config, (dest_w, dest_h)))
+        output = self._shared_still[2] if self._shared_still else None
         if self.gl:
             GL = self.gl
             GL.glClearColor(0, 0, 0, 1)
@@ -1207,11 +1240,11 @@ class DisplayScreen:
             if dest_w and dest_h:
                 bottom = height - y - dest_h
                 if "flight_scene" not in frame.info or not self._draw_scene(frame, config, (x, bottom, dest_w, dest_h)):
-                    self._blit_gl(_present_frame(frame, config, (dest_w, dest_h)), x, bottom)
+                    self._blit_gl(output or _present_frame(frame, config, (dest_w, dest_h)), x, bottom)
         else:
             self.screen.fill((0, 0, 0))
             if dest_w and dest_h:
-                output = _present_frame(frame, config, (dest_w, dest_h))
+                output = output or _present_frame(frame, config, (dest_w, dest_h))
                 surface = pygame.image.frombytes(output.tobytes(), output.size, "RGB")
                 self.screen.blit(surface, (x, y))
         pygame.display.flip()
@@ -1307,6 +1340,7 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
             initial_status=None, startup_config=None):
     import pygame
     from .render import _text, PANEL, CYAN, WHITE, AMBER, MUTED
+    from .share_viewer import ShareViewer
 
     pygame.display.init()
     pygame.joystick.init()
@@ -1357,6 +1391,8 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
     camera_card_active = False
     taxi_replay = TaxiReplay()
     wake_window = None
+    share = ShareViewer(connection)
+    shared_since = None
 
     def save_setting(name, value):
         nonlocal error, guest_hide_latch
@@ -1384,6 +1420,29 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
         settings_group = (settings_group + direction) % len(GROUPS)
         settings_rows, settings_row = GROUPS[settings_group][1], 0
 
+    def add_overlays(frame, state, now, wall_now, *, permitted):
+        nonlocal displayed_alert
+        mirrored_timers = echo_timers.visible(
+            now, wall_now, permitted=permitted and config.get("timers_enabled") is True)
+        if mirrored_timers:
+            local_timers = state.get("timers")
+            state["timers"] = [*(local_timers if isinstance(local_timers, list) else ()), *mirrored_timers]
+        progress = timer_transition.value(now, bool(visible_timers(state, wall_now)))
+        frame = compose_display_overlays(frame, state, wall_now, progress, presentation=True)
+        pending = echo_alerts.visible(now, wall_now, permitted=permitted)
+        displayed_alert = pending if not (settings_open or help_open or error) else None
+        if displayed_alert:
+            frame.info["echo_alert"] = _echo_alert_tile(
+                displayed_alert, 34 if frame.info.get("timer_tiles") else 0, ZoneInfo(config.get("timezone", "UTC")))
+        return frame, progress
+
+    def frame_complete():
+        nonlocal frames
+        if frames == 0 and on_healthy:
+            on_healthy()
+        frames += 1
+        return max_frames and frames >= max_frames
+
     try:
         while running:
             camera_actions = []
@@ -1403,17 +1462,24 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
                         joystick.quit()
                 elif event.type == pygame.JOYBUTTONDOWN:
                     if event.button in {6, 8}:
-                        running = False
+                        if shared_since is not None:
+                            share.dismiss()
+                        else:
+                            running = False
                     elif event.button == 0 and displayed_alert and not (settings_open or help_open or config.get("guest_mode")):
                         echo_alerts.dismiss(displayed_alert)
                         displayed_alert = None
                     elif event.button in {1, 2}:
                         settings_open = not settings_open
+                    elif shared_since is not None:
+                        continue
                     elif settings_open:
                         change_group(-1 if event.button == 4 else 1)
                     else:
                         cursor.advance(entries, time.monotonic())
                 elif event.type == pygame.JOYHATMOTION:
+                    if shared_since is not None:
+                        continue
                     if settings_open:
                         if event.value[1]:
                             settings_row = (settings_row - event.value[1]) % len(settings_rows)
@@ -1423,11 +1489,13 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
                         (cursor.advance if event.value[0] > 0 else cursor.retreat)(entries, time.monotonic())
                 elif event.type == pygame.JOYAXISMOTION and event.axis == 0:
                     direction = analog_navigation.direction(getattr(event, "instance_id", getattr(event, "joy", 0)), event.value)
-                    if direction and not settings_open:
+                    if direction and not settings_open and shared_since is None:
                         (cursor.advance if direction > 0 else cursor.retreat)(entries, time.monotonic())
                 elif event.type == pygame.KEYDOWN:
                     if event.key == pygame.K_ESCAPE:
-                        if settings_open or help_open:
+                        if shared_since is not None:
+                            share.dismiss()
+                        elif settings_open or help_open:
                             settings_open = help_open = False
                         elif camera_card_active and highlights.active:
                             highlights.stop()
@@ -1440,6 +1508,10 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
                         settings_open = not settings_open
                     elif event.key in {pygame.K_h, pygame.K_F1}:
                         help_open = not help_open
+                    elif event.key == pygame.K_g:
+                        save_setting("guest_mode", not config.get("guest_mode", False))
+                    elif shared_since is not None:
+                        continue  # Do not navigate or change playback on the hidden board.
                     elif event.key == pygame.K_w and not (settings_open or help_open):
                         wake_requested = True
                     elif event.key == pygame.K_t and cursor.key == "flight_scene" and not (settings_open or help_open):
@@ -1474,8 +1546,6 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
                         (cursor.advance if event.key == pygame.K_RIGHT else cursor.retreat)(entries, time.monotonic())
                     elif event.key == pygame.K_l:
                         save_setting("led_effect", not config["led_effect"])
-                    elif event.key == pygame.K_g:
-                        save_setting("guest_mode", not config.get("guest_mode", False))
                     elif event.key == pygame.K_r:
                         try:
                             connection.request("calendar/refresh", {})
@@ -1498,9 +1568,6 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
                 last_fetch = now
             wall_now = datetime.now(timezone.utc)
             current_status = fresh_household_status(status, config, wall_now, backend_available=backend_available)
-            static_hours = config.get("static_card_hours", 0)
-            entries = build_rotation(current_status, config, wall_now,
-                                     static_cards_open=not static_hours or now - display_started_at < static_hours * 3600)
             # This session can skip one active window. Never arm a future
             # night, persist the override, or change service polling policies.
             sleeping = is_sleeping(config, wall_now)
@@ -1512,6 +1579,55 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
                     wake_window = sleep_window if wake_requested else None
                 sleeping = wake_window is None
             private_display_ready = couple_photos_display_ready(current_status, config)
+            share_allowed = private_display_ready and not (sleeping or help_open or settings_open or error
+                                                            or current_status.get("demo"))
+            picture = share.frame(current_status, config, now, wall_now, allowed=share_allowed)
+            if share_allowed and share.active:
+                # This is an interruption, never a new slot. Skip deck rendering,
+                # decoder activity, agenda receipts and nearby polling entirely.
+                if shared_since is None:
+                    shared_since = now
+                    card_transition.cancel()
+                    highlights.stop()
+                    highlights.clear_thumbnail()
+                    camera_card_active = False
+                    if movies.active is not None:
+                        movies.update(now, True, True)
+                    if max_frames is None and activity_view != "other":
+                        report_display_activity(connection, "other")
+                    activity_view = "other"
+                kind = (current_status.get("quick_share") or {}).get("kind")
+                frame = Image.new("RGB", BASE_SIZE)
+                if picture is None:
+                    _text(ImageDraw.Draw(frame), (256, 121), "OPENING QUICK SHARE", CYAN, 2, align="center")
+                else:
+                    frame.info.update(quick_share=picture, share_still=kind == "photo")
+                state = {"timers": current_status.get("timers", [])}
+                frame, progress = add_overlays(frame, state, now, wall_now, permitted=True)
+                screen.draw(frame, config)
+                if frame_complete():
+                    break
+                revealing = 0 < progress < 1 or progress != timer_transition.target
+                # Match the movie encoder, and check live frames without
+                # requiring the static photo path to redraw at video speed.
+                rate = 20 if kind == "video" else 12 if kind == "live" or picture is None else 4
+                clock.tick(30 if revealing else rate)
+                continue
+            if shared_since is not None:
+                elapsed = now - shared_since
+                cursor.started_at += elapsed
+                if cursor.stopped_at is not None:
+                    cursor.stopped_at += elapsed
+                if cursor.hold_until > shared_since:
+                    cursor.hold_until += elapsed
+                if taxi_replay.started is not None:
+                    taxi_replay.started += elapsed
+                logo_started += elapsed
+                ticker_started_at += elapsed
+                shared_since = None
+            static_hours = config.get("static_card_hours", 0)
+            entries = build_rotation(current_status, config, wall_now,
+                                     static_cards_open=not static_hours or now - display_started_at < static_hours * 3600)
             photos_permitted = not (settings_open or help_open or sleeping) and private_display_ready
             zone = ZoneInfo(config.get("timezone", "UTC"))
             photo_day = wall_now.astimezone(zone).date() if photos_permitted else None
@@ -1649,12 +1765,6 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
                 draw = ImageDraw.Draw(frame)
                 draw.rectangle((0, 233, 511, 255), fill=PANEL)
                 _text(draw, (8, 241), "GUEST MODE / MESSAGES & PRIVATE CARDS HIDDEN", AMBER, max_width=496)
-            mirrored_timers = echo_timers.visible(
-                now, wall_now, permitted=private_display_ready and not sleeping and config.get("timers_enabled") is True)
-            if mirrored_timers:
-                local_timers = state.get("timers")
-                state["timers"] = [*(local_timers if isinstance(local_timers, list) else ()), *mirrored_timers]
-            timer_progress = timer_transition.value(now, bool(visible_timers(state, wall_now)))
             echo_shopping.add_to_ticker(
                 state, now, wall_now, permitted=private_display_ready and not sleeping
                 and config.get("shopping_ticker_visible") is True and config.get("shopping_ticker_enabled") is True)
@@ -1665,13 +1775,7 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
                 ticker_names, ticker_started_at = current_names, now
             state["shopping_ticker_paged"] = config.get("shopping_ticker_paged", False)
             state["shopping_ticker_offset"] = max(0, now - ticker_started_at) * SHOPPING_PIXELS_PER_SECOND
-            frame = compose_display_overlays(frame, state, wall_now, timer_progress, presentation=True)
-            pending_alert = echo_alerts.visible(
-                now, wall_now, permitted=private_display_ready and not sleeping)
-            displayed_alert = pending_alert if not (settings_open or help_open or error) else None
-            if displayed_alert:
-                frame.info["echo_alert"] = _echo_alert_tile(
-                    displayed_alert, 34 if frame.info.get("timer_tiles") else 0, ZoneInfo(config.get("timezone", "UTC")))
+            frame, timer_progress = add_overlays(frame, state, now, wall_now, permitted=private_display_ready and not sleeping)
             if not settings_open and not help_open and not sleeping and not card_transition.active:
                 display_surface = getattr(screen, "screen", None)
                 if display_surface is not None:
@@ -1697,10 +1801,7 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
                     connection.request("agenda-displayed", {"ids": agenda_shown_ids, "shown_at": wall_now.isoformat()})
                 except (OSError, ValueError):
                     pass  # The next eligible frame can retry the same IDs.
-            if frames == 0 and on_healthy:
-                on_healthy()
-            frames += 1
-            if max_frames and frames >= max_frames:
+            if frame_complete():
                 break
             transitioning = (0 < timer_progress < 1 or timer_progress != timer_transition.target
                              or card_transition.active)
@@ -1716,6 +1817,7 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
                 clock.tick((30 if screen.gl else 12) if transitioning else
                            (12 if screen.gl or animated_radar or logo_sweep else 8 if weather_motion else 4))
     finally:
+        share.close()
         movies.close()
         highlights.stop()
         highlights.clear_thumbnail()

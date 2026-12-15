@@ -148,7 +148,8 @@ class OnboardingRouter:
             raise SetupError("Open setup through the configured HTTPS address or a localhost SSH tunnel.") from None
         return "http://" + host, False
 
-    def _reply(self, handler, code, value, *, content_type="application/json; charset=utf-8", cookie=None):
+    def _reply(self, handler, code, value, *, content_type="application/json; charset=utf-8", cookie=None,
+               family_page=False):
         raw = json.dumps(value, allow_nan=False).encode("utf-8") if content_type.startswith("application/json") else value
         if isinstance(raw, str):
             raw = raw.encode("utf-8")
@@ -162,7 +163,10 @@ class OnboardingRouter:
         handler.send_header("Cache-Control", "no-store")
         handler.send_header("X-Content-Type-Options", "nosniff")
         handler.send_header("Referrer-Policy", "no-referrer")
-        handler.send_header("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+        media = " media-src 'self' blob:;" if family_page else ""
+        handler.send_header("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:;" + media + " frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+        if family_page:
+            handler.send_header("Permissions-Policy", "display-capture=(self)")
         if cookie:
             handler.send_header("Set-Cookie", cookie)
         handler.end_headers()

@@ -192,10 +192,19 @@ def _city(code):
 
 def _clock(draw, state, now):
     zone = _tz({"timezone": state.get("display_timezone", "UTC")})
-    _text(draw, (496, 13), format_time(now.astimezone(zone), include_zone=True), MUTED, align="right")
+    local = now.astimezone(zone)
+    day = f"{local:%A %b} {local.day}"
+    clock = format_time(local, include_zone=True)
     if state.get("demo", False):
         draw.rectangle((348, 9, 380, 22), outline=AMBER)
         _text(draw, (353, 12), "DEMO", AMBER)
+        _text(draw, (496, 5), day, CYAN, align="right")
+        _text(draw, (496, 18), clock, MUTED, align="right")
+    else:
+        divider = 496 - _width(clock) - 9
+        _text(draw, (divider - 9, 13), day, CYAN, align="right")
+        draw.line((divider, 11, divider, 21), fill=LINE)
+        _text(draw, (496, 13), clock, MUTED, align="right")
 
 
 def _header(draw, state, now, page, *, page_scale=1, page_tracking=0, page_color=CYAN, compact=False):
@@ -209,13 +218,11 @@ def _header(draw, state, now, page, *, page_scale=1, page_tracking=0, page_color
                     color = (255, 214, 135) if diagonal == 2 else (160, 242, 240)
                 draw.rectangle((15 + col * 4, 10 + row * 4, 16 + col * 4, 11 + row * 4), fill=color)
         _text(draw, (35, 10), "FLIGHTWALL", WHITE, 2)
-        _clock(draw, state, now)
-    notice_x = 497 if compact else 250
-    notice_align = "right" if compact else "center"
+    _clock(draw, state, now)
     if state.get("rotation_paused") is True:
-        _text(draw, (notice_x, 13), "PAUSED", AMBER, align=notice_align, max_width=130)
+        _text(draw, (250, 13), "PAUSED", AMBER, align="center")
     elif type(state.get("rotation_hold_seconds")) is int and state["rotation_hold_seconds"] > 0:
-        _text(draw, (notice_x, 13), f"DELAY {state['rotation_hold_seconds']}S", CYAN, align=notice_align, max_width=130)
+        _text(draw, (250, 13), f"DELAY {state['rotation_hold_seconds']}S", CYAN, align="center", max_width=60)
     draw.line((14, 31, 497, 31), fill=LINE)
     _text(draw, (15, 10 if compact else 40), page, page_color, page_scale, tracking=page_tracking)
 

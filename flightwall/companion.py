@@ -22,6 +22,7 @@ from .family_pantry import Pantry
 from .family_planner import FamilyPlanner, recipe_key
 from .onboarding import SetupError
 from .personal import dinner_daily_window, dinner_meal_date
+from .quick_share import QuickShare
 
 TTL = 365 * 86400
 LEGACY_TTL = 90 * 86400
@@ -29,10 +30,11 @@ COOKIE = "FlightWallFamily"
 ASSETS = {"": ("family.html", "text/html"), "family.css": ("family.css", "text/css"),
           "inspiration-nudge.js": ("inspiration-nudge.js", "text/javascript"),
           "photo-upload.js": ("photo-upload.js", "text/javascript"),
+          "share-tv.js": ("share-tv.js", "text/javascript"),
           "family.js": ("family.js", "text/javascript"), "recorder.js": ("recorder.js", "text/javascript")}
 ASSETS.update({path: (path, "image/png") for path in PHOTOS.values()})
 PEOPLE = ("chris", "lisa")
-BROWSER_OWNERS = {"chris": "chris", "lisa": "lisa", "chris-tablet": "chris", "lisa-tablet": "lisa"}
+BROWSER_OWNERS = {person + suffix: person for person in PEOPLE for suffix in ("", "-tablet", "-desktop")}
 RESULTS = {"queued", "accepted", "unconfirmed", "expired", "unavailable"}
 
 
@@ -106,7 +108,17 @@ class Companion:
         self.recent = {}
         self.photo_lock = threading.Lock()
         self.lock = threading.RLock()
+        self.share = QuickShare(parent.data_dir, self._sharing_allowed)
         self.ai = PhoneAI(parent.data_dir, self.callbacks.get("companion_key"))
+
+    def _sharing_allowed(self, owner):
+        config = self.parent.config_getter()
+        if (config.get("demo") is not False or config.get("guest_mode") is not False
+                or config.get("public_url", "").rstrip("/") != owner[0]):
+            return False
+        if owner[1] == "tray":
+            return self.share.tray_matches(owner[2])
+        return hmac.compare_digest(self._devices().get(owner[1], {}).get("digest", ""), owner[2])
 
     def _devices(self):
         if not self.path.exists():
@@ -120,10 +132,10 @@ class Companion:
     def admin(self, data):
         # Called only inside the existing authenticated, CSRF-checked setup POST.
         person, device = data.get("person"), data.get("device", "phone")
-        if set(data) - {"person", "action", "device"} or person not in PEOPLE or device not in ("phone", "tablet"):
-            raise SetupError("Choose a family member and a phone or tablet.")
+        if set(data) - {"person", "action", "device"} or person not in PEOPLE or device not in ("phone", "tablet", "desktop"):
+            raise SetupError("Choose a family member and a phone, tablet or desktop.")
         # Keep the original phone keys so already-paired browsers survive the update.
-        slot = person if device == "phone" else f"{person}-tablet"
+        slot = person if device == "phone" else f"{person}-{device}"
         with self.lock:
             if data.get("action") == "revoke":
                 self.codes.pop(slot, None)
@@ -184,7 +196,7 @@ class Companion:
             remaining = saved["expires"] - stamp
             if not 0 < remaining <= TTL or saved.get("term") != TTL:
                 raise ValueError
-            return {"device": "tablet" if slot.endswith("-tablet") else "phone",
+            return {"device": slot.partition("-")[2] or "phone",
                     "expires": saved["expires"], "remaining": remaining}
 
     def _library(self, today):
@@ -506,6 +518,54 @@ class Companion:
         except OSError:
             return 503, {"error": "Couldn’t save this video. Check the connection and available disk space."}
 
+    def _share_request(self, handler, origin, endpoint):
+        h = handler.headers
+        denied = 403, {"error": "Use a paired device with Guest and Demo mode off."}
+        if len(h.get_all("Host", [])) != 1 or len(h.get_all("Content-Type", [])) != 1:
+            return denied
+        if h.get_all("X-Flight-Wall") == ["desktop"]:
+            # This separate, write-only credential cannot pair a browser, read
+            # application state or run any other family action.
+            if (endpoint not in {"share-photo", "share-stop"} or "Origin" in h or "Cookie" in h
+                    or len(h.get_all("Authorization", [])) != 1
+                    or not re.fullmatch(r"Bearer [A-Za-z0-9_-]{43}", h["Authorization"])):
+                return denied
+            owner = (origin, "tray", _hash(h["Authorization"][7:]))
+        else:
+            if (h.get_all("X-Flight-Wall") != ["family"] or h.get_all("Origin") != [origin]
+                    or len(h.get_all("Cookie", [])) != 1 or "Authorization" in h):
+                return denied
+            slot = self._browser_slot(handler)
+            if not slot:
+                return 401, {"error": "Pair this browser with Flight Wall."}
+            owner = (origin, slot, _hash(SimpleCookie(h["Cookie"])[COOKIE].value))
+        if not self._sharing_allowed(owner):
+            return denied
+        if endpoint not in {"share-photo", "share-video", "share-frame", "share-live", "share-state", "share-stop"}:
+            return 404, {"error": "Unknown sharing action."}
+        with self.lock:
+            # Stream traffic must never starve the regular Companion controls.
+            bucket = (owner[1], endpoint)
+            recent = self.recent.setdefault(bucket, deque(maxlen=90))
+            if endpoint != "share-frame":
+                if len(recent) == recent.maxlen and time.monotonic() - recent[0] < 60:
+                    return 429, {"error": "Wait a minute and try again."}
+                recent.append(time.monotonic())
+        if endpoint in {"share-photo", "share-video", "share-frame"}:
+            return self.share.upload(owner, endpoint, handler)
+        body = self.parent._body(handler, 256)
+        if not self._sharing_allowed(owner):
+            return denied
+        if endpoint == "share-state" and not body:
+            return 200, {"share": self.share.state()}
+        if endpoint == "share-stop" and (not body or (set(body) == {"id"} and isinstance(body["id"], str)
+                                                     and re.fullmatch("[a-f0-9]{32}", body["id"]))):
+            self.share.stop(body.get("id"))
+            return 200, {"ok": True}
+        if endpoint == "share-live" and set(body) == {"seconds"}:
+            return self.share.start(owner, "live", body["seconds"])
+        return 400, {"error": "Check the sharing options."}
+
     def handle(self, handler, method, path):
         def reply(code, data, **kw):
             self.parent._reply(handler, code, data, **kw)
@@ -518,7 +578,10 @@ class Companion:
             if method == "GET" and endpoint in ASSETS:
                 name, mime = ASSETS[endpoint]
                 return reply(200, (self.parent.asset_dir / name).read_bytes(),
+                             family_page=endpoint == "",
                              content_type=mime if mime == "image/png" else mime + "; charset=utf-8")
+            if method == "POST" and endpoint.startswith("share-"):
+                return reply(*self._share_request(handler, origin, endpoint))
             if (method != "POST" or handler.headers.get("Origin") != origin or
                     handler.headers.get("X-Flight-Wall") != "family" or handler.headers.get("Authorization")):
                 return reply(403, {"error": "Open the companion in this browser."})
@@ -572,7 +635,7 @@ class Companion:
                 # Reissue the cookie with the remaining absolute lifetime, including
                 # when the first response after a legacy migration was interrupted.
                 token = SimpleCookie(handler.headers["Cookie"])[COOKIE].value
-                return reply(200, state | {"session": session},
+                return reply(200, state | {"session": session, "share": self.share.state()},
                              cookie=COOKIE + "=" + token + cookie + str(session["remaining"]))
             if endpoint == "recipe":
                 row, checklist = self._resolve_recipe(body, now)
