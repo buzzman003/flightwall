@@ -1,3 +1,18 @@
+FLIGHT WALL 0.4.84 — FAMILY AFTERNOONS
+
+When today shows Mom's House and the current kids schedule agrees, the TV
+focuses on family cards from 2:30 p.m. until 7 p.m. local time. Camera
+Highlights, council alerts, upcoming trip pages and maps, Host Brief and
+the guest operations group take a break. Family Next 10 Days and activities
+remain eligible even after the usual static card limit. Active flights,
+weather, nearby aircraft, headlines, local events, dinners and photos
+keep their usual settings. At 7 p.m. normal rotation rules resume.
+
+Local Events shows at most two cards each pass, two events per card.
+The page number counts all available pages. After the TV moves on, press
+Left to revisit the last page. From that page press Right and then Left
+to see the next page without waiting. The controller D-pad works too.
+
 FLIGHT WALL 0.4.83 — LIVE AREA SHARING
 
 Right-click the Windows tray plane. Set Show for and optionally check

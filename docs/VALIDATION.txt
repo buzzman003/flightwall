@@ -1,3 +1,13 @@
+0.4.84 FAMILY AFTERNOONS
+
+Check both ends of the local 14:30 to 19:00 interval on a fresh Mom's
+House day. Include a paused camera, a queued Play All request, expired
+static cards, a change day, travel labels and stale custody. Verify active
+flights and weather remain eligible. The time and calendar tests simulate
+these conditions. Check seven events across two passes, immediate Back
+after automatic advance, repeated Right/Left and a shrinking feed.
+Actual event counts depend on the local feeds and their freshness.
+
 0.4.83 TEMPORARY LIVE DISPLAY POWER
 
 The automatic guard is covered with simulated CPU controls. Verify on a

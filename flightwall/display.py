@@ -27,7 +27,7 @@ from PIL import Image, ImageDraw, ImageOps
 from .render import (BASE_SIZE, PANEL, SHOPPING_PIXELS_PER_SECOND, SHOPPING_TEXT_X, SHOPPING_TICKER_TOP, _text,
                      compose_display_overlays, render_frame, shopping_ticker_names, visible_timers)
 from .feeds import parse_time
-from .household_policy import (HOME_BRIEFING_VIEWS, build_rotation, card_visible, filter_personal_items,
+from .household_policy import (HOME_BRIEFING_VIEWS, build_rotation, card_visible, family_focus_active, filter_personal_items,
                                home_briefing_sections, household_context, visible_civic_alerts)
 from .card_preferences import card_enabled
 from .couple_photos import (LocalPhotoDeck, VIEW as COUPLE_PHOTOS,
@@ -246,6 +246,8 @@ class RotationCursor:
         self.hold_until = 0
         self.stopped_at = None
         self.following_arrival = False
+        self._event_offset = 0
+        self._event_exit = None
         self.reconcile(entries, now)
 
     @staticmethod
@@ -258,6 +260,9 @@ class RotationCursor:
 
     def reconcile(self, entries, now, *, automatic=True):
         keys = [entry["key"] for entry in entries]
+        if "home_events:1" not in keys:
+            self._event_offset = 0
+            self._event_exit = None
         if self.key in keys:
             self.index = keys.index(self.key)
         else:
@@ -272,11 +277,26 @@ class RotationCursor:
             self.key, self.started_at = entries[self.index]["key"], now
             self.stopped_at = now if self.stopped_at is not None else None
 
+    def _step(self, entries, index, now, *, back=False, timed=False):
+        if not entries:
+            return
+        if self.key == "home_events:1" and not back:
+            self._event_exit = "auto" if timed else "manual"
+        self.select(entries, index, now)
+        target = entries[self.index]
+        if "event_slot" in target:
+            # A normal lap advances by two. Back after a timed exit recalls
+            # the exact last page. A manual Next/Back browses one more page.
+            if self._event_exit:
+                increment = int(self._event_exit == "manual") if back else 2
+                self._event_offset = (self._event_offset + increment) % target["event_pages"]
+            self._event_exit = None
+
     def advance(self, entries, now):
-        self.select(entries, self.index + 1, now)
+        self._step(entries, self.index + 1, now)
 
     def retreat(self, entries, now):
-        self.select(entries, self.index - 1, now)
+        self._step(entries, self.index - 1, now, back=True)
 
     def tick(self, entries, now, automatic=True):
         stopped = not automatic or now < self.hold_until
@@ -307,8 +327,18 @@ class RotationCursor:
                 self.select(entries, arrival, now)
             return entries[arrival]
         if not stopped and expired:
-            self.select(entries, self._automatic_index(entries, self.index + 1), now)
-        return entries[self.index] if entries else None
+            self._step(entries, self._automatic_index(entries, self.index + 1), now, timed=True)
+        return self.current_entry(entries)
+
+    def current_entry(self, entries):
+        """Map a stable Local Events slot to its page on this pass."""
+        if not entries:
+            return None
+        entry = entries[self.index]
+        if "event_slot" in entry:
+            page = (self._event_offset + entry["event_slot"]) % entry["event_pages"]
+            return dict(entry, briefing_page=page)
+        return entry
 
     def remaining(self, entry, now):
         if entry.get("arrival_hold"):
@@ -337,6 +367,7 @@ def _featured_photos(entries, focus, wall_now):
         # An inserted photo must not split a pair of related cards.
         copy = dict(album[(i//3) % len(album)], key=f"featured-{i}")
         if deck and ((deck[-1]["view"], rest[i]["view"]) == ("buzz_board", "flight_scene")
+                     or (deck[-1]["view"], rest[i]["view"]) == ("home_events", "home_events")
                      or (deck[-1]["key"], rest[i]["key"]) == ("dinner_options", "dinner_options:extras")):
             deck.insert(-1, copy)
         else:
@@ -360,7 +391,7 @@ def _select_rotation_entry(entries, cursor, photos, now, automatic, *, fallback=
             if playing:
                 return entries, entry
             cursor.advance(entries, now)
-            entry = entries[cursor.index]
+            entry = cursor.current_entry(entries)
             if entry.get("family_video"):  # Only movie slots remain. Rebuild before choosing again.
                 entries = [e for e in (fallback or entries) if not e.get("family_video")]
                 entry = cursor.tick(entries, now, automatic)
@@ -1739,7 +1770,9 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
             playlist_start_id = None
             if camera_actions and camera_actions[0] == pygame.K_a and highlights.rows:
                 playlist_start_id = highlights.rows[highlights.selected][2]
-            if highlights.update(now, wall_now, zone, permitted=private_display_ready and not sleeping and not error,
+            camera_allowed = (private_display_ready and not sleeping and not error
+                              and not family_focus_active(current_status, config, wall_now))
+            if highlights.update(now, wall_now, zone, permitted=camera_allowed,
                                  activity_enabled=(config.get("camera_activity_enabled") is True and
                                                    config.get("camera_group_count_enabled") is True)):
                 entries = [*entries, {"key": CAMERA_HIGHLIGHTS, "view": CAMERA_HIGHLIGHTS,
@@ -1747,7 +1780,8 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
             original_entries = entries
             if photos_permitted and not highlights.active:
                 entries = _featured_photos(entries, current_status.get("photo_focus"), wall_now)
-            camera_controls = cursor.key == CAMERA_HIGHLIGHTS and not (settings_open or help_open or sleeping or error)
+            camera_controls = (camera_allowed and cursor.key == CAMERA_HIGHLIGHTS
+                               and not (settings_open or help_open))
             if camera_controls and highlights.sample is not None:
                 for action in camera_actions:
                     if action == pygame.K_v:
@@ -1784,7 +1818,8 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
             deck = entries
             if cursor.stopped_at is None and not entry.get("manual_only"):
                 deck = [slot for slot in entries if not slot.get("manual_only")]
-            state["deck_count"], state["deck_index"] = len(deck), deck.index(entry)
+            state["deck_count"] = len(deck)
+            state["deck_index"] = next(i for i, slot in enumerate(deck) if slot["key"] == entry["key"])
             state["card_remaining"] = cursor.remaining(entry, now)
             if showing_movie:
                 state["family_video"] = movies.label()

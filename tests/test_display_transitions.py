@@ -319,23 +319,32 @@ def test_timer_and_ticker_are_live_layers_outside_the_card_reveal(monkeypatch):
     assert composites[0].crop(tile).tobytes() != composites[2].crop(tile).tobytes()
 
 
-def test_v_plays_the_selected_camera_clip_and_guest_clears_it(monkeypatch, tmp_path):
+@pytest.mark.parametrize("cutoff", ["guest", "family"])
+def test_v_plays_the_selected_camera_clip_and_cutoff_clears_it(monkeypatch, tmp_path, cutoff):
     import json
     import os
     from flightwall.camera_highlights import CameraHighlights
 
     pygame = pytest.importorskip("pygame")
     tmp_path.chmod(0o700)
-    rows = [{"id": "a" * 32, "camera": "Fictional West", "at": NOW.isoformat()},
-            {"id": "b" * 32, "camera": "Fictional East", "at": (NOW - timedelta(days=1, minutes=4)).isoformat()}]
+    # The last frame crosses 14:30 local even with the camera paused.
+    start = NOW.replace(hour=19, minute=29, second=59, microsecond=600000)
+    status = status_for(kids_filter_enabled=True)
+    if cutoff == "family":
+        status["kids"] = {"state": "home", "parent": "Mom", "stale": False, "last_sync": start.isoformat(),
+                          "until": (start + timedelta(hours=6)).isoformat()}
+        status["custody_outlook"] = {"stale": False, "last_sync": start.isoformat(),
+                                     "days": [{"date": start.date().isoformat(), "state": "home"}]}
+    rows = [{"id": "a" * 32, "camera": "Fictional West", "at": start.isoformat()},
+            {"id": "b" * 32, "camera": "Fictional East", "at": (start - timedelta(days=1, minutes=4)).isoformat()}]
     index = tmp_path / "index.json"
-    index.write_text(json.dumps({"schema": 2, "sampled_at": NOW.isoformat(), "events": rows}))
+    index.write_text(json.dumps({"schema": 2, "sampled_at": start.isoformat(), "events": rows}))
     index.chmod(0o600)
     for event, color in zip(rows, ("red", "blue")):
         picture = tmp_path / f"thumb-{event['id']}.jpg"
         Image.new("RGB", (320, 180), color).save(picture)
         picture.chmod(0o600)
-        os.utime(picture, (NOW.timestamp() + 1, NOW.timestamp() + 1))
+        os.utime(picture, (start.timestamp() + 1, start.timestamp() + 1))
 
     class Player:
         status = "idle"
@@ -363,8 +372,10 @@ def test_v_plays_the_selected_camera_clip_and_guest_clears_it(monkeypatch, tmp_p
 
     monkeypatch.setattr(display, "CameraHighlights", lambda _: CameraHighlights(exchange=tmp_path, player=Player()))
     monkeypatch.setattr(CameraHighlights, "video_frame", receive)
+    final = pygame.K_g if cutoff == "guest" else pygame.K_a
     shots = gui(monkeypatch, [[], [key(pygame, pygame.K_LEFT)], [key(pygame, pygame.K_DOWN)],
-                              [key(pygame, pygame.K_v)], [key(pygame, pygame.K_g)]])
+                              [key(pygame, pygame.K_v)], [key(pygame, final)]],
+                status=status, wall_start=start)
     assert requests == ["b" * 32]
     previews = [shots.frames[n].info["camera_highlight_thumbnail"][1].getpixel((50, 50)) for n in (1, 2)]
     assert previews[0][0] > 240 and previews[1][2] > 240

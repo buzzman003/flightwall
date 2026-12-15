@@ -1,3 +1,18 @@
+## 0.4.84 Family afternoons and local events
+
+Recheck the fresh local Mom's House day and current kids interval each
+frame from 14:30 inclusive to 19:00 exclusive. A conflict, transfer day,
+custody trip label or stale record does not qualify. This display rule
+never establishes phone presence or grants private access. Suppress host
+cards, civic alerts, upcoming trip pages and camera playback during that
+window. Keep family calendar pages eligible beyond the static timer.
+Preserve active flight display and all ordinary feature switches.
+
+Local Events occupies up to two stable deck slots. Rebuild from current
+eligible rows. Only advance the page pair on a new pass. Back after timed
+advance recalls the last page. Manual forward then back from the last
+slot turns one more page. Never retain event text in the cursor.
+
 ## 0.4.83 Temporary live display power
 
 Only a visible and focused live picture may request the temporary CPU

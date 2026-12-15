@@ -10,7 +10,7 @@ import math
 import re
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
-from .outlook import ACTIVITIES_PER_PAGE, activity_agenda, trip_preview
+from .outlook import ACTIVITIES_PER_PAGE, activity_agenda, calendar_fresh, trip_preview
 from .personal import dinner_daily_window, dinner_meal_date, personal_card_visible
 from .card_preferences import card_enabled
 
@@ -34,7 +34,7 @@ GUEST_CALENDAR_PER_PAGE = 7
 def visible_civic_alerts(status, config, now):
     snapshot = status.get("snapshot") or {}
     if (config.get("demo") is True or snapshot.get("demo") is not False
-            or status.get("backend_available", True) is not True):
+            or status.get("backend_available", True) is not True or family_focus_active(status, config, now)):
         return []
     from .civic_alerts import visible_alerts
     return visible_alerts(status.get("civic_alerts"), now)
@@ -95,6 +95,7 @@ def home_briefing_sections(status, config, now):
         from .briefing_fallback import public_briefing_fallback_active
         if not public_briefing_fallback_active(config, status.get("public_briefing_fallback_until"), now):
             return {}
+    if not host_allowed or family_focus_active(status, config, now):
         payload = {section: payload[section] for section in PUBLIC_SECTIONS if section in payload}
     fresh = visible_sections(payload, now, config.get("timezone", "UTC"))
     if config.get("guest_ops_details_enabled") is not True:
@@ -261,6 +262,35 @@ def kids_home_current(status, config, now=None):
     age = config.get("kids_stale_minutes", 30)
     age = age if type(age) in (int, float) and math.isfinite(age) and 1 <= age <= 1440 else 30
     return bool(observed and until and timedelta(minutes=-5) <= now - observed <= timedelta(minutes=age) and now < until)
+
+
+def family_focus_active(status, config, now):
+    """Thin the TV rotation on Mom's House afternoons, never grant presence."""
+    outlook = status.get("custody_outlook")
+    if (config.get("guest_mode") or config.get("demo") or status.get("demo")
+            or (status.get("snapshot") or {}).get("demo")
+            or status.get("backend_available", True) is not True
+            or config.get("kids_filter_enabled", True) is not True
+            or not isinstance(outlook, dict) or outlook.get("stale") is not False):
+        return False
+    try:
+        zone = ZoneInfo(config.get("timezone") or outlook.get("timezone") or "UTC")
+        local = now.astimezone(zone)
+    except (TypeError, ValueError, OverflowError, ZoneInfoNotFoundError):
+        return False
+    if not 14 * 60 + 30 <= local.hour * 60 + local.minute < 19 * 60:
+        return False
+    if (not kids_home_current(status, config, now) or status["kids"].get("parent", "Mom") != "Mom"
+            or not calendar_fresh(outlook.get("last_sync"), now, config.get("kids_stale_minutes", 30))):
+        return False
+    # The ten-day board labels travel days and change days separately. A
+    # partial interval with Mom on one of those days is not a Mom's House day.
+    day = local.date().isoformat()
+    trips = outlook.get("custody_trip_days", {})
+    days = outlook.get("days")
+    if not isinstance(days, list) or not isinstance(trips, dict) or day in trips:
+        return False
+    return [row.get("state") for row in days if isinstance(row, dict) and row.get("date") == day] == ["home"]
 
 
 def dessert_dates(status, config, now):
@@ -502,7 +532,9 @@ def build_rotation(status, config, now=None, *, static_cards_open=True):
         add("setup", item=status.get("setup") if isinstance(status.get("setup"), dict) else {})
     selected = _priority_flight(status, config, now) if context["flight_priority"] else status.get("selected_flight")
     snapshot = status.get("snapshot") or {}
-    preview = trip_preview(snapshot, config, now, exclude_id=selected.get("id") if context["flight_priority"] and selected else None)
+    family_focus = family_focus_active(status, config, now)
+    preview = {} if family_focus else trip_preview(
+        snapshot, config, now, exclude_id=selected.get("id") if context["flight_priority"] and selected else None)
     # Current-flight-only applies to flight views, not the family's short cards.
     # Outside current flight focus, the owner's normal preview remains useful.
     strict = config.get("flight_focus_only") is True and context["flight_priority"]
@@ -629,9 +661,10 @@ def build_rotation(status, config, now=None, *, static_cards_open=True):
         count = min(len(briefing["headlines"]["rows"]), MAX_HEADLINES)
         for page in range(math.ceil(count / HEADLINES_PER_PAGE)):
             add("home_headlines", f"home_headlines:{page}", briefing_page=page)
-    if static_cards_open and config.get("custody_outlook_enabled", True) and outlook.get("days"):
+    family_cards_open = static_cards_open or family_focus
+    if family_cards_open and config.get("custody_outlook_enabled", True) and outlook.get("days"):
         add("custody_outlook")
-    if static_cards_open and snapshot.get("demo") is not True and card_enabled("today_activities", config):
+    if family_cards_open and snapshot.get("demo") is not True and card_enabled("today_activities", config):
         agenda = activity_agenda(outlook, config, now, backend_available=status.get("backend_available", True))
         if agenda is not None:
             pages = max(1, math.ceil(len(agenda["rows"]) / ACTIVITIES_PER_PAGE))
@@ -639,8 +672,12 @@ def build_rotation(status, config, now=None, *, static_cards_open=True):
                 add("today_activities", f"today_activities:{page}", agenda_page=page)
     if "events" in briefing:
         count = len(briefing["events"]["rows"])
-        for page in range(math.ceil(count / LOCAL_EVENTS_PER_PAGE)):
-            add("home_events", "home_events" if page == 0 else f"home_events:{page}", briefing_page=page)
+        pages = math.ceil(count / LOCAL_EVENTS_PER_PAGE)
+        # Stable slots let the cursor turn pages without resetting the deck
+        # when the GUI rebuilds this list for every frame.
+        for slot in range(min(2, pages)):
+            add("home_events", "home_events" if slot == 0 else "home_events:1",
+                briefing_page=slot, event_slot=slot, event_pages=pages)
     if config.get("local_visits_enabled", True):
         for item in _cards(status.get("local_visits")):
             if card_visible("local_visit", item, context, config, now):
