@@ -15,11 +15,17 @@ if (-not (Test-Path -LiteralPath $compiler -PathType Leaf)) {
 $destination = [IO.Directory]::CreateDirectory($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutDir)).FullName
 $common = @('/nologo', '/optimize+', '/platform:anycpu', '/warnaserror+', '/codepage:65001',
             '/r:System.Security.dll', '/r:System.Net.Http.dll', '/r:System.Drawing.dll',
-            '/r:System.Windows.Forms.dll', (Join-Path $PSScriptRoot 'ShareCore.cs'))
+            '/r:System.Windows.Forms.dll', '/r:System.Runtime.Serialization.dll',
+            (Join-Path $PSScriptRoot 'ShareCore.cs'))
 
 function Build-ShareExecutable([string]$Name, [string]$Kind) {
     $output = Join-Path $destination "$Name.exe"
-    & $compiler "/target:$Kind" "/out:$output" @common (Join-Path $PSScriptRoot "$Name.cs")
+    $sources = @((Join-Path $PSScriptRoot "$Name.cs"))
+    if ($Name -ne 'PairFlightWall') {
+        $sources += Join-Path $PSScriptRoot 'LiveSender.cs'
+        $sources += Join-Path $PSScriptRoot 'AreaPicker.cs'
+    }
+    & $compiler "/target:$Kind" "/out:$output" @common @sources
     if ($LASTEXITCODE -ne 0) { throw "Build failed for $Name" }
 }
 

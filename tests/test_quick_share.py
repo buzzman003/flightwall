@@ -5,14 +5,13 @@ import hashlib
 import http.client
 import io
 import time
-from unittest.mock import patch
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from PIL import Image
 import pytest
 
 from flightwall.display import BackendConnection
-from flightwall.quick_share import _next_picture
+from flightwall.quick_share import _next_picture, _picture
 from flightwall.remote import RemoteServer
 from flightwall.share_viewer import ShareViewer
 from test_family_companion import phone, join
@@ -101,16 +100,16 @@ def test_live_limited_to_its_paired_browser_and_latest_frame(phone):
     assert send(phone, "frame", jpeg, **headers).status == 200
     assert share.read(meta["id"], 0)[0] == 1
     share.last_input -= 1
-    assert send(phone, "frame", _image("JPEG", (900, 1600)), **headers).status == 200
+    assert send(phone, "frame", _image("JPEG", (1080, 1920)), **headers).status == 200
     assert share.read(meta["id"], 1)[0] == 2
     share.last_input -= 1
-    assert send(phone, "frame", _image("JPEG", (1601, 900)), **headers).status == 400
+    assert send(phone, "frame", _image("JPEG", (1921, 1080)), **headers).status == 400
     share.fresh_until = 0
     assert send(phone, "frame", jpeg, **headers).status == 409
     assert share.state() is None
 
 
-def test_tray_key_cannot_pair_peek_stream_or_change_settings(phone):
+def test_tray_key_cannot_pair_peek_upload_video_or_change_settings(phone):
     secret = "z" * 43
     h = {"X-Flight-Wall": "desktop", "Cookie": None, "Origin": None, "Authorization": "Bearer " + secret}
     assert send(phone, **h).status == 403
@@ -120,7 +119,7 @@ def test_tray_key_cannot_pair_peek_stream_or_change_settings(phone):
     assert send(phone, **h).status == 200
     share = phone.router.companion.share
     assert share.state()
-    for action in ("pair", "state", "share-state", "share-live", "apply", "audio", "photo", "share-frame", "share-video"):
+    for action in ("pair", "state", "share-state", "apply", "audio", "photo", "share-video"):
         assert phone(action, **h).status == 403
     assert send(phone, **(h | {"Origin": ORIGIN})).status == 403
     assert send(phone, **(h | {"Cookie": "test"})).status == 403
@@ -130,6 +129,79 @@ def test_tray_key_cannot_pair_peek_stream_or_change_settings(phone):
     send(phone, **h)
     digest.unlink()
     assert share.state() is None
+
+
+def test_desktop_live_isolated_from_browser_and_previous_stream(phone):
+    join(phone)
+    secret = "x" * 43
+    h = {"X-Flight-Wall": "desktop", "Cookie": None, "Origin": None, "Authorization": "Bearer " + secret}
+    digest = phone.router.data_dir / "desktop-share.sha256"
+    digest.write_bytes(hashlib.sha256(secret.encode()).hexdigest().encode())
+    digest.chmod(0o600)
+    for invalid in ({"Origin": ORIGIN}, {"Cookie": phone.cookie}, {"Authorization": "Bearer " + ADMIN}):
+        assert phone("share-live", {"seconds": 120}, **(h | invalid)).status == 403
+    meta = phone("share-live", {"seconds": 120}, **h).value()
+    assert meta["kind"] == "live"
+    fields = {"X-Share-ID": meta["id"]}
+    jpeg = _image("JPEG")
+    assert send(phone, "frame", jpeg, **fields).status == 409
+    assert send(phone, "frame", jpeg, **fields, **h).status == 200
+    other = phone("share-live", {"seconds": 30}).value()
+    assert send(phone, "frame", jpeg, **fields, **h).status == 409
+    assert send(phone, "frame", jpeg, **{"X-Share-ID": other["id"]}, **h).status == 409
+    assert phone("share-stop", {"id": meta["id"]}, **h).status == 200
+    assert phone("share-state").value()["share"] == other
+    phone("share-live", {"seconds": 0}, **h)
+    digest.unlink()
+    assert phone.router.companion.share.state() is None
+
+
+def test_screen_jpeg_single_decode_and_metadata_fallback():
+    buf = io.BytesIO()
+    Image.new("RGB", (1920, 1080), "navy").save(buf, "JPEG")
+    raw = buf.getvalue()
+    assert _picture(raw, True) is raw
+    assert b"Exif" not in _picture(_image("JPEG"), True)
+    for invalid in (raw[:-2], _image("JPEG", (1081, 1081)), _image("PNG")):
+        with pytest.raises((ValueError, OSError)):
+            _picture(invalid, True)
+
+
+def test_live_thirty_fps_jitter_recovery_and_http_reuse(phone):
+    join(phone)
+    api = RemoteServer(phone.router.data_dir, phone.runtime.config.get, {}, port=0).start()
+    api._onboarding = phone.router
+    stream = phone.router.companion.share
+    buf = io.BytesIO()
+    Image.new("RGB", (100, 50), "green").save(buf, "JPEG")
+    jpeg = buf.getvalue()
+    timestamp = time.monotonic()
+    try:
+        with patch("flightwall.quick_share.time.monotonic", return_value=timestamp) as clock:
+            meta = phone("share-live", {"seconds": 30}).value()
+            headers = {"Host": "board.example.test", "Origin": ORIGIN, "Cookie": phone.cookie,
+                       "X-Flight-Wall": "family", "Content-Type": "application/octet-stream", "X-Share-ID": meta["id"]}
+            with closing(http.client.HTTPConnection("127.0.0.1", api.address[1], timeout=3)) as client:
+                client.connect()
+                initial = client.sock
+                for idx in range(60):
+                    clock.return_value = timestamp + idx / 30 + (idx % 2) * .02
+                    client.request("POST", "/companion/share-frame", jpeg, headers)
+                    with client.getresponse() as response:
+                        assert response.status == 200 and client.sock is initial
+                        response.read()
+                assert stream.read(meta["id"], 0) == (60, jpeg)
+                for _ in range(3):
+                    result = send(phone, "frame", jpeg, **{"X-Share-ID": meta["id"]})
+                assert result.status == 429 and result.close_connection
+                clock.return_value += .1
+                assert send(phone, "frame", jpeg, **{"X-Share-ID": meta["id"]}).status == 200
+                client.request("POST", "/companion/share-frame", jpeg, headers | {"Authorization": "invalid"})
+                with client.getresponse() as response:
+                    assert response.status == 403 and response.will_close
+                    response.read()
+    finally:
+        api.stop()
 
 
 @pytest.mark.parametrize("patches", [{"Transfer-Encoding": "chunked"}, {"Content-Encoding": "gzip"},

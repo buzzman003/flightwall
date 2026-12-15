@@ -1,3 +1,18 @@
+0.4.82 LIVE AREA SHARING
+
+Run tools/windows-share/Build.ps1 with -Test and a private -OutDir. Offline
+checks draw synthetic pixels and mock the network. They cover negative desktop
+coordinates, framing, cancellation, sender credentials and upload pacing.
+Browser and Windows senders now target up to 30 fps at up to 1920 by 1080.
+The receiver uses a separate texture for moving images. Test portrait,
+letterboxing, orientation, brightness and a return to the normal LED path.
+Frame rate depends on screen capture, bandwidth and the TV. Background
+tabs can be throttled. A software-only display may run slower.
+For a physical check, choose a safe area, cancel once, then retry and
+confirm. Move a non-private window through the border. Check the red
+indicator, Ctrl+Alt+Esc, normal rotation and auto-stop on screen lock.
+This interactive check needs the user's chosen content and confirmation.
+
 0.4.81 SHARE TO TV
 
 Use test images without private information. Verify phone and tablet sessions
@@ -6,8 +21,8 @@ an active timer, Guest mode, manual dismissal and timed return to rotation.
 The loopback tests cover sender isolation, revocation, late frames and expiry.
 The Windows tray has a separate offline build test. A real capture requires
 the user's browser picker and permission. Screen capture support and frame
-rate vary by browser, network and background tab throttling. The live view
-targets about seven frames per second at up to 1600 by 900, without sound.
+rate vary by browser, network and background tab throttling. The original
+0.4.81 view targeted seven frames per second at up to 1600 by 900.
 Use a direct video upload for smoother playback. H.264 or HEVC MOV/MP4 up to
 512 MiB and 10 minutes requires the Batocera FFmpeg tools. Still JPEG, PNG
 or HEIC files can be up to 20 MiB. Test sharing while the TV is awake.

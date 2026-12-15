@@ -22,6 +22,10 @@ LIMIT = {"share-photo": 20 * MiB, "share-frame": MiB, "share-video": 512 * MiB}
 SECONDS = (0, 30, 120, 300)
 MAX_JPEG = 12 * MiB
 LIVE_TIMEOUT = 6
+LIVE_LONG_EDGE = 1920
+LIVE_SHORT_EDGE = 1080
+LIVE_RATE = 34  # 30 Hz capture, with allowance for clock and network jitter.
+LIVE_BURST = 3
 
 
 def _picture(raw, live):
@@ -31,8 +35,19 @@ def _picture(raw, live):
         with Image.open(io.BytesIO(raw), formats=["JPEG"] if live else ["JPEG", "PNG"]) as source:
             short, long = sorted(source.size)
             if (short < 1 or long > 16000 or short * long > 52_000_000
-                    or (live and (long > 1600 or short > 900))):
+                    or (live and (long > LIVE_LONG_EDGE or short > LIVE_SHORT_EDGE))):
                 raise ValueError
+            if live:
+                # Camera rolls and stills always take the metadata-stripping
+                # path below. Screen encoders produce RGB JPEG with no embedded
+                # user data. Check the header and forward those bytes once, in
+                # RAM, to the native-only decoder. Never spool a stream.
+                if not raw.endswith(b"\xff\xd9"):
+                    raise ValueError
+                if (source.mode == "RGB" and source.format == "JPEG"
+                        and all(marker == "APP0" and data.startswith(b"JFIF\0") and len(data) == 14
+                                for marker, data in source.applist)):
+                    return raw
             source.draft("RGB", (3840, 2160))
             source.thumbnail((3840, 3840), Image.Resampling.LANCZOS)
             image = ImageOps.exif_transpose(source).convert("RGB")
@@ -153,7 +168,8 @@ class QuickShare:
             self.owner, self.picture, self.process = owner, picture, process
             self.sequence = 1 if picture else 0
             now = time.monotonic()
-            self.last_input = now - 1
+            self.last_input = now
+            self.allowance = float(LIVE_BURST)
             self.deadline = now + seconds if seconds else float("inf")
             self.fresh_until = now + LIVE_TIMEOUT if kind != "photo" else float("inf")
             if not self.watching:
@@ -213,9 +229,12 @@ class QuickShare:
                 if (not self._valid() or self.current["kind"] != "live"
                         or self.current["id"] != ids[0] or self.owner != owner):
                     return ended
-                if time.monotonic() - self.last_input < .04:
+                stamp = time.monotonic()
+                self.allowance = min(LIVE_BURST, self.allowance + (stamp - self.last_input) * LIVE_RATE)
+                self.last_input = stamp
+                if self.allowance < 1:
                     return 429, {"error": "Slow down screen updates."}
-                self.last_input = time.monotonic()
+                self.allowance -= 1
         if not self.uploading.acquire(blocking=False):
             return 409, {"error": "Another share is uploading. Try again shortly."}
         size = int(sizes[0])

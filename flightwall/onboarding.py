@@ -149,7 +149,7 @@ class OnboardingRouter:
         return "http://" + host, False
 
     def _reply(self, handler, code, value, *, content_type="application/json; charset=utf-8", cookie=None,
-               family_page=False):
+               family_page=False, frame_consumed=False):
         raw = json.dumps(value, allow_nan=False).encode("utf-8") if content_type.startswith("application/json") else value
         if isinstance(raw, str):
             raw = raw.encode("utf-8")
@@ -158,8 +158,9 @@ class OnboardingRouter:
         handler.send_header("Content-Length", str(len(raw)))
         # Early auth/Origin failures intentionally do not consume an untrusted
         # request body. Never let its unread bytes become another HTTP request.
-        handler.close_connection = True
-        handler.send_header("Connection", "close")
+        if not frame_consumed or handler.close_connection:
+            handler.close_connection = True
+            handler.send_header("Connection", "close")
         handler.send_header("Cache-Control", "no-store")
         handler.send_header("X-Content-Type-Options", "nosniff")
         handler.send_header("Referrer-Policy", "no-referrer")

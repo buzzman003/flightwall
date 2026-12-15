@@ -70,20 +70,61 @@ namespace FlightWall.Share
             finally { Array.Clear(data, 0, data.Length); }
         }
 
+        internal static bool ValidDuration(int seconds)
+        {
+            return seconds == 0 || seconds == 30 || seconds == 120 || seconds == 300;
+        }
+
+        private HttpRequestMessage Message(string action, HttpContent body, bool binary)
+        {
+            var request = new HttpRequestMessage(HttpMethod.Post, Companion.AbsoluteUri + "/share-" + action);
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+            request.Headers.Add("X-Flight-Wall", "desktop");
+            request.Headers.ExpectContinue = false;
+            request.Content = body;
+            request.Content.Headers.ContentType = new MediaTypeHeaderValue(
+                binary ? "application/octet-stream" : "application/json");
+            return request;
+        }
+
         internal HttpRequestMessage Request(byte[] photo, int seconds)
         {
             bool stop = photo == null;
-            if (!stop && (photo.Length == 0 || photo.Length > Pictures.MaxBytes ||
-                (seconds != 0 && seconds != 30 && seconds != 120 && seconds != 300)))
+            if (!stop && (photo.Length == 0 || photo.Length > Pictures.MaxBytes || !ValidDuration(seconds)))
                 throw new InvalidDataException();
-            var request = new HttpRequestMessage(HttpMethod.Post,
-                Companion.AbsoluteUri + (stop ? "/share-stop" : "/share-photo"));
-            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
-            request.Headers.Add("X-Flight-Wall", "desktop");
+            var request = Message(stop ? "stop" : "photo",
+                new ByteArrayContent(stop ? Encoding.ASCII.GetBytes("{}") : photo), !stop);
             if (!stop) request.Headers.Add("X-Share-Seconds", seconds.ToString(CultureInfo.InvariantCulture));
-            request.Content = new ByteArrayContent(stop ? Encoding.ASCII.GetBytes("{}") : photo);
-            request.Content.Headers.ContentType = new MediaTypeHeaderValue(stop ? "application/json" : "application/octet-stream");
             return request;
+        }
+
+        internal const int MaxFrameBytes = 1024 * 1024;
+
+        internal static bool ValidShareId(string id)
+        {
+            return id != null && Regex.IsMatch(id, @"\A[a-f0-9]{32}\z");
+        }
+
+        internal HttpRequestMessage StartLive(int seconds)
+        {
+            if (!ValidDuration(seconds)) throw new InvalidDataException();
+            var data = "{\"seconds\":" + seconds.ToString(CultureInfo.InvariantCulture) + "}";
+            return Message("live", new ByteArrayContent(Encoding.ASCII.GetBytes(data)), false);
+        }
+
+        internal HttpRequestMessage Frame(string id, byte[] buffer, int count)
+        {
+            if (!ValidShareId(id) || buffer == null || count < 1 || count > MaxFrameBytes || count > buffer.Length)
+                throw new InvalidDataException();
+            var request = Message("frame", new ByteArrayContent(buffer, 0, count), true);
+            request.Headers.Add("X-Share-ID", id);
+            return request;
+        }
+
+        internal HttpRequestMessage StopLive(string id)
+        {
+            if (!ValidShareId(id)) throw new InvalidDataException();
+            return Message("stop", new ByteArrayContent(Encoding.ASCII.GetBytes("{\"id\":\"" + id + "\"}")), false);
         }
 
         internal static HttpClientHandler Handler()

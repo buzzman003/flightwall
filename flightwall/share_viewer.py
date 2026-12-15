@@ -16,7 +16,7 @@ class ShareViewer:
         self.connection = connection
         self._key = self._dismissed = self._picture = None
         self._alive = 0
-        self._lock = threading.RLock()
+        self._lock = threading.Condition()
 
     @property
     def active(self):
@@ -24,6 +24,13 @@ class ShareViewer:
 
     def _clear(self):
         self._key = self._picture = None
+        self._lock.notify_all()
+
+    def wait_for_frame(self, previous_pil_image, timeout_seconds):
+        """Sleep only until the next immutable image, dismissal or UI deadline."""
+        with self._lock:
+            self._lock.wait_for(lambda: not self.active or self._picture is not previous_pil_image,
+                                timeout=max(0., min(timeout_seconds, .05)))
 
     def _stop(self, key):
         try:
@@ -95,10 +102,15 @@ class ShareViewer:
                     elif (response.status == 200 and response.getheader("Content-Type") == "image/jpeg"
                           and 0 < response.length <= MAX_JPEG):
                         sequence = int(response.getheader("X-Frame"))
-                        with Image.open(io.BytesIO(response.read()), formats=["JPEG"]) as source:
-                            if max(source.size) > 3840:
-                                return
-                            image = source.convert("RGB")
+                        source = Image.open(io.BytesIO(response.read()), formats=["JPEG"])
+                        if max(source.size) > 3840:
+                            source.close()
+                            return
+                        # load() detaches the image's pixels from the stream.
+                        # Avoid a second full-size RGB copy on every frame.
+                        source.load()
+                        image = source if source.mode == "RGB" else source.convert("RGB")
+                        image.info.clear()
                     else:
                         return
                 with self._lock:
@@ -107,6 +119,7 @@ class ShareViewer:
                     self._alive = time.monotonic()
                     if image is not None:
                         self._picture = image
+                        self._lock.notify_all()
         except (OSError, ValueError, TypeError, http.client.HTTPException, Image.DecompressionBombError):
             pass
         finally:

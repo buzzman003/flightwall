@@ -361,6 +361,9 @@ class RemoteServer:
 
         class Handler(BaseHTTPRequestHandler):
             protocol_version = "HTTP/1.1"
+            # Small HTTP headers and the JPEG body travel separately. Don't
+            # wait for a delayed ACK on a persistent loopback frame channel.
+            disable_nagle_algorithm = True
             server_version = "FlightWall"
             sys_version = ""
 

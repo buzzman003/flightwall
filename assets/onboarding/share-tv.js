@@ -14,7 +14,7 @@
   screen.hidden=!liveCapable;
   paste.hidden=!navigator.clipboard?.read;
   $('shareSupport').textContent=liveCapable?
-    'Paste a screenshot with Ctrl+V or ⌘V. For live sharing, choose a tab, window or screen and keep this page open. Sound stays off.':
+    'Choose a tab, window or screen and keep this page open. For just one area, use Live share area in the Windows tray. Sound stays off.':
     'The TV plays videos without sound. For live sharing, open this page in a supported desktop browser.';
 
   function note(text,problem=false) {
@@ -78,6 +78,7 @@
         throw Error('Pair this browser again.');
       }
       const result=await response.json();
+      if(path==='frame' && response.status===429)return {slow:true};
       if(!response.ok || result.error)throw Error(result.error||'The TV could not confirm this request.');
       return result;
     } finally { clearTimeout(timer); }
@@ -246,21 +247,39 @@
     try {
       const w=video.videoWidth,h=video.videoHeight;
       if(!w || !h || video.readyState<2)throw Error();
-      const scale=Math.min(1,1600/Math.max(w,h),900/Math.min(w,h));
+      const scale=Math.min(1,1920*source.fit/Math.max(w,h),1080*source.fit/Math.min(w,h));
       const width=Math.max(1,Math.round(w*scale)),height=Math.max(1,Math.round(h*scale));
       if(canvas.width!==width || canvas.height!==height) {canvas.width=width;canvas.height=height;}
       context.drawImage(video,0,0,width,height);
       const encode=q=>new Promise(resolve=>canvas.toBlob(resolve,'image/jpeg',q));
-      let blob=await encode(.84);
+      let blob=await encode(.82);
       if(blob?.size>MiB)blob=await encode(.62);
+      if(blob?.size>MiB)blob=await encode(.44);
       if(source!==live)return;
       if(!blob || blob.size>MiB)throw Error();
       const timeout=setTimeout(()=>source.abort.abort(),5000);
       try {
         const result=await post('frame',blob,{'X-Share-ID':source.id},{signal:source.abort.signal});
+        if(result.slow){
+          if(source===live)source.timer=setTimeout(()=>frame(source),70);
+          return;
+        }
         if(!result.ok)throw Error();
       } finally {clearTimeout(timeout);}
-      if(source===live)source.timer=setTimeout(()=>frame(source),Math.max(0,145-(performance.now()-start)));
+      if(source!==live)return;
+      // A slow link reduces the image size instead of queueing stale frames.
+      const finished=performance.now(), spent=finished-start;
+      source.frames++;
+      source.work+=spent;
+      if(finished-source.since>=2000) {
+        const fps=Math.round(source.frames*1000/(finished-source.since));
+        const cost=source.work/source.frames;
+        if(cost>42)source.fit=Math.max(2/3,source.fit-1/6);
+        else if(cost<20)source.fit=Math.min(1,source.fit+1/6);
+        $('sharePlaying').textContent='Live · '+width+' × '+height+' · Sending '+fps+' fps';
+        source.since=finished;source.work=source.frames=0;
+      }
+      source.timer=setTimeout(()=>frame(source),Math.max(0,1000/30-spent));
     } catch(e) {
       if(source===live)end('The screen connection ended. Select Share screen to start again.');
     }
@@ -271,7 +290,7 @@
     controls();note('Choose what to share in your browser.');
     try {
       const stream=await navigator.mediaDevices.getDisplayMedia({
-        video:{frameRate:{ideal:8,max:8}},audio:false,selfBrowserSurface:'exclude'
+        video:{frameRate:{ideal:30,max:30}},audio:false,selfBrowserSurface:'exclude'
       });
       if(job!==pending) {stream.getTracks().forEach(t=>t.stop());return;}
       const video=document.createElement('video'), canvas=document.createElement('canvas');
@@ -295,7 +314,7 @@
         post('stop',{id:meta.id},{},{keepalive:true}).catch(()=>{});
         throw Error('Screen sharing ended.');
       }
-      source.id=meta.id;
+      Object.assign(source,{id:meta.id,fit:1,frames:0,work:0,since:performance.now()});
       bind(meta);
       pending=null;controls();stop.focus();
       frame(source);

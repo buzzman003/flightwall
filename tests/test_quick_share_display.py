@@ -1,5 +1,6 @@
 """Simulated companion sharing on the TV. No personal media or network."""
 from datetime import datetime, timedelta, timezone
+import os
 import sys
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -58,12 +59,127 @@ def test_share_uses_the_entire_native_screen_for_both_display_paths():
         screen.gl = None
         screen.draw(frame, config)
         assert pygame.image.tobytes(screen.screen, "RGB") == media.tobytes()
-        screen.gl = Mock()
-        with patch.object(screen, "_blit_gl") as blit:
+        screen.gl, screen.texture = Mock(), 42
+        with patch.object(display, "_present_frame") as composite:
             screen.draw(frame, config)
-            output, left, bottom = blit.call_args.args
-            assert (left, bottom, output.size) == (0, 0, size)
-            assert output.tobytes() == media.tobytes()
+            composite.assert_not_called()
+            screen.gl.glViewport.assert_called_once_with(0, 0, *size)
+            assert screen.gl.glTexImage2D.call_args.args[-1] == media.tobytes()
+            assert screen._uploaded is media
+
+
+def test_motion_uses_one_texture_skips_duplicates_and_repaints_overlays():
+    pygame = pytest.importorskip("pygame")
+    screen = display.DisplayScreen.__new__(display.DisplayScreen)
+    gl = Mock()
+    gl.glGenTextures.return_value = 7
+    screen.gl, screen.texture, screen.pygame, screen.screen = gl, 42, pygame, pygame.Surface((1024, 577))
+    config = {"brightness": .5, "led_effect": False}
+    frame = Image.new("RGB", render.BASE_SIZE)
+    original = Image.new("RGB", (320, 120), (180, 100, 50))
+    frame.info["quick_share"] = original
+    with patch.object(display.time, "monotonic", return_value=1), patch.object(pygame.display, "flip") as flip, \
+            patch.object(screen, "_blit_gl") as blit, patch.object(display, "_present_frame") as composite:
+        screen.draw(frame, config)
+        screen.draw(frame.copy(), config)
+        flip.assert_called_once()
+        gl.glViewport.assert_called_once_with(0, 97, 1024, 384)
+        gl.glBindTexture.assert_called_with(gl.GL_TEXTURE_2D, screen.texture)
+        gl.glColor3f.assert_any_call(.5, .5, .5)
+        gl.glColor3f.assert_called_with(1., 1., 1.)
+        assert gl.glTexImage2D.call_args.args[3:5] == original.size
+        screen.draw(frame, {"brightness": .8})
+        frame.info["timer_tiles"] = [((10, 0, 64, 32), Image.new("RGB", (64, 32), "red"))]
+        frame.info["echo_alert"] = ((15, 40, 96, 20), Image.new("RGB", (96, 20), "blue"))
+        screen.draw(frame, config)
+        gl.glTexImage2D.assert_called_once()
+        gl.glTexSubImage2D.assert_not_called()
+        assert [c.args[1:] for c in blit.call_args_list] == [(20, 505), (30, 442)]
+        assert [c.args[0].getpixel((1, 1)) for c in blit.call_args_list] == [(127, 0, 0), (0, 0, 127)]
+        frame.info.pop("timer_tiles")
+        frame.info.pop("echo_alert")
+        frame.info["quick_share"] = original.copy()
+        screen.draw(frame, config)
+        gl.glTexSubImage2D.assert_called_once()
+        assert gl.glTexSubImage2D.call_args.args[4:6] == original.size
+        frame.info["quick_share"] = Image.new("RGB", (120, 320))
+        screen.draw(frame, config)
+        gl.glViewport.assert_called_with(404, 0, 216, 577)
+        gl.glGenTextures.assert_called_once()
+        assert gl.glTexImage2D.call_count == 2
+        composite.assert_not_called()
+        frame.info.clear()
+        screen.draw(frame, config)
+        gl.glDeleteTextures.assert_called_once_with([7])
+        assert screen._uploaded is screen._last_motion is screen._share_texture is None
+        composite.assert_called_once()
+
+
+def test_motion_driver_failure_falls_back_and_restores_led_state():
+    pygame = pytest.importorskip("pygame")
+    screen = display.DisplayScreen.__new__(display.DisplayScreen)
+    screen.gl, screen.texture, screen.pygame, screen.screen = Mock(), 42, pygame, pygame.Surface((512, 256))
+    screen.gl.glTexImage2D.side_effect = RuntimeError("unsupported")
+    frame = Image.new("RGB", render.BASE_SIZE)
+    frame.info["quick_share"] = Image.new("RGB", (90, 160), (150, 100, 50))
+    with patch.object(pygame.display, "flip"), patch.object(screen, "_blit_gl") as blit:
+        screen.draw(frame, {"brightness": .5})
+        output = blit.call_args.args[0]
+        assert output.getbbox() == (184, 0, 328, 256)
+        assert output.getpixel((200, 100)) == (75, 50, 25)
+        screen.gl.glDeleteTextures.assert_called_once()
+        screen.gl.glColor3f.assert_called_with(1., 1., 1.)
+        screen.gl.glBindTexture.assert_called_with(screen.gl.GL_TEXTURE_2D, screen.texture)
+        assert screen._share_gl_failed and screen._uploaded is None
+        screen.draw(frame, {"brightness": 1})
+        assert blit.call_args.args[0].getpixel((200, 100)) == (150, 100, 50)
+        screen.gl.glTexImage2D.assert_called_once()
+
+
+def test_real_gl_motion_orientation_reuse_and_following_led_card(monkeypatch):
+    if os.environ.get("SDL_VIDEODRIVER") == "dummy":
+        pytest.skip("Dummy SDL driver has no GL context")
+    if not os.environ.get("SDL_VIDEODRIVER") and os.name != "nt":
+        monkeypatch.setenv("SDL_VIDEODRIVER", "offscreen")
+    pygame = pytest.importorskip("pygame")
+    pytest.importorskip("OpenGL")
+    pygame.display.quit()
+    try:
+        pygame.display.init()
+        set_mode = pygame.display.set_mode
+        with patch.object(pygame.display, "set_mode", lambda size, flags: set_mode(size, flags | pygame.HIDDEN)):
+            screen = display.DisplayScreen(pygame, (512, 288), False)
+        if not screen.gl:
+            if os.environ.get("FLIGHTWALL_REQUIRE_OPENGL") == "1":
+                pytest.fail("OpenGL required")
+            pytest.skip("No OpenGL on this host")
+        gl = screen.gl
+        source = Image.new("RGB", (121, 144))
+        source.paste((200, 120, 60), (0, 0, 61, 72))
+        source.paste((10, 20, 240), (61, 72, 121, 144))
+        frame = Image.new("RGB", render.BASE_SIZE)
+        frame.info["quick_share"] = source
+        def pixel(x, y):
+            return tuple(gl.glReadPixels(x, 287 - y, 1, 1, gl.GL_RGB, gl.GL_UNSIGNED_BYTE))
+        # Read the completed back buffer before swap, also on a hidden window.
+        with patch.object(pygame.display, "flip"):
+            screen.draw(frame, {"brightness": .5})
+            assert not screen._share_gl_failed
+            assert pixel(134, 0) == pixel(377, 287) == (0, 0, 0)
+            assert pixel(135, 0) == (100, 60, 30)
+            assert pixel(376, 287) == (5, 10, 120)
+            frame.info["quick_share"] = Image.new("RGB", source.size, (180, 220, 10))
+            screen.draw(frame, {"brightness": 1})
+            assert pixel(250, 100) == (180, 220, 10)
+            assert not screen._share_gl_failed
+            texture = screen._share_texture
+            screen.draw(Image.new("RGB", render.BASE_SIZE, (115, 165, 200)), {"brightness": 1})
+            assert not gl.glIsTexture(texture)
+            assert pixel(0, 16) == (115, 165, 200) and pixel(0, 15) == (0, 0, 0)
+            assert gl.glGetTexParameteriv(gl.GL_TEXTURE_2D, gl.GL_TEXTURE_MAG_FILTER) == gl.GL_NEAREST
+            assert gl.glGetError() == gl.GL_NO_ERROR
+    finally:
+        pygame.quit()
 
 
 def test_photo_is_fitted_once_and_forgotten_as_soon_as_the_board_resumes():
@@ -108,7 +224,7 @@ def test_real_tv_status_and_viewer_expire_before_the_next_poll(monkeypatch, tmp_
         return SimpleNamespace(start=lambda: target(*args))
 
     monkeypatch.setattr(share_viewer.ShareViewer, "_get", receive)
-    monkeypatch.setattr(share_viewer, "threading", SimpleNamespace(RLock=share_viewer.threading.RLock, Thread=synchronous))
+    monkeypatch.setattr(share_viewer, "threading", SimpleNamespace(Condition=share_viewer.threading.Condition, Thread=synchronous))
     result = gui(monkeypatch, [[], [], []], times=[0, .99, 1], status=status)
     assert [frame.info.get("quick_share") is photo for frame in result.frames] == [True, True, False]
     assert result.states[-1]["card_remaining"] == 1
@@ -157,6 +273,16 @@ def test_share_replaces_deck_without_counting_as_a_visit_and_esc_preserves_clock
             assert result.rates[index] >= 8
     assert "shopping_scroll" in result.frames[3].info and "quick_share" not in result.frames[3].info
     assert not result.caches[3][0]
+
+
+def test_live_waits_for_new_frame_instead_of_sleeping_after_vsync(monkeypatch, viewer):
+    viewer.wait_for_frame = Mock()
+    result = gui(monkeypatch, [[], [], []], times=[0, .033, .066], status=sharing_status("live"))
+    assert result.rates == []  # Never throttle with an additional clock.tick after the frame wait.
+    assert viewer.wait_for_frame.call_count == 2
+    for call in viewer.wait_for_frame.call_args_list:
+        image, seconds = call.args
+        assert image is viewer.picture and seconds == pytest.approx(1/30)
 
 
 def test_echo_alert_overlays_share_and_clears_without_dismissing_it(monkeypatch, viewer):

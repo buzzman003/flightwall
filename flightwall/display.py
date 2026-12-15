@@ -1048,6 +1048,13 @@ def _present_shopping_scroll(output, frame, config, *, ticker_top=SHOPPING_TICKE
     output.paste(strip, (left, top))
 
 
+def _share_rect(source, size):
+    """Fit without cropping. Coordinates use the top left, including odd margins."""
+    scale = min(size[0] / source.width, size[1] / source.height)
+    width, height = (max(1, round(n * scale)) for n in source.size)
+    return (size[0] - width) // 2, (size[1] - height) // 2, width, height
+
+
 def _present_frame(frame, config, size):
     """Fit a temporary share to the TV, or draw the normal pixel-exact card."""
     viewport = (0, 0, *size)
@@ -1055,12 +1062,11 @@ def _present_frame(frame, config, size):
         output = Image.new("RGB", size)
         source = frame.info["quick_share"]
         if isinstance(source, Image.Image) and source.mode == "RGB" and min(source.size) > 0:
-            scale = min(size[0] / source.width, size[1] / source.height)
-            width, height = (max(1, round(n * scale)) for n in source.size)
+            left, top, width, height = _share_rect(source, size)
             if source.size != (width, height):
                 quality = Image.Resampling.LANCZOS if frame.info.get("share_still") else Image.Resampling.BILINEAR
                 source = source.resize((width, height), quality)
-            output.paste(source, ((size[0] - width) // 2, (size[1] - height) // 2))
+            output.paste(source, (left, top))
     else:
         output = _present_card(frame, config, size, viewport)
     for image, (x, y) in _alert_tiles(frame, config, viewport):
@@ -1140,6 +1146,9 @@ def _scene_footer(frame, config, size, scene_height):
 
 
 class DisplayScreen:
+    _share_texture = _uploaded = _last_motion = None
+    _share_gl_failed = False
+
     def __init__(self, pygame, size, fullscreen):
         self.pygame = pygame
         self.gl = None
@@ -1174,12 +1183,58 @@ class DisplayScreen:
         GL.glPixelStorei(GL.GL_UNPACK_ALIGNMENT, 1)
         GL.glTexImage2D(GL.GL_TEXTURE_2D, 0, GL.GL_RGB, *output.size, 0,
                         GL.GL_RGB, GL.GL_UNSIGNED_BYTE, output.tobytes())
+        self._textured_quad()
+        GL.glDisable(GL.GL_TEXTURE_2D)
+
+    def _textured_quad(self):
+        GL = self.gl
         GL.glBegin(GL.GL_QUADS)
         for uv, point in (((0, 1), (-1, -1)), ((1, 1), (1, -1)), ((1, 0), (1, 1)), ((0, 0), (-1, 1))):
             GL.glTexCoord2f(*uv)
             GL.glVertex2f(*point)
         GL.glEnd()
-        GL.glDisable(GL.GL_TEXTURE_2D)
+
+    def _forget_motion(self):
+        texture, self._share_texture = self._share_texture, None
+        self._uploaded = self._last_motion = None
+        if texture is not None:
+            self.gl.glDeleteTextures([texture])
+
+    def _draw_motion(self, frame, config, size):
+        """Scale moving RGB frames on the GPU. Never change the board's texture."""
+        GL = self.gl
+        source = frame.info["quick_share"]
+        left, top, width, height = _share_rect(source, size)
+        GL.glViewport(left, size[1] - top - height, width, height)
+        GL.glEnable(GL.GL_TEXTURE_2D)
+        try:
+            if self._share_texture is None:
+                self._share_texture = GL.glGenTextures(1)
+                GL.glBindTexture(GL.GL_TEXTURE_2D, self._share_texture)
+                for axis in (GL.GL_TEXTURE_WRAP_S, GL.GL_TEXTURE_WRAP_T):
+                    GL.glTexParameteri(GL.GL_TEXTURE_2D, axis, GL.GL_CLAMP_TO_EDGE)
+                for param in (GL.GL_TEXTURE_MIN_FILTER, GL.GL_TEXTURE_MAG_FILTER):
+                    GL.glTexParameteri(GL.GL_TEXTURE_2D, param, GL.GL_LINEAR)
+            else:
+                GL.glBindTexture(GL.GL_TEXTURE_2D, self._share_texture)
+            if source is not self._uploaded:
+                GL.glPixelStorei(GL.GL_UNPACK_ALIGNMENT, 1)
+                if self._uploaded is None or self._uploaded.size != source.size:
+                    GL.glTexImage2D(GL.GL_TEXTURE_2D, 0, GL.GL_RGB, *source.size, 0,
+                                    GL.GL_RGB, GL.GL_UNSIGNED_BYTE, source.tobytes())
+                else:
+                    GL.glTexSubImage2D(GL.GL_TEXTURE_2D, 0, 0, 0, *source.size,
+                                       GL.GL_RGB, GL.GL_UNSIGNED_BYTE, source.tobytes())
+                self._uploaded = source
+            level = config.get("brightness", .7)
+            GL.glColor3f(level, level, level)
+            self._textured_quad()
+        finally:
+            GL.glColor3f(1., 1., 1.)
+            GL.glDisable(GL.GL_TEXTURE_2D)
+            GL.glBindTexture(GL.GL_TEXTURE_2D, self.texture)
+        for image, (x, y) in _alert_tiles(frame, config, (0, 0, *size)):
+            self._blit_gl(_dimmed(image, config), x, size[1] - y - image.height)
 
     def _draw_scene(self, frame, config, viewport):
         """Only this active slot may draw native geometry under the LED overlays."""
@@ -1221,6 +1276,22 @@ class DisplayScreen:
         pygame = self.pygame
         width, height = self.screen.get_size()
         x, y, dest_w, dest_h = _screen_viewport((width, height), frame, config)
+        # The receiver publishes immutable images. Avoid repeating even a
+        # buffer swap for a stalled stream, but still honor an alert, resize
+        # or dimmer change immediately and repaint exposed windows regularly.
+        source = frame.info.get("quick_share")
+        moving = (isinstance(source, Image.Image) and not frame.info.get("share_still")
+                  and source.mode == "RGB" and min(*source.size, dest_w, dest_h) > 0)
+        if moving:
+            now = time.monotonic()
+            state = (width, height, bool(self.gl), config.get("brightness"), config.get("led_effect"),
+                     config.get("dot_gap"), frame.info.get("timer_tiles"), frame.info.get("echo_alert"))
+            last = self._last_motion
+            if last and last[0] is source and last[1] == state and now - last[2] < .5:
+                return
+            self._last_motion = source, state, now
+        elif getattr(self, "_last_motion", None) is not None:
+            self._forget_motion()
         # A photo can stay up indefinitely. Reuse precisely one completed
         # still, only while the very same pixels remain on screen. A new
         # slide, resize, dimmer change or alert invalidates it immediately.
@@ -1239,7 +1310,19 @@ class DisplayScreen:
             GL.glClear(GL.GL_COLOR_BUFFER_BIT)
             if dest_w and dest_h:
                 bottom = height - y - dest_h
-                if "flight_scene" not in frame.info or not self._draw_scene(frame, config, (x, bottom, dest_w, dest_h)):
+                drawn = False
+                if moving and not self._share_gl_failed:
+                    try:
+                        self._draw_motion(frame, config, (dest_w, dest_h))
+                        drawn = True
+                    except Exception:
+                        # Keep the normal GL presenter and CPU composition on
+                        # drivers unable to update a separate media texture.
+                        self._share_gl_failed = True
+                        self._forget_motion()
+                elif "flight_scene" in frame.info:
+                    drawn = self._draw_scene(frame, config, (x, bottom, dest_w, dest_h))
+                if not drawn:
                     self._blit_gl(output or _present_frame(frame, config, (dest_w, dest_h)), x, bottom)
         else:
             self.screen.fill((0, 0, 0))
@@ -1608,10 +1691,14 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
                 if frame_complete():
                     break
                 revealing = 0 < progress < 1 or progress != timer_transition.target
-                # Match the movie encoder, and check live frames without
-                # requiring the static photo path to redraw at video speed.
-                rate = 20 if kind == "video" else 12 if kind == "live" or picture is None else 4
-                clock.tick(30 if revealing else rate)
+                # A fresh live frame wakes us immediately. Never add a full
+                # tick after a vsync wait, or sleep through a new arrival.
+                wait = getattr(share, "wait_for_frame", None)
+                if kind == "live" and wait is not None:
+                    wait(picture, max(0., 1 / 30 - (time.monotonic() - now)))
+                else:
+                    rate = 20 if kind == "video" else 12 if picture is None else 4
+                    clock.tick(30 if revealing or kind == "live" else rate)
                 continue
             if shared_since is not None:
                 elapsed = now - shared_since
@@ -1817,6 +1904,8 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
                 clock.tick((30 if screen.gl else 12) if transitioning else
                            (12 if screen.gl or animated_radar or logo_sweep else 8 if weather_motion else 4))
     finally:
+        if getattr(screen, "_share_texture", None) is not None:
+            screen._forget_motion()
         share.close()
         movies.close()
         highlights.stop()

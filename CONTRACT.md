@@ -1,8 +1,20 @@
+## 0.4.82 Live screen sharing
+
+The desktop sender can start live sharing and submit size-limited JPEG
+frames for its own session. It cannot read the board or upload a movie.
+Only begin capture after explicit confirmation. Clip to the selected
+physical monitor. Stop on lock, display changes, disconnection, timeout
+or dismissal. Live capture stays off at startup and after resuming.
+Limit uploads to one in flight. Never queue stale pictures. Successful
+frame requests may reuse a connection after the complete body is read.
+Check authorization on each frame. Release GPU resources on return to the
+board and leave the ordinary LED texture and power policy alone.
+
 ## 0.4.81 Temporary TV sharing
 
 An authenticated family browser can present one still, silent video loop or
 browser-selected live surface. Each family member has an independent desktop
-browser slot. A separate local desktop sender can only push a still or stop.
+browser slot. The desktop sender can also push a still or stop sharing.
 Keep its random secret protected by Windows DPAPI. The private data directory
 contains only its SHA-256 digest in desktop-share.sha256. Do not reuse a
 family session, voice or maintenance credential for this sender.

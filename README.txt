@@ -1,3 +1,19 @@
+FLIGHT WALL 0.4.82 — LIVE AREA SHARING
+
+Right-click the Windows tray plane. Set Show for and optionally check
+Lock area to 16:9. Choose Live share area and drag a rectangle on one
+display, or Share full screen and click the monitor. Review the size and
+press Enter or click Share on TV. Escape cancels before anything is sent.
+Move a window into the rectangle to show it. Everything visible there,
+including notifications, can appear on the TV. Sound stays off.
+
+Press Ctrl+Alt+Esc or click the red tray icon to stop. Where space allows,
+a red border and Stop sharing button sit just outside the selected area.
+The sender aims for 30 frames per second at up to 1920 × 1080. Resolution
+can step down on a slow link. The Companion browser also targets 30 fps.
+Refresh any already-open page. Use the tray for a fixed region and the
+browser for a single tab or window. Existing pairings carry over.
+
 FLIGHT WALL 0.4.81 — SHARE TO TV
 
 In Companion open Share to TV. Choose Photo or video, or paste a screenshot

@@ -526,7 +526,8 @@ class Companion:
         if h.get_all("X-Flight-Wall") == ["desktop"]:
             # This separate, write-only credential cannot pair a browser, read
             # application state or run any other family action.
-            if (endpoint not in {"share-photo", "share-stop"} or "Origin" in h or "Cookie" in h
+            if (endpoint not in {"share-photo", "share-stop", "share-live", "share-frame"}
+                    or "Origin" in h or "Cookie" in h
                     or len(h.get_all("Authorization", [])) != 1
                     or not re.fullmatch(r"Bearer [A-Za-z0-9_-]{43}", h["Authorization"])):
                 return denied
@@ -581,7 +582,9 @@ class Companion:
                              family_page=endpoint == "",
                              content_type=mime if mime == "image/png" else mime + "; charset=utf-8")
             if method == "POST" and endpoint.startswith("share-"):
-                return reply(*self._share_request(handler, origin, endpoint))
+                code, result = self._share_request(handler, origin, endpoint)
+                # The successful frame handler has consumed exactly Content-Length.
+                return reply(code, result, frame_consumed=endpoint == "share-frame" and code == 200)
             if (method != "POST" or handler.headers.get("Origin") != origin or
                     handler.headers.get("X-Flight-Wall") != "family" or handler.headers.get("Authorization")):
                 return reply(403, {"error": "Open the companion in this browser."})
