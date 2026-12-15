@@ -90,6 +90,13 @@ def test_ground_scene_gl_transition_restores_program_and_never_reuses_field_as_p
         pygame.display.init()
         pygame.display.gl_set_attribute(pygame.GL_DEPTH_SIZE, 24)
         pygame.display.set_mode((512,288), pygame.HIDDEN | pygame.OPENGL | pygame.DOUBLEBUF)
+        # The initial back buffer is undefined on offscreen EGL. Seed a
+        # visible ticker band, then compare every byte across scene changes.
+        gl.glClearColor(0.10, 0.58, 0.37, 1.0)
+        gl.glClear(gl.GL_COLOR_BUFFER_BIT)
+        footer = gl.glReadPixels(0,0,512,28,gl.GL_RGB,gl.GL_UNSIGNED_BYTE)
+        assert any(footer)
+        background = gl.glReadPixels(0,28,512,260,gl.GL_RGB,gl.GL_UNSIGNED_BYTE)
         renderer = FlightSceneRenderer()
         for phase, fix, site in (("gate_out",False,"apron"), ("taxi_out",True,"ATL"),
                                  ("taxi_in",False,"taxi"), ("gate_in",False,"apron")):
@@ -98,6 +105,7 @@ def test_ground_scene_gl_transition_restores_program_and_never_reuses_field_as_p
             assert gl.glGetError() == gl.GL_NO_ERROR
             assert int(gl.glGetIntegerv(gl.GL_CURRENT_PROGRAM)) == 0
             assert not gl.glIsEnabled(gl.GL_DEPTH_TEST)
-            assert not any(gl.glReadPixels(0,0,512,28,gl.GL_RGB,gl.GL_UNSIGNED_BYTE))
+            assert gl.glReadPixels(0,0,512,28,gl.GL_RGB,gl.GL_UNSIGNED_BYTE) == footer
+            assert gl.glReadPixels(0,28,512,260,gl.GL_RGB,gl.GL_UNSIGNED_BYTE) != background
     finally:
         pygame.display.quit()

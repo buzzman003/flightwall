@@ -7,17 +7,19 @@ The Windows OpenGL tests exercise the new gate and taxi scenes. A live
 flight, gate position, taxi route and physical HDMI rendering are unverified.
 Normal polling or provider lag can delay or skip a short ground event.
 
-Headless Chrome used phone and tablet layouts, twelve HEIC files, mock
-receipts and a failed video retry. On the target mini PC the isolated
+Headless Chrome used phone and tablet layouts, 12 and 63 HEIC files,
+mock receipts, an automatic queue pause and a failed video retry.
+On the target mini PC the isolated
 system codec decoded synthetic 96 x 64, 3024 x 4032 and 8064 x 6048 stills.
 On the same drive a temporary album converted a portrait HEIC, discarded
 its metadata, deduplicated a retry and displayed all 33 synthetic photos
 across a deck reload, including all five moved to the archive.
 Tests exercise metadata removal, archived slots, daily rotation and
 failed writes. Video tests simulate a transfer over 256 MiB, validate
-the 2 GiB header boundary and reload a 2,048-video journal. A physical
-phone gallery, a 2 GiB transfer, a full 20-minute conversion and all
-camera-specific HEIF variants have not been tested.
+the 2 GiB header boundary and reload a 2,048-video journal. The mini PC
+converted a 20-minute low-resolution MP4 padded to 270 MiB in temporary
+storage. A physical phone gallery, a full-size 2 GiB transfer, sustained
+4K conversion and all camera-specific HEIF variants have not been tested.
 
 0.4.77 AUTOMATIC APPROACH AND ROLLOUT
 
