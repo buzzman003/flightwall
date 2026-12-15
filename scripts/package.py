@@ -34,7 +34,7 @@ def main():
                 shutil.copy2(previous, history / name)
     prefix = f"flightwall-batocera-{version}"
     installer = output / f"{prefix}.tar.gz"
-    private_dirs = {"__pycache__", "couple-photos", "family-videos", "echo-timer-import",
+    private_dirs = {"__pycache__", "couple-photos", "family-photos", "family-videos", "echo-timer-import",
                     "echo-alert-inbox", "flightwall-highlights"}
     private_files = {"visit-activity.json", "guest-ops-snapshot.json", "host-checkin.json", "hospitable.key"}
     private_files.update({"echo-timers.json", "echo-shopping.json", "echo-alerts.json",
@@ -48,7 +48,7 @@ def main():
                 or path.name.casefold().lstrip(".").startswith(("recipe-add-", "recipe-claim-", "recipe-result-",
                                                                "recipe-shopping.json", "family-planner.json", "dinner-recent.json",
                                                                "family-pantry.json", "photo-rotation-cache.json",
-                                                               "family-videos.json", "family-video-"))
+                                                               "family-videos.json", "family-video-", "family-photo-"))
                 or path.name.casefold() in private_files or path.suffix == ".pyc")
 
     def source_filter(entry):

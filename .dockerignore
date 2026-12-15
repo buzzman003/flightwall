@@ -19,6 +19,8 @@ docs
 .agents
 accounts
 artwork
+family-photos
+family-photo-*.jpg
 couple-photos
 family-videos
 family-videos.json

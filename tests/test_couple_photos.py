@@ -227,14 +227,55 @@ def test_phone_import_keeps_orientation_sheds_metadata_and_deduplicates_retries(
         save_jpeg(album.parent, _upload(2))
 
 
-def test_phone_upload_fills_28_independent_slots_then_replaces_oldest_phone_copy(album):
+def test_phone_upload_fills_28_independent_slots_then_archives_oldest_phone_copy(album):
     originals = {p.name: p.read_bytes() for p in album.glob("*.jpg")}
     for i in range(1, 29):
         assert save_jpeg(album.parent, _upload(i)) == 100 + i
     os.utime(album / "112.jpg", (12345678, 12345678))
+    prior = (album / "112.jpg").read_bytes()
     assert save_jpeg(album.parent, _upload(29)) == 112
     assert all((album / name).read_bytes() == raw for name, raw in originals.items())
     assert not (album / "129.jpg").exists()
+    directory = album.parent / "family-photos"
+    assert [f.read_bytes() for f in directory.iterdir()] == [prior]
+    assert save_jpeg(album.parent, _upload(12)) == 0  # retry an archived upload
+    assert len(list(directory.iterdir())) == 1
+    deck = LocalPhotoDeck(album.parent)
+    assert deck.refresh(1, True, NOW.date())
+    seen = set()
+    for _ in range(31):
+        assert deck.select(True) is not None
+        seen.add(deck._file[1].read_bytes())
+        deck.select(False)
+    assert len(seen) == 31 and prior in seen
+
+
+def test_full_disk_or_failed_archive_keeps_every_old_photo(album):
+    for i in range(1, 29):
+        save_jpeg(album.parent, _upload(i))
+    before = {p.name: p.read_bytes() for p in album.glob("*.jpg")}
+    for failure in (patch("flightwall.couple_photos.os.link", side_effect=OSError),
+                    patch("flightwall.couple_photos.shutil.disk_usage", return_value=SimpleNamespace(free=1))):
+        with failure, pytest.raises(OSError):
+            save_jpeg(album.parent, _upload(30))
+        assert before == {p.name: p.read_bytes() for p in album.glob("*.jpg")}
+
+
+def test_archive_advances_in_bounded_daily_groups_and_rechecks_privacy(album, monkeypatch):
+    import flightwall.couple_photos as photos
+    monkeypatch.setattr(photos, "ARCHIVE_WINDOW", 3)
+    for i in range(1, 36):
+        save_jpeg(album.parent, _upload(i))
+    deck = LocalPhotoDeck(album.parent)
+    found = set()
+    for i in range(3):
+        assert deck.refresh(i, True, NOW.date() + timedelta(days=i))
+        group = {path for number, path, _ in deck._order if number == 0}
+        assert len(group) == 3
+        found.update(group)
+    assert len(found) == 7
+    assert not deck.refresh(3, False, NOW.date())
+    assert not deck._archive and not deck.select(True)
 
 
 def test_phone_upload_refuses_special_slot_or_interrupted_write(album):

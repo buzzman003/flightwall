@@ -18,7 +18,8 @@ from zoneinfo import ZoneInfo
 from .card_preferences import card_enabled
 from .config import DEFAULTS, FLIGHTAWARE_MAX_MONTHLY_LIMIT_USD, FLIGHTAWARE_MAX_NEARBY_MONTHLY_LIMIT_USD, private_json
 from .flight_watches import FlightWatchStore, day_bounds, matches_designator, tracking_available
-from .flight_alerts import (SOURCE as FLIGHT_SOURCE, NEARBY_ROUTE_MAX_AGE, choose_tracking_flight, flight_identity, fresh_status,
+from .flight_alerts import (SOURCE as FLIGHT_SOURCE, NEARBY_ROUTE_MAX_AGE, choose_tracking_flight, confirmed_gate_arrival,
+                            flight_identity, fresh_status,
                             fresh_nearby_route, nearby_route_result, nearby_lookup_identity,
                             match_operating_flight, normalize_operating_status, operating_ident,
                             stamp as status_stamp, valid_us_registration, within_tracking_window)
@@ -488,7 +489,26 @@ class FlightFeeds:
                         and within_tracking_window(f, now, row)]
             if restored:
                 status = max(restored, key=lambda row: row["fetched_at"])
-        return choose_tracking_flight(snapshot, config, now, status)
+        selected = choose_tracking_flight(snapshot, config, now, status)
+        # A completed flight normally yields immediately to the next leg.
+        # Keep its terminal result (zero polling) for the short arrival view,
+        # unless the next departure already needs its own preflight view.
+        if (selected and status.get("phase") == "at_gate" and selected.get("id") != status.get("flight_id")
+                and config.get("guest_mode") is False and config.get("flightaware_enabled") is True
+                and all(card_enabled(view, config) for view in ("details", "buzz_board", "flight_scene"))):
+            from .arrival import GATE_SECONDS
+            if (status_stamp(selected["start"]) - now).total_seconds() > GATE_SECONDS:
+                for row in snapshot["flights"]:
+                    if not isinstance(row, dict) or row.get("id") != status.get("flight_id"):
+                        continue
+                    # A roster edit can reuse an ID. Never start another
+                    # lookup to display a terminal result for a changed leg.
+                    if status is self.operating_status and self._operating_terminal != flight_identity(row, config):
+                        continue
+                    gate = confirmed_gate_arrival(status, row, now)
+                    if gate and (now - gate[0]).total_seconds() < GATE_SECONDS:
+                        return copy.deepcopy(row)
+        return selected
 
     def operating_status_for_config(self, config, flight, now=None):
         """No network; ignore results for another calendar leg/configuration."""
@@ -780,7 +800,7 @@ class FlightFeeds:
         # The operating flight always gets the first use of the existing shared
         # paid-request budget. Public requests never replace its live position.
         # Ground fixes after touchdown are only for the operating flight's
-        # brief rollout view. Passenger tracking keeps its gate-status policy.
+        # rollout and taxi views. Passenger tracking keeps its gate-status policy.
         self.personal_tracking.share_operating(config, selected, self.operating_status,
                                                None if self.operating_status.get("phase") == "landed" else self.live)
         if not paused:

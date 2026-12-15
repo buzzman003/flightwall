@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import random
 import re
+import shutil
 import stat
 import tempfile
 import threading
@@ -18,6 +19,9 @@ from .config import private_json
 
 VIEW = "couple_photos"
 FOLDER = "couple-photos"
+ARCHIVE = "family-photos"
+ARCHIVE_WINDOW = 128
+RESERVE = 4 * 1024 ** 3
 ALWAYS_ON = "couple_photos_always_on"
 ALBUM_SLOTS = 100
 MAX_PHOTOS = 128
@@ -112,8 +116,12 @@ def _album(data_dir, presence_eligible):
         return None
 
 
-def _prepared_jpeg(raw):
+def prepare_upload(raw, kind="image/jpeg"):
     """Bake orientation and strip all EXIF, location, comments, profiles and appended data."""
+    if kind in ("image/heic", "image/heif"):
+        from .heic import decode
+        with decode(raw) as image:
+            return _encode(image)
     if not isinstance(raw, bytes) or not 0 < len(raw) <= MAX_UPLOAD:
         raise ValueError("Choose a JPEG up to 12 MiB.")
     try:
@@ -124,23 +132,42 @@ def _prepared_jpeg(raw):
             source.thumbnail(bounds, Image.Resampling.LANCZOS)
             image = ImageOps.exif_transpose(source).convert("RGB")
             image.info.clear()
-        for quality in (91, 82, 70, 58):
-            output = io.BytesIO()
-            image.save(output, "JPEG", quality=quality)
-            if output.tell() <= MAX_BYTES:
-                return output.getvalue()
+        return _encode(image)
     except (OSError, TypeError, SyntaxError, ValueError, IndexError, Image.DecompressionBombError):
         pass
     raise ValueError("Choose a smaller, valid JPEG.")
 
 
+def _encode(image):
+    for quality in (91, 82, 70, 58, 45):
+        output = io.BytesIO()
+        image.save(output, "JPEG", quality=quality)
+        if output.tell() <= MAX_BYTES:
+            return output.getvalue()
+    raise ValueError("Photo cannot fit the display size.")
+
+
 def save_jpeg(data_dir, raw_jpeg_bytes):
-    """Add an authenticated Companion upload. The weekly selection never owns these 28 slots."""
+    return save_prepared(data_dir, prepare_upload(raw_jpeg_bytes))
+
+
+def _archived(directory, data):
+    target = directory / ("family-photo-" + hashlib.sha256(data).hexdigest() + ".jpg")
+    try:
+        info = target.lstat()
+    except FileNotFoundError:
+        return target, False
+    if (not stat.S_ISREG(info.st_mode) or _read_file(target, _identity(info), MAX_BYTES) != data):
+        raise OSError("Invalid archived photo.")
+    return target, True
+
+
+def save_prepared(data_dir, data):
+    """The 28 newest slots survive weekly sync. Retire older TV copies to an independent library."""
     with _UPLOAD_LOCK:
         folder = _album(Path(data_dir), True)
         if folder is None:
             raise ValueError("The shared album is unavailable.")
-        data = _prepared_jpeg(raw_jpeg_bytes)
         # The same lock inode follows the weekly import through its directory exchange.
         flags = os.O_CREAT | os.O_WRONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
         lock = folder / ".photo-refresh.lock"
@@ -165,14 +192,40 @@ def save_jpeg(data_dir, raw_jpeg_bytes):
                 if current.st_size == len(data) and _read_file(target, _identity(current), MAX_BYTES) == data:
                     return slot  # A retried request must never evict another memory.
                 candidates.append((True, current.st_mtime_ns, slot))
-            slot = min(candidates)[-1]
+            full, _, slot = min(candidates)
+            archive = folder.parent / ARCHIVE
+            if full or archive.exists() or archive.is_symlink():
+                archive.mkdir(mode=0o700, exist_ok=True)
+                if not stat.S_ISDIR(archive.lstat().st_mode):
+                    raise OSError("Invalid photo archive.")
+                if _archived(archive, data)[1]:
+                    return 0  # An older, already retained upload.
+            if shutil.disk_usage(folder).free < RESERVE + len(data):
+                raise OSError("Not enough space.")
+            destination = folder / f"{slot:02d}.jpg"
+            if full:
+                identity = _file_identity(destination, MAX_BYTES)
+                old = identity and _read_file(destination, identity, MAX_BYTES)
+                if not old:
+                    raise OSError("Cannot preserve older photo.")
+                target, exists = _archived(archive, old)
+                if not exists:
+                    # Same private volume. The prior file must have a durable
+                    # second name before we can atomically replace this slot.
+                    os.link(destination, target)
+                if os.name == "posix":
+                    directory_fd = os.open(archive, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+                    try:
+                        os.fsync(directory_fd)
+                    finally:
+                        os.close(directory_fd)
             fd, tmp = tempfile.mkstemp(prefix=".upload-", dir=folder)
             try:
                 with os.fdopen(fd, "wb") as stream:
                     stream.write(data)
                     stream.flush()
                     os.fsync(stream.fileno())
-                os.replace(tmp, folder / f"{slot:02d}.jpg")
+                os.replace(tmp, destination)
             finally:
                 Path(tmp).unlink(missing_ok=True)
             return slot
@@ -194,8 +247,38 @@ class LocalPhotoDeck:
         self._hashes = {}
         self._journal_ok = False
         self._file = self._picture = self._projection = None
+        self._archive_key = None
+        self._archive = ()
 
-    def _inventory(self, presence_eligible):
+    def _older_photos(self, day):
+        """Walk a bounded, shifting slice of the library each day, even across restarts."""
+        folder = self.data_dir / ARCHIVE
+        try:
+            info = folder.lstat()
+            if not stat.S_ISDIR(info.st_mode):
+                return ()
+            key = _identity(info)
+            if key != self._archive_key:
+                # Only rescan when uploads change the archive, never per frame.
+                paths = sorted(p for p in folder.iterdir()
+                               if re.fullmatch(r"family-photo-[a-f0-9]{64}\.jpg", p.name))
+                self._archive_key, self._archive = key, paths
+        except OSError:
+            return ()
+        n = len(self._archive)
+        if not n:
+            return ()
+        count = min(n, ARCHIVE_WINDOW)
+        start = day.toordinal() * count % n
+        entries = []
+        for i in range(count):
+            path = self._archive[(start + i) % n]
+            identity = _file_identity(path, MAX_BYTES)
+            if identity is not None:
+                entries.append((0, path, identity))
+        return entries
+
+    def _inventory(self, presence_eligible, day):
         if self.data_dir is None:
             return ()
         directory = _album(self.data_dir, presence_eligible)
@@ -207,6 +290,7 @@ class LocalPhotoDeck:
             identity = _file_identity(path, MAX_BYTES)
             if identity is not None:
                 found.append((number, path, identity))
+        found.extend(self._older_photos(day))
         return tuple(found)
 
     def _resume(self, day):
@@ -230,7 +314,7 @@ class LocalPhotoDeck:
             if day != previous:
                 # At midnight, continue an unfinished pass. Monday reseeds the
                 # weekly shuffle, keeping the last two photos at the back.
-                keep = MAX_PHOTOS if day.isocalendar()[:2] == previous.isocalendar()[:2] else 2
+                keep = MAX_PHOTOS + ARCHIVE_WINDOW if day.isocalendar()[:2] == previous.isocalendar()[:2] else 2
                 self._history = dict.fromkeys(list(self._history)[-keep:], 0)
             return True
         except (OSError, TypeError, KeyError, ValueError, RecursionError):
@@ -254,6 +338,7 @@ class LocalPhotoDeck:
     def refresh(self, tick, permitted, local_day, *, presence_eligible=True):
         if not permitted:
             self._entries = self._order = ()
+            self._archive_key, self._archive = None, ()
             self._invalid.clear()
             self._hashes.clear()
             self._refresh_at = float("-inf")
@@ -263,9 +348,10 @@ class LocalPhotoDeck:
         # daylight saving transition or a restart never shifts the selection.
         week = (local_day.toordinal() - 1) // 7
         previous = self._entries
-        if tick >= self._refresh_at or presence_eligible != self._presence_eligible:
+        if (tick >= self._refresh_at or presence_eligible != self._presence_eligible
+                or (self._day is not None and self._day != local_day)):
             self._presence_eligible = presence_eligible
-            self._entries = self._inventory(presence_eligible)
+            self._entries = self._inventory(presence_eligible, local_day)
             self._invalid.intersection_update(self._entries)
             self._refresh_at = tick + 1
         if self._entries and self._day != local_day:
@@ -301,15 +387,19 @@ class LocalPhotoDeck:
                         key=lambda item: rank.get(self._hashes.get(item), -1), default=None)
             if entry is None:
                 return None
-            _, path, identity = entry
+            number, path, identity = entry
             try:
-                raw = _read_file(path, identity, MAX_BYTES)
+                raw = (None if number == 0 and not stat.S_ISDIR(path.parent.lstat().st_mode)
+                       else _read_file(path, identity, MAX_BYTES))
             except OSError:
                 raw = None
             if raw is None:
                 self._invalid.add(entry)
                 continue
             digest = hashlib.sha256(raw).hexdigest()
+            if number == 0 and path.name != "family-photo-" + digest + ".jpg":
+                self._invalid.add(entry)
+                continue
             if self._hashes.get(entry) != digest:
                 self._hashes[entry] = digest
                 if digest in rank:

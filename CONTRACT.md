@@ -1,3 +1,23 @@
+## 0.4.78 Gate to gate and retained media
+
+The operating animation may hold at the gate from five minutes before
+estimated OUT (scheduled OUT fallback). Wait for actual OUT for taxi out.
+After the existing landing and rollout hold, taxi in may continue through
+actual IN. Release the arrival gate five minutes after IN or earlier for
+an imminent next leg. Require the same fresh matched operating status and
+card eligibility at every step. Cap each taxi at one hour. Keep the faster
+polling confined to approach and rollout. Illustrate ground activity without
+claiming a taxi route. Show a ground fix only when matched, near the field,
+no older than two minutes and at or after the relevant ground event.
+
+Keep uploaded TV copies across later batches. Preserve each displaced phone
+slot in the private family-photos directory before reusing it. Keep this
+archive out of weekly imports, maintenance and releases. Stagger older
+photos over successive local days. Decode HEIC in an isolated bounded
+process and store only the prepared still. Reject oversized uploads and
+low-space writes without evicting older videos or photos. These changes
+supersede the rotation and ground-view limits below.
+
 ## 0.4.77 Follow the landing
 
 Only the operating flight can trigger faster provider checks. The first

@@ -16,21 +16,46 @@ from .mycrew import airport_zone
 from .time_format import format_time
 
 
-def touchdown_clock(scene):
-    """Provider landing event, localized to the destination, never the schedule."""
+GATE_PHASES = ("gate_out", "gate_in")
+TAXI_PHASES = ("taxi_out", "taxi_in")
+GROUND_TITLES = {"gate_out": "BEFORE DEPARTURE", "taxi_out": "TAXI OUT",
+                 "taxi_in": "TAXI IN", "gate_in": "AT ARRIVAL GATE"}
+
+
+def unpositioned(scene):
+    """Only a surface fix can put a plane on a diagram. Never use a field centre."""
+    return (scene.get("phase") in GATE_PHASES or scene.get("illustrative_ground")
+            or scene.get("illustrative_rollout") or False)
+
+
+def _airport_clock(stamp, code):
     try:
-        moment = datetime.fromisoformat(scene["touchdown_at"].replace("Z", "+00:00"))
+        moment = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
         if moment.utcoffset() is not None:
-            local = moment.astimezone(airport_zone(scene["destination"]) or timezone.utc)
+            local = moment.astimezone(airport_zone(code) or timezone.utc)
             return format_time(local, include_zone=True)
-    except (KeyError, AttributeError, TypeError, ValueError, OverflowError):
+    except (AttributeError, TypeError, ValueError, OverflowError):
         pass
     return "--"
 
 
+def touchdown_clock(scene):
+    """Provider landing event, localized to the destination, never the schedule."""
+    return _airport_clock(scene.get("touchdown_at"), scene["destination"])
+
+
+def ground_event(scene):
+    kind = {"scheduled_out": "SCHEDULED OUT", "estimated_out": "ESTIMATED OUT",
+            "actual_out": "LEFT GATE", "actual_on": "TOUCHDOWN", "actual_in": "AT GATE"}
+    return (kind.get(scene.get("ground_event_kind"), "EVENT TIME"),
+            _airport_clock(scene.get("ground_event_at"), scene[field_side(scene)]))
+
+
 def field_side(scene):
     """A verified arrival always uses the destination, even for a short hop."""
-    if scene.get("phase") == "rollout" or scene.get("arrival_stage") == "approach":
+    if scene.get("phase") in ("gate_out", "taxi_out"):
+        return "origin"
+    if scene.get("phase") in ("rollout", "taxi_in", "gate_in") or scene.get("arrival_stage") == "approach":
         return "destination"
     here = scene["longitude"], scene["latitude"]
     return min(("origin", "destination"), key=lambda k: distance_miles(here, scene[k+"_lonlat"]))
@@ -166,7 +191,7 @@ def surface_map(scene, side, width, height):
     data = airfield(code)
     if not data:
         return None
-    taxi = scene["phase"] == "taxi_out"
+    taxi = scene["phase"] in TAXI_PHASES and not unpositioned(scene)
     cx, cy = data["origin"]
     px = (scene["longitude"]-cx)*111195*math.cos(math.radians(cy))
     py = (cy-scene["latitude"])*111195
@@ -203,7 +228,7 @@ def surface_map(scene, side, width, height):
     if len(marks)==1:
         x,y=at(next(iter(marks)))
         d.ellipse((x-6*u,y-6*u,x+6*u,y+6*u),fill=aqua,outline=(4,19,32),width=2)
-    if not scene.get("illustrative_rollout"):
+    if not unpositioned(scene):
         _plane(d,*at((px,py)),16*u,scene.get("heading_degrees"))
     d.rectangle((0,0,w,42*u),fill=(8,33,50))
     text(16*u,22*u,code+"   /   SURFACE",18,aqua)

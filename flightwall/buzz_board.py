@@ -59,7 +59,7 @@ def _roster(snapshot, config):
     return sorted(legs, key=lambda leg: leg.start)
 
 
-def _observed(status, config, now, legs):
+def _matched_leg(status, config, now, legs):
     """Only an exact provider match can put a milestone on the family board."""
     tracked, feed = status.get("operating_flight"), status.get("operating_status")
     if config.get("flightaware_enabled") is not True or not isinstance(feed, dict) or not isinstance(tracked, dict):
@@ -69,9 +69,14 @@ def _observed(status, config, now, legs):
             or not within_tracking_window(tracked, now, feed if config.get("flightaware_household_gate_tracking_enabled") else None)):
         return None
     matches = [leg for leg in legs if leg.row == tracked]
-    if len(matches) != 1:
+    return matches[0] if len(matches) == 1 else None
+
+
+def _observed(status, config, now, legs):
+    leg = _matched_leg(status, config, now, legs)
+    if not leg:
         return None
-    leg = matches[0]
+    feed, tracked = status["operating_status"], leg.row
     timeline = provider_timeline(feed, now)
     if timeline:
         phase = timeline["phase"]
@@ -145,12 +150,7 @@ def _leave(snapshot, config, target, now):
     return None, None, None, conflict
 
 
-def buzz_summary(status, config, now):
-    """Allowlisted family fields for the native TV and authenticated companion.
-
-    All clocks are board-local ISO datetimes. An aircraft event is never a
-    statement of passenger boarding, phone presence, or a live GPS position.
-    """
+def _visible_roster(status, config, now):
     if not isinstance(status, dict) or not isinstance(config, dict):
         return None
     snapshot = status.get("snapshot", status)
@@ -165,11 +165,37 @@ def buzz_summary(status, config, now):
         zone = ZoneInfo(config.get("timezone", "UTC"))
     except (TypeError, ValueError, ZoneInfoNotFoundError):
         return None
+    legs = _roster(snapshot, config)
+    return (snapshot, zone, legs) if legs else None
+
+
+def operating_scene_leg(status, config, now):
+    """Require the tracked roster leg even when the family summary is between flights."""
+    roster = _visible_roster(status, config, now)
+    if not roster:
+        return None
+    legs = roster[2]
+    leg = _matched_leg(status, config, now, legs)
+    if leg and status["operating_status"].get("phase") in ("scheduled", "at_gate"):
+        if any(leg.start < other.start <= now < other.end for other in legs):
+            return None
+        if now < leg.start and not card_enabled("trip_summary", config):
+            return None
+    return leg
+
+
+def buzz_summary(status, config, now):
+    """Allowlisted family fields for the native TV and authenticated companion.
+
+    All clocks are board-local ISO datetimes. An aircraft event is never a
+    statement of passenger boarding, phone presence, or a live GPS position.
+    """
+    roster = _visible_roster(status, config, now)
+    if not roster:
+        return None
+    snapshot, zone, legs = roster
     now = now.astimezone(UTC)
     today = now.astimezone(zone).date()
-    legs = _roster(snapshot, config)
-    if not legs:
-        return None
     observed = _observed(status, config, now, legs)
     if not observed and config.get("flightaware_enabled") is True:
         observed = _recent_arrival(status, snapshot, now, legs)

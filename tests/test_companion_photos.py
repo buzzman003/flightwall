@@ -1,13 +1,16 @@
-"""Exercise the private Companion upload route using synthetic JPEGs only."""
+"""Exercise the private Companion upload route with synthetic photos."""
 from http.client import HTTPConnection
 import io
 import json
 from random import Random
+import struct
+import subprocess
 
 from PIL import Image
 import pytest
 
 from flightwall.couple_photos import MAX_UPLOAD
+from flightwall import heic
 from flightwall.remote import RemoteServer
 from test_family_companion import join, phone
 from test_onboarding import Handler, ORIGIN
@@ -119,3 +122,60 @@ def test_upload_revalidates_person_and_private_mode_after_body_read(phone, galle
     handler.rfile = DelayedUpload(handler.rfile.getvalue())
     assert phone.router.handle(handler, "POST", "/companion/photo")
     assert handler.status == 403 and not list(gallery.iterdir())
+
+
+def _heif(phone, kind="image/heic"):
+    payload = b"\0\0\0\x18ftypheic\0\0\0\0heicmif1PRIVATE TEST CAPTION"
+    handler = _post(phone, **{"Content-Type": kind})
+    handler.headers.replace_header("Content-Length", str(len(payload)))
+    handler.rfile = io.BytesIO(payload)
+    return handler
+
+
+@pytest.mark.parametrize("kind", ["image/heic", "image/heif"])
+def test_heic_goes_to_isolated_decoder_and_only_rgb_stays(phone, gallery, monkeypatch, kind):
+    def decode(cmd, **kwargs):
+        assert cmd[:4] == ["/usr/bin/python3", "-I", "-S", "-c"]
+        compile(cmd[4], "heic", "exec")
+        assert "LD_LIBRARY_PATH" not in kwargs["env"] and kwargs["timeout"] < 60
+        assert b"PRIVATE" in kwargs["input"] and "PRIVATE" not in cmd[4]
+        return subprocess.CompletedProcess(cmd, 0, struct.pack(">II", 32, 64) + b"\xff\0\0" * 2048)
+
+    monkeypatch.setattr(heic.subprocess, "run", decode)
+    handler = _heif(phone, kind)
+    assert phone.router.handle(handler, "POST", "/companion/photo")
+    assert handler.status == 200
+    stored = gallery / "101.jpg"
+    assert b"PRIVATE" not in stored.read_bytes()
+    with Image.open(stored) as im:
+        assert im.format == "JPEG" and im.size == (32, 64) and im.getpixel((0, 0))[0] > 240
+
+
+@pytest.mark.parametrize("error", ["timeout", "oversize", "truncated", "revoked", "disabled"])
+def test_decoder_failures_and_permission_changes_never_publish(phone, gallery, monkeypatch, error):
+    def decode(cmd, **kwargs):
+        if error == "timeout":
+            raise subprocess.TimeoutExpired(cmd, 55)
+        if error == "revoked":
+            phone.router.companion.admin({"person":"lisa", "device":"tablet", "action":"revoke"})
+        if error == "disabled":
+            phone.runtime.config.update({"guest_mode":True})
+        return subprocess.CompletedProcess(cmd, 0, struct.pack(">II", 1, 1) + (b"" if error == "truncated" else bytes(3)))
+
+    monkeypatch.setattr(heic.subprocess, "run", decode)
+    handler = _heif(phone)
+    if error == "oversize":
+        handler.headers.replace_header("Content-Length", str(heic.MAX_HEIC + 1))
+    phone.router.handle(handler, "POST", "/companion/photo")
+    assert handler.status == (403 if error in ("revoked", "disabled") else 400)
+    assert not list(gallery.iterdir())
+
+
+def test_media_queue_rate_limit_keeps_family_controls_available(phone, gallery):
+    for i in range(61):
+        handler = _post(phone)
+        phone.router.handle(handler, "POST", "/companion/photo")
+        assert handler.status == (200 if i < 60 else 429)
+    handler = Handler({}, {"Cookie": phone.cookie, "X-Flight-Wall": "family"})
+    phone.router.handle(handler, "POST", "/companion/state")
+    assert handler.status == 200

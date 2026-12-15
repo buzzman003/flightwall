@@ -1,17 +1,18 @@
 """TV-only input for the illustrated flight scene. No polling or track log.
 
-Live markers stay at the last eligible FlightAware fix. A reported touchdown
-can briefly show unmarked airport artwork if ground coverage is absent.
+Live markers stay at the last eligible FlightAware fix. Matched gate events
+and forecasts can frame unmarked airport artwork without ground coverage.
 Airport METARs describe nearby surface conditions only.
 Distances are statute miles and airport coordinates are [longitude, latitude].
 """
 from datetime import datetime, timezone
 import math
 
-from .arrival import ILLUSTRATION_SECONDS, arrival_stage, rollout_window
-from .buzz_board import buzz_summary
+from .arrival import FIX_SECONDS, GATE_SECONDS, ILLUSTRATION_SECONDS, MAX_TAXI_SECONDS, arrival_stage
+from .buzz_board import operating_scene_leg
 from .card_preferences import card_enabled
-from .flight_alerts import provider_gate, scene_aircraft, stamp
+from .flight_alerts import provider_gate, provider_timeline, scene_aircraft, stamp
+from .flight_surface import GATE_PHASES, TAXI_PHASES, _elevations
 from .household_policy import _operating_map_available
 from .operating_map import distance_miles, route_endpoints
 from .trip_weather import CACHE_MAX_AGE, MAX_TRIP_AIRPORTS, METAR_MAX_AGE, _decode_token, _references
@@ -73,6 +74,52 @@ def _weather(state, config, now, scene, from_origin):
         return
 
 
+def _scene_event(provider, now):
+    """Use only the matched gate estimate/schedule, then observed OOOI clocks."""
+    timeline = provider_timeline(provider, now)
+    if not timeline:
+        return None
+    phase = timeline["phase"]
+    if phase == "scheduled" and provider["phase"] == "scheduled":
+        clocks = provider["times"]
+        if any(clocks.get("actual_" + key) for key in ("out", "off", "on", "in")):
+            return None  # Invalid or out-of-order reports are not a new departure.
+        kind = "estimated_out" if clocks.get("estimated_out") else "scheduled_out"
+        event = stamp(clocks.get(kind))
+        # Hold across the poll that straddles the forecast time, without
+        # asserting pushback. A fresh check past OUT must update or end it.
+        if 0 < (event - now).total_seconds() <= GATE_SECONDS or stamp(timeline["fetched_at"]) < event <= now:
+            return "gate_out", kind, event
+        return None
+    # Require both provider phase and its independently validated event clock.
+    expected = {"taxi_out": ("departed_gate", "gate_out", "actual_out"),
+                "airborne": ("airborne", "takeoff", "actual_off"),
+                "taxi_in": ("landed", "landing", "actual_on"),
+                "at_gate": ("at_gate", "gate_in", "actual_in")}.get(phase)
+    if not expected or provider["phase"] != expected[0]:
+        return None
+    event = stamp(timeline["events"][expected[1]])
+    age = (now - event).total_seconds()
+    if phase == "at_gate":
+        return ("gate_in", expected[2], event) if age < GATE_SECONDS else None
+    if phase in TAXI_PHASES and age >= MAX_TAXI_SECONDS:
+        return None
+    return phase, expected[2], event
+
+
+def _at_field(live, endpoints, flight, side):
+    """A delayed status update must not put an airborne fix onto the tarmac."""
+    point = live["longitude"], live["latitude"]
+    if distance_miles(point, endpoints[side]) > 5:
+        return False
+    altitude = live.get("altitude")
+    if altitude is None:
+        return True
+    elevation = _elevations().get(flight[side])
+    return (live.get("altitude_units") == "feet" and _number(altitude, -2000, 100000) is not None
+            and (elevation is None or abs(altitude - elevation) <= 500))
+
+
 def flight_scene(state, now, config=None):
     """Revalidate a backend status or a flattened TV frame, even when paused."""
     if not isinstance(state, dict) or not isinstance(now, datetime) or now.utcoffset() is None:
@@ -85,49 +132,49 @@ def flight_scene(state, now, config=None):
     live, flight, provider = (state.get(k) for k in ("operating_live", "operating_flight", "operating_status"))
     if not all(isinstance(row, dict) for row in (flight, provider)):
         return None
-    if (provider.get("phase") not in ("departed_gate", "airborne", "landed")
-            or not isinstance(flight.get("id"), str) or not flight["id"]
+    if (not isinstance(flight.get("id"), str) or not flight["id"]
             or not isinstance(provider.get("provider_flight_id"), str) or not provider["provider_flight_id"]):
         return None
-    landed = provider["phase"] == "landed"
-    phase = {"departed_gate": "taxi_out", "airborne": "airborne", "landed": "rollout"}[provider["phase"]]
     try:
         now = now.astimezone(timezone.utc)
+        target = _scene_event(provider, now)
+        if not target:
+            return None
+        phase, kind, event = target
+        leg = operating_scene_leg(state, config, now)
+        if not leg or (leg.start - event).total_seconds() > 4 * 3600:
+            return None
         status = state if "snapshot" in state else {**state, "snapshot": state}
-        # Reuse map identity, freshness, source, range and consent checks
-        # without building map images or computing a viewport for each frame.
-        if not (landed and live is None) and not _operating_map_available(
-                status, flight, config, now, allow_landed=landed):
-            return None
-        buzz = buzz_summary(state, config, now)
-        if not buzz or buzz["phase"] != ("taxi_in" if landed else phase):
-            return None
-        event = stamp(buzz["event_at"])
-        observed = stamp(live.get("observed_at")) if live else None
         endpoints = route_endpoints(flight)
         if endpoints is None:
             return None
-        stage = arrival_stage(flight, provider, live, now)
-        illustration = landed and (not observed or observed < event)
-        if landed:
-            if not rollout_window(provider, now):
-                return None
-            if illustration:
-                if (now - event).total_seconds() >= ILLUSTRATION_SECONDS:
-                    return None
-                # Center only the camera on the field. No last airborne marker
-                # or flight measurements may survive the transition.
-                live, observed, stage = {}, None, "rollout"
-            elif stage != "rollout":
-                return None
-        elif observed is None or observed < event:
+        if phase in GATE_PHASES:
+            live = None  # Gate clocks never place an aircraft on the map.
+        if live is not None and not _operating_map_available(
+                status, flight, config, now, allow_landed=phase == "taxi_in"):
             return None
-        point = endpoints["destination"] if illustration else (live["longitude"], live["latitude"])
+        observed = stamp(live["observed_at"]) if live else None
+        if phase == "airborne" and (not observed or observed < event):
+            return None
+        side = "origin" if phase in ("gate_out", "taxi_out") else "destination"
+        if phase in TAXI_PHASES:
+            if not observed or observed < event or (now - observed).total_seconds() > FIX_SECONDS:
+                live, observed = None, None
+            elif not _at_field(live, endpoints, flight, side):
+                return None
+        stage = arrival_stage(flight, provider, live, now)
+        if phase == "taxi_in":
+            if stage == "rollout" or (not observed and (now - event).total_seconds() < ILLUSTRATION_SECONDS):
+                phase, stage = "rollout", "rollout"
+            else:
+                stage = None  # Leaving the rollout also ends the faster polling mode.
+        # The field center frames a camera only. No marker, flight telemetry
+        # or weather from an older position may survive a change of phase.
+        live = live or {}
+        point = (live["longitude"], live["latitude"]) if observed else endpoints[side]
         from_origin = distance_miles(point, endpoints["origin"])
-        if phase == "taxi_out" and from_origin > 5:
-            return None  # A status poll may lag a new airborne fix.
         scene = {
-            "number": buzz["number"], "origin": buzz["origin"], "destination": buzz["destination"],
+            "number": leg.number, "origin": flight["origin"], "destination": flight["destination"],
             "phase": phase, "now": now.isoformat(), "observed_at": observed.isoformat() if observed else None,
             "position_age_seconds": (now - observed).total_seconds() if observed else None,
             "longitude": point[0], "latitude": point[1],
@@ -141,8 +188,11 @@ def flight_scene(state, now, config=None):
         }
         if stage:
             scene["arrival_stage"] = stage
-        if landed:
-            scene.update(touchdown_at=event.isoformat(), illustrative_rollout=illustration)
+        if phase == "rollout":
+            scene.update(touchdown_at=event.isoformat(), illustrative_rollout=observed is None)
+        elif phase in GATE_PHASES + TAXI_PHASES:
+            scene.update(ground_event_at=event.isoformat(), ground_event_kind=kind,
+                         illustrative_ground=observed is None)
         for key in ("gate_origin", "gate_destination"):
             gate = provider_gate(provider.get(key))
             if gate:

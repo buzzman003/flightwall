@@ -20,10 +20,14 @@ from .couple_photos import _album, _identity, _read_file
 from .highlight_player import DECODER, _decoder_available, _decoder_env
 
 _PROBE = Path("/usr/bin/ffprobe")
-MAX_SECONDS = 600
-MAX_UPLOAD = 256 * 1024 * 1024
-MAX_SLOTS = 24
-_RESERVE = 1024 ** 3
+MAX_SECONDS = 20 * 60
+MAX_UPLOAD = 2 * 1024 ** 3
+# A hard safety limit for the private index, never an eviction threshold.
+MAX_SLOTS = 2048
+_INDEX_BYTES = 2 * 1024 ** 2
+# Twenty minutes at 3 Mbps video + 128 kbps audio, plus muxing headroom.
+_MAX_NORMALIZED = 512 * 1024 ** 2
+_RESERVE = 4 * 1024 ** 3
 _FOLDER = "family-videos"
 _INDEX = "family-videos.json"
 _DEFAULTS = {"seconds": 30, "muted": True, "volume": 30}
@@ -37,6 +41,14 @@ class Busy(Exception):
 
 
 class Unavailable(Exception):
+    pass
+
+
+class LibraryFull(OSError):
+    pass
+
+
+class InsufficientSpace(OSError):
     pass
 
 
@@ -93,9 +105,9 @@ def _index(data_dir):
         info = _check_private(path.lstat())
     except FileNotFoundError:
         return {"settings": dict(_DEFAULTS), "items": []}
-    if not 0 < info.st_size <= 32768:
+    if not 0 < info.st_size <= _INDEX_BYTES:
         raise ValueError
-    raw = _read_file(path, _identity(info), 32768)
+    raw = _read_file(path, _identity(info), _INDEX_BYTES)
     if raw is None:  # The backend may have atomically published a new index.
         raise ValueError
     doc = json.loads(raw)
@@ -106,7 +118,7 @@ def _index(data_dir):
     for row in items:
         if (row["owner"] not in _OWNERS or not re.fullmatch("[a-f0-9]{32}", row["token"])
                 or not all(re.fullmatch("[a-f0-9]{64}", row[k]) for k in ("key", "source"))
-                or type(row["size"]) is not int or not 0 < row["size"] <= MAX_UPLOAD
+                or type(row["size"]) is not int or not 0 < row["size"] <= _MAX_NORMALIZED
                 or type(row["added"]) is not int or row["added"] < 0
                 or type(row["duration"]) not in (int, float) or not 0 < row["duration"] <= MAX_SECONDS
                 or type(row["audio"]) is not bool):
@@ -145,6 +157,16 @@ def open_video(video):
 
 
 _INVALID = (OSError, ValueError, TypeError, KeyError, RecursionError)
+
+
+def library_stamp(data_dir, presence_eligible):
+    """Recheck the album gate before reusing the TV's local inventory."""
+    try:
+        if data_dir and _album(Path(data_dir), presence_eligible):
+            return _identity(_check_private((Path(data_dir) / _INDEX).lstat()))
+    except _INVALID:
+        pass
+    return None
 
 
 def videos(data_dir, presence_eligible=False):
@@ -247,14 +269,14 @@ def _normalize(source, output):
          "-max_alloc", "134217728", "-max_pixels", "8847360", "-filter_threads", "1",
          *_input(source_fd), "-map", "0:v:0", "-map", "0:a:0?", "-sn", "-dn",
          "-map_metadata", "-1", "-map_metadata:s", "-1", "-map_chapters", "-1",
-         "-t", str(duration), "-fs", str(MAX_UPLOAD), "-vf", filters,
+         "-t", str(duration), "-fs", str(_MAX_NORMALIZED), "-vf", filters,
          "-c:v", "libx264", "-pix_fmt", "yuv420p", "-threads:v", "2", "-preset", "veryfast",
          "-crf", "21", "-maxrate", "3000k", "-bufsize", "6M", "-g", "60",
          "-c:a", "aac", "-b:a", "128k", "-ac", "2", "-ar", "48000",
          "-f", "mp4", "-fd", str(output_fd), "fd:"],
         pass_fds=(source_fd, output_fd), env=_decoder_env(), stdin=subprocess.DEVNULL,
-        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=900, check=True)
-    if not 0 < os.fstat(output_fd).st_size <= MAX_UPLOAD:
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2400, check=True)
+    if not 0 < os.fstat(output_fd).st_size <= _MAX_NORMALIZED:
         raise ValueError
     actual, audio = _probe(output)
     if not math.isclose(duration, actual, abs_tol=.25):
@@ -262,17 +284,27 @@ def _normalize(source, output):
     return actual, audio
 
 
-def _receive(body, size, source):
+def _require_space(folder, remaining):
+    if shutil.disk_usage(folder).free < _RESERVE + remaining:
+        raise InsufficientSpace
+
+
+def _receive(body, size, source, folder):
     digest = hashlib.sha256()
-    deadline = time.monotonic() + 600
+    deadline = time.monotonic() + 1800
     read = getattr(body, "read1", body.read)
+    until_check = 0
     while size > 0:
+        if until_check <= 0:
+            _require_space(folder, size + _MAX_NORMALIZED)
+            until_check = 32 * 1024 ** 2
         block = read(min(size, 256 * 1024))
         if not block or len(block) > size or time.monotonic() > deadline:
             raise ValueError
         source.write(block)
         digest.update(block)
         size -= len(block)
+        until_check -= len(block)
     source.flush()
     return digest.hexdigest()
 
@@ -286,7 +318,9 @@ def _commit(data_dir, pending, entry):
             if row["key"] == entry["key"] or row["source"] == entry["source"]:
                 _video(data_dir, row)  # Never report a missing or inaccessible file as a success.
                 return
-        oldest = doc["items"].pop() if len(doc["items"]) == MAX_SLOTS else None
+        if len(doc["items"]) >= MAX_SLOTS:
+            raise LibraryFull
+        _require_space(pending.parent, _INDEX_BYTES)
         doc["items"].insert(0, entry)
         target = _path(data_dir, entry)
         os.replace(pending, target)
@@ -295,8 +329,6 @@ def _commit(data_dir, pending, entry):
         except BaseException:
             target.unlink(missing_ok=True)
             raise
-        if oldest:
-            _path(data_dir, oldest).unlink(missing_ok=True)
 
 
 @contextmanager
@@ -340,16 +372,18 @@ def prepare(data_dir, owner, body, size, *, check_access=None):
         raise ValueError
     with _upload_slot(data_dir):
         folder = _folder(data_dir, owner, create=True)
-        if shutil.disk_usage(folder).free < _RESERVE + size + MAX_UPLOAD:
-            raise OSError("Insufficient space")
         with tempfile.TemporaryFile(dir=folder) as source:
-            source_key = _receive(body, size, source)
+            source_key = _receive(body, size, source, folder)
             if check_access is not None:
                 check_access()
-            match = next((r for r in _index(data_dir)["items"] if r["source"] == source_key), None)
+            items = _index(data_dir)["items"]
+            match = next((r for r in items if r["source"] == source_key), None)
             if match:
                 yield lambda: _video(data_dir, match)
                 return
+            if len(items) >= MAX_SLOTS:
+                raise LibraryFull
+            _require_space(folder, _MAX_NORMALIZED)
             output = tempfile.NamedTemporaryFile(dir=folder, prefix=".family-video-", delete=False)
             pending = Path(output.name)
             try:
@@ -364,7 +398,7 @@ def prepare(data_dir, owner, body, size, *, check_access=None):
                     entry = dict(key=digest.hexdigest(), source=source_key, size=output.tell(),
                                  owner=owner, token=secrets.token_hex(16), added=int(time.time()),
                                  duration=duration, audio=audio)
-                if not 0 < entry["size"] <= MAX_UPLOAD:
+                if not 0 < entry["size"] <= _MAX_NORMALIZED:
                     raise ValueError
                 yield lambda: _commit(data_dir, pending, entry)
             finally:

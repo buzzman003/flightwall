@@ -57,6 +57,12 @@ YOUR OWN FLIGHT: FLIGHTAWARE AEROAPI (OPTIONAL, BILLED SEPARATELY)
    restores normal polling. A bounded rollout may continue after touchdown.
    Missing ground fixes end accelerated requests. See README.txt.
 
+   From 0.4.78 the scheduled or estimated OUT, actual OUT, OFF, ON and IN
+   times can drive the illustrated gate and taxi views. They use existing
+   status checks. Taxi does not extend accelerated polling. A correctly
+   matched gate time can arrive without any usable ground coordinates.
+   Unpositioned artwork never plots a synthetic aircraft on a live map.
+
    All paid calls share the daily and monthly app limits. The defaults are
    240 requests per UTC day and $5 per month. At the local reservation rates,
    four positions and two status checks reserve $0.05 per minute. Check your

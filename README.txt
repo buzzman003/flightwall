@@ -1,8 +1,13 @@
-FLIGHT WALL 0.4.77 — FOLLOW THE LANDING
+FLIGHT WALL 0.4.78 — GATE TO GATE AND A LASTING FAMILY ALBUM
 
 During an operating flight, look immediately after Where’s Buzz? for Buzz
-in 3D. The card can start on taxi out. S → Cards lets you hide it. In S →
+in 3D. S → Cards lets you hide it. In S →
 Timing, choose 20 seconds for a full orbit and a right-seat view.
+
+For a matching FlightAware update the TV can switch to a gate scene five
+minutes before estimated pushback. If the estimate is missing it uses
+the scheduled gate time. Actual gate departure starts the taxi-out view.
+Once airborne, normal rotation resumes until approach.
 
 During automatic rotation the TV switches to Buzz in 3D and stays there
 when a recent matching fix is below 5,000 feet above the destination field
@@ -13,11 +18,15 @@ FlightAware can return the same observation several times. Hiding Buzz in
 3D disables the faster checks. Manual navigation and pause still work.
 
 After a reported touchdown, a slow ground fix away from the mapped runways
-ends the automatic view. This is a visual estimate. If ground coverage stops,
+changes the view to taxi in. This is a visual estimate. If ground coverage stops,
 the TV can show an illustrated landing for up to 90 seconds from touchdown
 without a position marker. Ground tracking for this view lasts at most
-three minutes. The TV then returns to Where’s Buzz? and regular rotation.
-Gate checks continue at the usual interval when enabled.
+three minutes in rollout. The taxi view can continue with a fresh flight
+status even without a position. The arrival gate stays up until five
+minutes after the reported gate-in time. A late report shortens that view.
+Each taxi hold lasts at most an hour. Manual controls still work.
+Gate checks continue at the usual interval when enabled. Ground scenes
+are illustrations. An aircraft marker requires a recent matched position.
 
 The illustrated plane switches to a shorter 737-800 for a matching B738
 report. Otherwise the artwork uses the 737-900. A line connects featured
@@ -104,17 +113,21 @@ Phone controls
    mean you changed your mind. Confirm purchases here. Tap We made this
    in today's recipe and tell Flight Wall if you'd like a leftover idea.
    Estimates cannot verify food freshness, safety or quantities.
-9. In Family photos & videos tap Choose photos & videos. Select up to
-   eight items, tap Send to TV and keep the page open while it prepares
-   each one. New uploads get priority. The newest 28 device photos stay separate
-   from the 100 album slots. Use ordinary JPEGs if the browser cannot
-   open a photo. Copies lose embedded metadata. Photos can appear up to
+9. In Family photos & videos tap Choose photos & videos. Select your batch,
+   tap Send to TV and keep the page open until it confirms the saves.
+   Large batches may pause briefly and resume. Retry sends only failed items.
+   The mini PC decodes HEIC and HEIF stills up to 64 MiB and 65 megapixels.
+   Keep the originals. The board stores resized copies without location tags.
+   New uploads get priority. Older ones return in rotating groups alongside
+   the weekly album. Photos can appear up to
    three times per local day, including in photo-only mode. If all reach
    their limit, other eligible cards continue until a fresh photo arrives
    or the date changes.
-   Use MP4 or MOV videos up to 10 minutes and 256 MiB each. The TV keeps
-   the latest 24 shared videos on the mini PC. Keep the originals. In My
-   videos you can remove your own uploads. In Video playback choose 10-second
+   Use H.264 or HEVC MP4 or MOV videos up to 20 minutes and 2 GiB each.
+   The mini PC keeps up to 2,048 shared TV copies at up to 1080p.
+   Uploads stop before using the last 4 GiB of disk space. Existing
+   uploads stay on disk. In My videos you can remove your own uploads.
+   In Video playback choose 10-second
    steps or Full video, switch sound on if wanted, set the volume and tap
    Save for all family videos. The board starts muted with 30 seconds per
    turn and picks up each clip where it left off on its next turn.

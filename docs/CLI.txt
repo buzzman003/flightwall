@@ -308,7 +308,11 @@ are Home.
 The private couple-photos directory holds up to 100 album picks in 01.jpg
 through 100.jpg. Keep the first seven when refreshing 08.jpg through
 100.jpg. Companion uses separate slots 101.jpg through 128.jpg. When all
-28 phone slots are full the next upload replaces the oldest phone copy.
+28 phone slots are full the next upload moves the oldest TV copy into
+the separate private family-photos library before reusing its slot.
+The board draws up to 128 more photos from that archive each day.
+HEIC and HEIF stills use Batocera's system Python and libheif with HEVC
+support. No phone conversion setting or external image service is needed.
 Keep originals on your phone or in your album. Flight Wall stores resized
 JPEG copies without EXIF. The TV accepts copies up to 4 MiB and 3840 by
 2160 pixels, including portrait orientation.

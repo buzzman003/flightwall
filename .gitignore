@@ -29,6 +29,8 @@ signing-*
 # Private household data, never distribute or commit
 accounts/
 artwork/
+family-photos/
+family-photo-*.jpg
 couple-photos/
 family-videos/
 family-videos.json

@@ -1,13 +1,85 @@
 """Mapped terminal and hangar footprints for airport panoramas.
 
 Only the floor plans come from the field tiles. Heights, glazing and lights
-are illustrations. The GPU holds at most one field's geometry per context.
+are illustrations. An unpositioned scene uses a separate, generic set.
+The GPU holds at most one field's geometry per context.
 """
 from array import array
 from ctypes import c_void_p
 import math
 
-from .flight_surface import airfield
+from .aircraft_mesh import FORWARD_PLUG, _panel, _rod
+from .flight_surface import GATE_PHASES, TAXI_PHASES, airfield, unpositioned
+
+
+def _backdrop(gate):
+    """Stage scenery in model space. No geographic features or named stands."""
+    def block(x1, z1, x2, z2):
+        return "", [(x1,z1), (x2,z1), (x2,z2), (x1,z2), (x1,z1)]
+    if gate:
+        return {"ways": {"terminal": [block(-150,-83,155,-42), block(88,-42,124,54),
+                                      block(-124,-42,-88,54)],
+                         "hangar": [block(140,64,211,145)]}}
+    return {"ways": {"terminal": [block(134,-430,182,528), block(-288,170,-162,242)],
+                     "hangar": [block(-248,i,-176,i+68) for i in range(-425,166,95)]}}
+
+
+def ramp_parts(aircraft_type):
+    """Original apron props. Positions relative to the parked model only."""
+    steel, silver, rubber = (.32,.4,.49), (.78,.84,.9), (.05,.06,.08)
+    glass, safety = (.08,.24,.36), (1.,.44,.045)
+    bridge, cart, light = [], [], []
+    def box(out, color, x, y, z, width, height, length):
+        # y is height above the pavement.
+        centre, half = (x,y-3.45,z), (width*.5,height*.5,length*.5)
+        for k in range(3):
+            for side in (-1, 1):
+                direction = [0,0,0]
+                direction[k] = side
+                points = []
+                for i,j in ((1,1),(-1,1),(-1,-1),(1,-1)):
+                    signs = [side,i,j]
+                    points.append(tuple(c+h*signs[(a-k)%3] for a,(c,h) in enumerate(zip(centre,half))))
+                _panel(out, color, direction, *points)
+
+    # Enclosed jet bridge with a ribbed cab at the forward port door.
+    door = -16.08 + (FORWARD_PLUG if aircraft_type == "B738" else 0.)
+    length = 43.+door
+    centre = door-length*.5
+    box(bridge, silver, -7,3.96,centre, 2.8,2.75,length)
+    box(bridge, glass, -7,4.07,centre, 2.84,1.48,length-.4)
+    for i in range(1, int(length), 2):
+        box(bridge, steel, -7,4.07,door-i, 2.91,1.62,.1)
+    box(bridge, silver, -5.4,3.96,door, 5.7,2.84,3.1)
+    box(bridge, glass, -5.45,4.12,door, 5.62,1.53,3.12)
+    for i in range(7):
+        box(bridge, steel if i%2 else rubber, -2.55+i*.13,3.93,door, .14,2.87,2.58)
+    for z in (door, -37):
+        box(bridge, steel, -7,1.45,z, 1.,2.9,1.2)
+        box(bridge, safety, -7,.38,z, 2.4,.32,1.45)
+    for x,z in ((-18.9,5.), (18.9,5.), (-5.,-8.5), (5.,-8.5), (0.,-22.8)):
+        box(bridge, rubber, x,.04,z, .5,.08,.5)
+        _rod(bridge, safety, (x,-3.37,z),(x,-2.67,z), .23,.038)
+        _rod(bridge, silver, (x,-3.03,z),(x,-2.87,z), .146,.105)
+
+    # A baggage tractor and two linked carts travel along a service lane.
+    for i,z in enumerate((0.,4.1,7.55)):
+        box(cart, steel, 0.,.52,z, 1.81,.34,3.9 if not i else 3.)
+        for axle in (z-.95,z+.95):
+            _rod(cart, rubber, (-1.,-3.08,axle),(1.,-3.08,axle),.37)
+            _rod(cart, silver, (-1.01,-3.08,axle),(1.01,-3.08,axle),.19)
+        if i:
+            box(cart, silver, 0.,1.31,z, 1.79,1.23,2.8)
+            box(cart, glass, 0.,1.32,z, 1.82,.92,2.55)
+            box(cart, safety, 0.,.85,z, 1.90,.12,2.94)
+            box(cart, rubber, 0.,.44,z-1.92, .16,.15,1.04)
+    box(cart, safety, 0.,.93,0., 1.85,.6,3.84)
+    box(cart, glass, 0.,1.74,-.34, 1.73,1.05,1.8)
+    for z in (-1.21, -.1, .5):
+        box(cart, silver, 0.,1.77,z, 1.75,1.16,.077)
+    box(cart, silver, 0.,2.33,-.34, 1.83,.15,2.)
+    box(light, safety, 0.,2.54,-.34, .28,.28,.28)
+    return {"jetbridge": bridge, "baggage": cart, "warning": light}
 
 
 _VS = """
@@ -164,18 +236,27 @@ class Terminals:
         self.count, self.site = len(mesh)//9, code
 
     def draw(self, gl, scene, camera, sun, dim, *, site=None):
-        if scene.get("illustrative_rollout") or (scene.get("phase") != "taxi_out" and not site):
+        phase = scene.get("phase")
+        if scene.get("illustrative_rollout"):
             return
-        code = site or scene.get("origin")
-        field = airfield(code)
-        if not field or not any(field["ways"].get(k) for k in ("terminal", "hangar")):
-            return
-        lon, lat = field["origin"]
-        x = (scene["longitude"]-lon)*111195.*math.cos(math.radians(lat))
-        z = (lat-scene["latitude"])*111195.
-        dx, dz = camera.get("drift", (0.,0.)) if camera else (0.,0.)
-        x, z = x+dx, z+dz
-        if math.hypot(x, z) > field["radius"]+(2100 if scene["phase"] in {"taxi_out","rollout"} else 10000):
+        if unpositioned(scene) and phase in GATE_PHASES + TAXI_PHASES:
+            gate = phase in GATE_PHASES
+            code = "apron" if gate else "taxi"
+            field = _backdrop(gate)
+            x, z = 0., 0.
+        elif site or phase in TAXI_PHASES:
+            code = site or scene.get("destination" if phase=="taxi_in" else "origin")
+            field = airfield(code)
+            if not field or not any(field["ways"].get(k) for k in ("terminal", "hangar")):
+                return
+            lon, lat = field["origin"]
+            x = (scene["longitude"]-lon)*111195.*math.cos(math.radians(lat))
+            z = (lat-scene["latitude"])*111195.
+            dx, dz = camera.get("drift", (0.,0.)) if camera else (0.,0.)
+            x, z = x+dx, z+dz
+            if math.hypot(x, z) > field["radius"]+(2100 if phase in (*TAXI_PHASES,"rollout") else 10000):
+                return
+        else:
             return
         ex, ey, ez = camera["eye"]
         previous = int(gl.glGetIntegerv(gl.GL_CURRENT_PROGRAM))

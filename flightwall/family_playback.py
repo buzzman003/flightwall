@@ -9,6 +9,7 @@ import json
 import math
 import os
 from pathlib import Path
+import re
 import threading
 
 from . import family_media
@@ -19,6 +20,7 @@ from .highlight_player import FPS, _Job, _decoder_available, _play, _video_args
 
 KEY = "family-video"
 PROGRESS = "family-video-progress.json"
+_PROGRESS_BYTES = 512 * 1024
 
 
 def command(fd, start, length, volume):
@@ -51,15 +53,17 @@ def start_job(video, start, length, volume):
 
 def _resume(data_dir, day):
     path = data_dir / PROGRESS
-    identity = _file_identity(path, 16384)
+    identity = _file_identity(path, _PROGRESS_BYTES)
     if identity is None:
         if path.is_symlink() or path.exists():
             raise ValueError
         return {}
-    doc = json.loads(_read_file(path, identity, 16384))
+    doc = json.loads(_read_file(path, identity, _PROGRESS_BYTES))
+    if not isinstance(doc["plays"], list) or len(doc["plays"]) > family_media.MAX_SLOTS:
+        raise ValueError
     result = {}
     for key, position, count in doc["plays"]:
-        if (not isinstance(key, str) or len(key) != 64 or key in result
+        if (not isinstance(key, str) or not re.fullmatch("[a-f0-9]{64}", key) or key in result
                 or type(position) not in (float, int) or not 0 <= position <= family_media.MAX_SECONDS
                 or type(count) is not int or not 0 <= count <= MAX_DAILY):
             raise ValueError
@@ -80,6 +84,9 @@ class FamilyVideos:
         self.items = ()
         self.retry = {}
         self.refresh_at = float("-inf")
+        self.inventory_stamp = None
+        self.scan_at = float("-inf")
+        self.select_at = float("-inf")
         self.eligible = None
         self.prefs = {}
         self.position = self.start = self.end = self.volume = 0
@@ -106,8 +113,10 @@ class FamilyVideos:
 
     def close(self):
         self._stop()
-        if self.active is not None and self.position > self.start:
-            self._save(finished=self.position >= self.end)
+        if self.active is not None:
+            self.select_at = float("-inf")
+            if self.position > self.start:
+                self._save(finished=self.position >= self.end)
         self.active = self.picture = None
 
     def _next(self, tick):
@@ -125,17 +134,27 @@ class FamilyVideos:
         if not permitted or self.root is None:
             self.close()
             self.items, self.candidate = (), None
+            self.inventory_stamp = None
             self.refresh_at = float("-inf")
             return None
         if tick >= self.refresh_at or self.eligible != presence_eligible or self.scanned_day != day:
             self.refresh_at = tick + 1
             self.scanned_day = day
             self.eligible = presence_eligible
-            self.items = family_media.videos(self.root, presence_eligible)
+            # Uploads, settings and removals atomically replace the index. Avoid
+            # walking the entire library each second. open_video still checks
+            # the exact file and private directories on every decoder start.
+            stamp = family_media.library_stamp(self.root, presence_eligible)
+            if not stamp or stamp != self.inventory_stamp or tick >= self.scan_at:
+                self.items = family_media.videos(self.root, presence_eligible)
+                self.prefs = family_media.settings(self.root) if self.items else {}
+                self.inventory_stamp = stamp if self.items else None
+                self.scan_at = tick + 120
             if not self.items or not _decoder_available():
                 self.close()
                 self.candidate = None
                 self.items = ()
+                self.inventory_stamp = None
                 return None
             if self.day != day or self.active not in self.items:
                 self.close()
@@ -149,11 +168,14 @@ class FamilyVideos:
             keys = {item.key for item in self.items}
             self.progress = {k: v for k, v in self.progress.items() if k in keys}
             self.retry = {k: v for k, v in self.retry.items() if k in keys and v > tick}
-            self.prefs = family_media.settings(self.root)
+            self.select_at = tick
         if self.failed:
             self.close()
             return None
-        self.candidate = self.active or self._next(tick)
+        # This method runs every display frame, including between video turns.
+        if tick >= self.select_at:
+            self.candidate = self.active or self._next(tick)
+            self.select_at = tick + 1
         if not self.candidate:
             return None
         if not self.active:

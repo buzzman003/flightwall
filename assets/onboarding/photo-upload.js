@@ -6,6 +6,8 @@
   const time = seconds => seconds ? (seconds < 60 ? seconds + ' sec' :
     Math.floor(seconds / 60) + ' min' + (seconds % 60 ? ' ' + seconds % 60 + ' sec' : '')) : 'Full video';
   let media, batch = [], working = false, request, dirty = false;
+  const recent = [];
+  const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 
   function updateControls() {
     choose.disabled = $('clearPhotos').disabled = working;
@@ -51,14 +53,13 @@
     $('sendPhotos').hidden = false;
     $('mediaUnavailable').hidden = true;
     $('playback').hidden = !video;
-    picker.accept = video ? 'image/*,video/*' : 'image/*';
+    picker.accept = 'image/*,.heic,.heif' + (video ? ',video/*' : '');
     $('chooseLabel').textContent = video ? 'Choose photos & videos' : 'Choose photos';
-    $('mediaLimits').textContent = video ?
-      'Up to 8 files at once. MP4 or MOV videos up to 10 min and 256 MiB each.' :
-      'Up to 8 photos at once. Video uploads are unavailable on this TV.';
-    $('storageHint').textContent = 'Copies stay on the Flight Wall computer through weekly album refreshes. ' +
-      'It keeps the newest 28 device photos' + (video ? ' and ' + media.slots + ' videos' : '') +
-      ' across all paired devices. New uploads replace the oldest in each group.';
+    $('mediaLimits').textContent = 'Select a whole batch. HEIC up to 64 MiB. ' + (video ?
+      'MP4 or MOV up to 20 min and 2 GiB each.' : 'Video uploads are unavailable on this TV.');
+    $('storageHint').textContent = 'The mini PC keeps TV copies and rotates older uploads back in. ' +
+      'Weekly refreshes leave them in place. Keep your originals for full quality. ' +
+      'If space runs low, new uploads stop and your existing copies stay safe.';
     if (!dirty) {
       length.value = String(media.seconds);
       sound.checked = !media.muted;
@@ -109,7 +110,7 @@
     }
   }
 
-  for (let seconds = 0; seconds <= 600; seconds += 10) length.add(new Option(time(seconds),seconds));
+  for (let seconds = 0; seconds <= 1200; seconds += 10) length.add(new Option(time(seconds),seconds));
   $('savePlayback').oninput = $('savePlayback').onchange = () => {
     dirty = true;
     $('playbackStatus').textContent = '';
@@ -128,7 +129,6 @@
     const files = Array.from(picker.files);
     clearQueue();
     $('videoStatus').textContent = '';
-    if (files.length > 8) { note('Choose up to 8 files at a time.'); return; }
     for (const file of files) {
       const video = file.type.startsWith('video/') || /\.(mov|mp4|m4v)$/i.test(file.name);
       const row = node('li',''), info = node('div',''), status = node('small','Ready');
@@ -140,13 +140,24 @@
       batch.push({file, video, status});
     }
     send.textContent = 'Send to TV';
+    note(files.length + (files.length === 1 ? ' file ready.' : ' files ready. Keep this page open while they upload.'));
     if (media && media.count + batch.filter(item => item.video).length > media.slots)
-      note('The TV keeps ' + media.slots + ' videos. New videos will replace the oldest.');
+      note('Only ' + (media.slots - media.count) + ' video slots left. Existing videos are kept.');
+    $('mediaQueue').scrollTop = 0;
     updateControls();
   };
 
-  async function jpeg(file) {
-    if (file.size > 32000000 || !/^image\/(jpe?g|png|heic|heif|webp|avif)$/i.test(file.type))
+  async function photo(file) {
+    // Some phone pickers send an empty MIME type, or deliver a JPEG under
+    // the original HEIC name. Read the container before trusting the label.
+    const header = new Uint8Array(await file.slice(0,12).arrayBuffer());
+    const brand = String.fromCharCode(...header.slice(4));
+    if (/^ftyp(heic|heix|hevc|hevx|heim|heis|mif1|msf1)$/.test(brand)) {
+      if (file.size > 64 * 1048576) throw Error('This HEIC is over 64 MiB.');
+      return {body:file, type:'image/heic'};
+    }
+    if (file.size > 64 * 1048576 || (!/^image\/(jpe?g|png|heic|heif|webp|avif)$/i.test(file.type)
+        && !(header[0] === 255 && header[1] === 216)))
       throw Error('Choose a smaller still photo.');
     let image;
     if (typeof createImageBitmap === 'function') {
@@ -160,7 +171,7 @@
         reader.onerror = () => reject(Error('Couldn’t open photo.'));
         reader.readAsDataURL(file);
       });
-      await image.decode();
+      try { await image.decode(); } catch (_) { throw Error('Couldn’t open this still image.'); }
     }
     const canvas = document.createElement('canvas');
     try {
@@ -172,18 +183,18 @@
       ctx.drawImage(image,0,0,canvas.width,canvas.height);
       const blob = await new Promise(resolve => canvas.toBlob(resolve,'image/jpeg',.91));
       if (!blob || blob.size > 12*1024*1024) throw Error('Choose a smaller photo.');
-      return blob;
+      return {body:blob, type:'image/jpeg'};
     } finally {
       image.close?.(); canvas.width = canvas.height = 0;
     }
   }
   // A raw file body keeps the local filename out of requests. Wait for the
   // server's final save receipt even after every byte has reached the board.
-  function upload(body, video, status) {
+  function upload(body, type, video, status) {
     return new Promise((resolve,reject) => {
       const xhr = request = new XMLHttpRequest();
       xhr.open('POST', video ? '/companion/video' : '/companion/photo');
-      xhr.setRequestHeader('Content-Type', video ? 'application/octet-stream' : 'image/jpeg');
+      xhr.setRequestHeader('Content-Type', type);
       xhr.setRequestHeader('X-Flight-Wall','family');
       xhr.responseType = 'json';
       xhr.upload.onprogress = event => {
@@ -207,15 +218,29 @@
       const {file, video, status} = item;
       status.className = '';
       status.textContent = 'Preparing…';
+      const list = $('mediaQueue');
+      list.scrollTop += status.closest('li').getBoundingClientRect().top - list.getBoundingClientRect().top;
       note('Sending ' + (index + 1) + ' of ' + files.length + '. Keep this page open.');
       try {
         if (video && !media.videoEnabled) throw Error('Video uploads are unavailable.');
         if (video && !/\.(mov|mp4|m4v)$/i.test(file.name) &&
             !/^video\/(mp4|quicktime|x-m4v)$/i.test(file.type)) throw Error('Choose an MP4 or MOV.');
-        if (video && file.size > 256 * 1048576) throw Error('Trim this video to 256 MiB or less.');
-        const body = video ? file : await jpeg(file).catch(() => { throw Error('Try a smaller JPEG.'); });
-        if (!active()) return;
-        const result = await upload(body,video,status);
+        if (video && file.size > 2 * 1024 ** 3) throw Error('Trim this video to 2 GiB or less.');
+        const {body,type} = video ? {body:file,type:'application/octet-stream'} : await photo(file);
+        let result;
+        // Stay below the paired-browser limit even with very fast Wi-Fi.
+        for (let attempt = 0; attempt < 2; ++attempt) {
+          if (!active()) return;
+          while (recent.length && performance.now() - recent[0] >= 61000) recent.shift();
+          if (attempt || recent.length >= 55) {
+            status.textContent = 'Queue paused briefly. Resuming automatically…';
+            await wait(attempt ? 61000 : 61000 - (performance.now() - recent[0]));
+            if (!active()) return;
+          }
+          recent.push(performance.now());
+          result = await upload(body,type,video,status);
+          if (result.status !== 429) break;
+        }
         if (!active()) return;
         if (result.status === 401 || result.status === 403) {
           clearPage();

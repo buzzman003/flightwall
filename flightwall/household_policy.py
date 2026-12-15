@@ -504,13 +504,13 @@ def build_rotation(status, config, now=None, *, static_cards_open=True):
     buzz = buzz_summary(status, config, now)
     if buzz:
         add("buzz_board")
-        if buzz["phase"] in {"taxi_out", "airborne", "taxi_in"} and card_enabled("flight_scene", config):
+        if card_enabled("flight_scene", config):
             from .flight_scene_data import flight_scene
             scene = flight_scene(status, now, config)
             if scene:
-                # Keep the scene in its normal position. Only the automatic
-                # cursor follows a final approach or a bounded landing view.
-                hold = scene.get("arrival_stage") in ("approach", "rollout")
+                # Hold bounded gate, taxi and arrival views automatically.
+                # Manual stepping, pause and explicit media playback still win.
+                hold = "ground_event_kind" in scene or scene.get("arrival_stage") in ("approach", "rollout")
                 add("flight_scene", **({"arrival_hold": True} if hold else {}))
     if not any(entry["view"] == "home" for entry in entries):
         from .home_actions import visible_actions

@@ -74,6 +74,7 @@ class Companion:
         self.codes = {}
         self.failures = deque(maxlen=12)
         self.recent = {}
+        self.photo_lock = threading.Lock()
         self.lock = threading.RLock()
         self.ai = PhoneAI(parent.data_dir, self.callbacks.get("companion_key"))
 
@@ -399,6 +400,51 @@ class Companion:
             raise ValueError
         return value
 
+    def _upload_photo(self, handler, slot, origin):
+        from .couple_photos import MAX_UPLOAD, prepare_upload, save_prepared
+        from .heic import MAX_HEIC
+
+        def allowed():
+            current = self.parent.config_getter()
+            return (self._browser_slot(handler) == slot and self.parent._origin(handler) == (origin, True)
+                    and current.get("demo") is False and current.get("guest_mode") is False
+                    and current.get("couple_photos_enabled") is True)
+
+        headers = handler.headers
+        lengths = headers.get_all("Content-Length", [])
+        kind = headers.get("Content-Type")
+        limit = {"image/jpeg": MAX_UPLOAD, "image/heic": MAX_HEIC, "image/heif": MAX_HEIC}.get(kind, 0)
+        if (headers.get("Transfer-Encoding") is not None or headers.get("Content-Encoding") is not None
+                or len(lengths) != 1 or not re.fullmatch(r"[0-9]{1,8}", lengths[0])
+                or not 1 <= int(lengths[0]) <= limit or headers.get_all("Content-Type", []) != [kind]):
+            return 400, {"error": "Choose a JPEG up to 12 MiB or HEIC up to 64 MiB."}
+        blocked = 403, {"error": "Family photos are unavailable."}
+        if (headers.get_all("Origin") != [origin] or headers.get_all("X-Flight-Wall") != ["family"]
+                or len(headers.get_all("Cookie", [])) != 1 or headers.get_all("Authorization") or not allowed()):
+            return blocked
+        # Keep a single bounded decoder outside the shared family lock.
+        if not self.photo_lock.acquire(blocking=False):
+            return 409, {"error": "A photo is being processed. Try again shortly."}
+        try:
+            size = int(lengths[0])
+            raw = handler.rfile.read(size)
+            if len(raw) != size:
+                return 400, {"error": "Incomplete photo. Send it again."}
+            if not allowed():
+                return blocked
+            data = prepare_upload(raw, kind)
+            with self.lock:
+                if not allowed():
+                    return blocked
+                save_prepared(self.parent.data_dir, data)
+            return 200, {"saved": True}
+        except ValueError:
+            return 400, {"error": "Couldn’t decode this photo. Try exporting the still image from your gallery."}
+        except OSError:
+            return 503, {"error": "Couldn’t save the photo. Check TV storage. Existing photos are kept."}
+        finally:
+            self.photo_lock.release()
+
     def _video(self, handler, slot, origin):
         headers = handler.headers
         if (headers.get_all("Origin") != [origin] or headers.get_all("X-Flight-Wall") != ["family"]
@@ -407,10 +453,10 @@ class Companion:
             return 403, {"error": "Use your paired family browser."}
         lengths = headers.get_all("Content-Length", [])
         if (headers.get("Transfer-Encoding") is not None or headers.get("Content-Encoding") is not None
-                or len(lengths) != 1 or not re.fullmatch(r"[0-9]{1,9}", lengths[0])
+                or len(lengths) != 1 or not re.fullmatch(r"[0-9]{1,10}", lengths[0])
                 or not 1 <= int(lengths[0]) <= family_media.MAX_UPLOAD
                 or headers.get_all("Content-Type", []) != ["application/octet-stream"]):
-            return 400, {"error": "Choose a video up to 256 MiB."}
+            return 400, {"error": "Choose a video up to 2 GiB."}
         person = BROWSER_OWNERS[slot]
 
         def check_access():
@@ -433,8 +479,14 @@ class Companion:
             return 409, {"error": "Another video is being prepared. Try again in a few minutes."}
         except family_media.Unavailable:
             return 403, {"error": "Video uploads are unavailable on this board."}
+        except family_media.LibraryFull:
+            return 503, {"error": "Video library full. Remove a video in My videos to make room."}
+        except family_media.InsufficientSpace:
+            return 503, {"error": "The mini PC needs room for this file plus 4.5 GiB. Existing videos are safe."}
+        except subprocess.TimeoutExpired:
+            return 503, {"error": "The TV took too long to prepare this video. Try a shorter clip."}
         except (ValueError, KeyError, TypeError, subprocess.SubprocessError):
-            return 400, {"error": "Choose a playable H.264 or HEVC MP4 or MOV up to 10 minutes and 256 MiB."}
+            return 400, {"error": "Choose a playable H.264 or HEVC MP4 or MOV up to 20 minutes and 2 GiB."}
         except OSError:
             return 503, {"error": "Couldn’t save this video. Check the connection and available disk space."}
 
@@ -474,35 +526,16 @@ class Companion:
                     devices.pop(slot, None)
                     private_json(self.path, devices)
                     return reply(200, {"paired": False}, cookie=COOKIE + "=" + cookie + "0")
-                recent = self.recent.setdefault(person, deque(maxlen=60))
+                # A large album queue must not throttle dinner or TV controls.
+                bucket = (person, "media") if endpoint in {"photo", "video"} else person
+                recent = self.recent.setdefault(bucket, deque(maxlen=60))
                 if len(recent) == recent.maxlen and time.monotonic() - recent[0] < 60:
                     return reply(429, {"error": "Wait a minute and try again."})
                 recent.append(time.monotonic())
             if endpoint == "video":
                 return reply(*self._video(handler, slot, origin))
             if endpoint == "photo":
-                from .couple_photos import MAX_UPLOAD, save_jpeg
-                headers = handler.headers
-                lengths = headers.get_all("Content-Length", [])
-                if (headers.get("Transfer-Encoding") is not None or len(lengths) != 1
-                        or not re.fullmatch(r"[0-9]{1,8}", lengths[0])
-                        or not 1 <= int(lengths[0]) <= MAX_UPLOAD
-                        or headers.get_all("Content-Type", []) != ["image/jpeg"]):
-                    return reply(400, {"error": "Choose a smaller JPEG photo."})
-                raw = handler.rfile.read(int(lengths[0]))
-                if len(raw) != int(lengths[0]):
-                    raise ValueError
-                with self.lock:
-                    current = self.parent.config_getter()
-                    if (self._browser_slot(handler) != slot or current.get("demo") is not False
-                            or current.get("guest_mode") is not False
-                            or current.get("couple_photos_enabled") is not True):
-                        return reply(403, {"error": "Family photos are unavailable."})
-                    try:
-                        save_jpeg(self.parent.data_dir, raw)
-                    except (OSError, ValueError):
-                        return reply(400, {"error": "Couldn’t save this photo. Try a smaller image."})
-                return reply(200, {"saved": True})
+                return reply(*self._upload_photo(handler, slot, origin))
             if endpoint == "audio":
                 audio = self._audio(handler)
                 if self._browser_slot(handler) != slot:

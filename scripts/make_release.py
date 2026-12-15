@@ -73,7 +73,7 @@ def _source_files(source: Path, private_key: Path | None = None):
     # nested under _internal. Code such as shopping.py and public assets/stores
     # remain valid; a directory named shopping contains mutable household data.
     forbidden_dirs = {".git", ".ssh", ".aws", ".codex", ".agents", ".local-install",
-                      "userdata", "secrets", "accounts", "artwork", "presence", "couple-photos", "family-videos",
+                      "userdata", "secrets", "accounts", "artwork", "presence", "couple-photos", "family-photos", "family-videos",
                       "shopping", "echo-timer-import", "echo-alert-inbox", "flightwall-highlights",
                       "phone-invites", "updates", "logs", "trip-weather"}
     forbidden_names.update({"echo-timers.json", "echo-shopping.json", "echo-alerts.json",
@@ -99,7 +99,7 @@ def _source_files(source: Path, private_key: Path | None = None):
                 or name.lstrip(".").startswith(("recipe-add-", "recipe-claim-", "recipe-result-", "recipe-shopping.json",
                                                 "family-planner.json", "dinner-recent.json",
                                                 "family-pantry.json", "photo-rotation-cache.json",
-                                                "family-videos.json", "family-video-"))
+                                                "family-videos.json", "family-video-", "family-photo-"))
                 or name.startswith("client_secret_") or name.startswith(".env.")):
             raise UpdateError("The source contains a potential credentials file; remove it before packaging.")
         with path.open("rb") as handle:

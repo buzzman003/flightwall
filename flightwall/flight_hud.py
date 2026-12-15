@@ -6,7 +6,8 @@ from PIL import Image, ImageDraw, ImageFont, ImageOps
 
 from .flight_cockpit import cruise_disk
 from .flight_place_images import picture
-from .flight_surface import field_height, field_side, nearest_field, surface_map, touchdown_clock
+from .flight_surface import (GROUND_TITLES, TAXI_PHASES, field_height, field_side, ground_event,
+                             nearest_field, surface_map, touchdown_clock, unpositioned)
 from .operating_map import _runways, distance_miles
 
 ICE = (228, 245, 255)
@@ -133,7 +134,7 @@ def _inset(draw, scene, airport, x, y, r, s):
         draw.line([xy(a),xy(b)], fill=(176,205,219), width=max(2,u(4)))
     if not strips:
         draw.ellipse((x-u(4),y-u(4),x+u(4),y+u(4)),fill=ICE)
-    if scene.get("illustrative_rollout"):
+    if unpositioned(scene):
         label((x,y+r*.84),scene[airport],14,ICE)
         return
     px,py = xy(plane)
@@ -145,6 +146,25 @@ def _inset(draw, scene, airport, x, y, r, s):
     else:
         draw.ellipse((px-u(6),py-u(6),px+u(6),py+u(6)),fill=GOLD)
     label((x,y+r*.84),scene[airport],14,ICE)
+
+
+def _journey(draw, scene, right, y, u, text):
+    """Highlight one phase, without implying progress along a real taxi path."""
+    nodes = [(scene["origin"], "gate_out"), ("TAXI OUT", "taxi_out"), ("FLIGHT", "airborne"),
+             ("TAXI IN", "taxi_in"), (scene["destination"], "gate_in")]
+    left = right-u(450)
+    draw.rounded_rectangle((left,y-u(22),right,y+u(38)),u(12),fill=INK)
+    draw.line((left+u(43),y,right-u(43),y),fill=(74,114,132),width=max(1,u(2)))
+    for i, (label, phase) in enumerate(nodes):
+        x = left+u(43+i*91)
+        active = scene["phase"] == phase
+        color = GOLD if active else (173,207,218)
+        radius = u(6 if active else 4)
+        if active:
+            ring = u(11)
+            draw.ellipse((x-ring,y-ring,x+ring,y+ring),fill=INK,outline=GOLD,width=max(1,u(1.5)))
+        draw.ellipse((x-radius,y-radius,x+radius,y+radius),fill=color)
+        text(x,y+u(23),label,14,color,"mm")
 
 
 def hud(scene, size, inside, night, *, shot=None):
@@ -172,9 +192,12 @@ def hud(scene, size, inside, night, *, shot=None):
     left, right = u(44), w-u(44)
     d.rounded_rectangle((left,u(27),left+u(5),u(90)),u(2),fill=AQUA)
     rollout = scene["phase"] == "rollout"
-    overview = scene.get("illustrative_rollout")
+    surface = scene["phase"] in GROUND_TITLES
+    overview = unpositioned(scene)
     arriving = scene.get("arrival_stage") == "approach"
     title = "TOUCHDOWN REPORTED" if rollout else "APPROACH" if arriving else "FLIGHT VIEW"
+    if surface:
+        title = GROUND_TITLES[scene["phase"]]
     text(left+u(20),u(35),"BUZZ   /   "+title,16,AQUA,bold=True)
     text(left+u(20),u(74),scene['origin'],38,bold=True)
     text(left+u(144),u(74),scene['destination'],38,bold=True)
@@ -184,6 +207,9 @@ def hud(scene, size, inside, night, *, shot=None):
     aircraft = "   /   "+model if scene.get("weather") and model else ""
     text(left+u(248),u(75),scene["number"]+aircraft,24,ICE)
     note = "SAMPLE FLIGHT" if scene.get("preview") else "ILLUSTRATED ROLLOUT" if rollout else "ILLUSTRATED VIEW"
+    if surface:
+        note = ("SAMPLE FLIGHT   /   " if scene.get("preview") else "") + (
+            "SIMULATED TAXI" if scene["phase"] in TAXI_PHASES else "SIMULATED GATE VIEW")
     text(right,u(35),note,17,GOLD,anchor="rm",bold=True)
     view = {"airport": "AIRPORT VIEW", "spotter": "FROM THE GROUND",
             "landmark": "LANDMARK"}.get(shot, "RIGHT SEAT" if inside else "EXTERIOR")
@@ -205,7 +231,7 @@ def hud(scene, size, inside, night, *, shot=None):
     near = field_side(scene)
     _, height = field_height(scene)
     height = scene.get("altitude_feet") if height is None else height
-    grounded = rollout or scene["phase"] == "taxi_out"
+    grounded = rollout or surface
     local = grounded or arriving or (distance_miles(here,scene[near+"_lonlat"]) < 19
              and height is not None and height <= 5000)
     detail = None
@@ -221,8 +247,10 @@ def hud(scene, size, inside, night, *, shot=None):
     if not detail and nearest_field(scene):
         text(right,h-u(105),"© OpenStreetMap contributors",13,ICE,"rm")
     # Geographical caption with a little drawn silhouette and range.
-    place = None if rollout or arriving else _place(here)
-    if shot == "airport":
+    place = None if grounded or arriving else _place(here)
+    if surface:
+        _journey(d, scene, right, h-u(448), u, text)
+    elif shot == "airport":
         y = h-u(152)
         d.rounded_rectangle((left,y-u(38),left+u(310),y+u(38)),u(13),fill=INK,outline=AQUA)
         text(left+u(16),y-u(12),scene["destination"]+"   /   AIRPORT AREA",21,ICE,bold=True)
@@ -267,14 +295,15 @@ def hud(scene, size, inside, night, *, shot=None):
     if rollout:
         metrics.append(("LANDED AT "+scene["destination"], touchdown_clock(scene)))
         fields = [] if overview else fields[1:3]
+    elif surface:
+        if scene.get("ground_event_kind"):
+            metrics.append(ground_event(scene))
+        fields = [] if overview else fields[1:3]
     for name, key, unit in fields:
         val = scene.get(key)
-        if key == "altitude_feet" and scene["phase"] == "taxi_out" and val is None:
-            metrics.append(("PHASE", "TAXI OUT"))
-        else:
-            metrics.append((name, f"{val:,.0f}"+unit if val is not None else "--"))
-    if rollout and scene.get("gate_destination"):
-        metrics.append(("ARRIVAL GATE", scene["gate_destination"]))
+        metrics.append((name, f"{val:,.0f}"+unit if val is not None else "--"))
+    if grounded and scene.get("gate_"+near):
+        metrics.append(("ARRIVAL GATE" if near=="destination" else "DEPARTURE GATE", scene["gate_"+near]))
     if scene.get("weather"):
         metrics.append((scene['weather_station']+" METAR",scene['weather'].upper()))
     else:
@@ -283,5 +312,5 @@ def hud(scene, size, inside, night, *, shot=None):
     for i,(name,value) in enumerate(metrics):
         x = left+round((right-left)*(.205*i if len(metrics) == 5 else i/len(metrics)))
         text(x,h-u(67),name,17,AQUA)
-        text(x,h-u(33),value,25 if i==4 or rollout and i==0 else 31,ICE,bold=True)
+        text(x,h-u(33),value,25 if i==4 or grounded and i==0 else 31,ICE,bold=True)
     return base

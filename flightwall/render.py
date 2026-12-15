@@ -324,26 +324,31 @@ def _duration(start, end):
 
 def _flight_scene_board(draw, state, now, scene):
     """A useful flight instrument strip on software-only and older displays."""
+    from .flight_surface import GROUND_TITLES, field_side, ground_event, touchdown_clock, unpositioned
     _header(draw, state, now, "BUZZ / FLIGHT TRACK", page_scale=2)
     _text(draw, (497, 40), scene["number"], AMBER, 2, align="right", max_width=180)
     _text(draw, (15, 73), scene["origin"], WHITE, 6)
     _text(draw, (497, 73), scene["destination"], WHITE, 6, align="right")
     rollout = scene["phase"] == "rollout"
     if rollout:
-        from .flight_surface import touchdown_clock
         phase = "LANDED"
         subtitle = "TOUCHDOWN " + touchdown_clock(scene)
+    elif scene["phase"] in GROUND_TITLES:
+        phase = GROUND_TITLES[scene["phase"]]
+        subtitle = " ".join(ground_event(scene))
     else:
-        phase = ("APPROACH" if scene.get("arrival_stage") == "approach"
-                 else "AIRBORNE" if scene["phase"] == "airborne" else "TAXI OUT")
+        phase = "APPROACH" if scene.get("arrival_stage") == "approach" else "AIRBORNE"
         subtitle = f"{scene['remaining_miles']:,.0f} MI TO {scene['destination']}"
     _text(draw, (256, 71), phase, CYAN, 2, align="center")
     _arrow(draw, 170, 99, 172)
     _text(draw, (256, 111), subtitle, MUTED, align="center")
-    if scene.get("illustrative_rollout"):
-        _text(draw, (256, 154), "TOUCHDOWN REPORTED", GREEN, 2, align="center")
+    if unpositioned(scene):
+        side = field_side(scene)
+        gate = scene.get("gate_"+side)
+        field = scene[side] + (" / GATE "+gate if gate else " / GATE UNAVAILABLE")
+        _text(draw, (256, 154), "TOUCHDOWN REPORTED" if rollout else field, GREEN, 2, align="center")
         _text(draw, (256, 184), "NO GROUND POSITION", MUTED, 2, align="center")
-        _text(draw, (15, 211), "FLIGHTAWARE / LANDING EVENT", MUTED)
+        _text(draw, (15, 211), "FLIGHTAWARE / LANDING EVENT" if rollout else "ILLUSTRATED VIEW", MUTED)
         return
     for index, (label, key, unit) in enumerate((("ALTITUDE", "altitude_feet", "FT"),
                                                ("GROUND SPEED", "groundspeed_knots", "KT"),

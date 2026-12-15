@@ -87,7 +87,10 @@ def test_slow_fix_on_another_runway_is_not_an_exit_and_missing_geometry_does_not
     fix.update(longitude=-84.428, latitude=33.640, groundspeed=90)
     assert _stage(s) == "rollout"
     fix["groundspeed"] = 18
-    assert _stage(s) == "clear" and flight_scene(s, NOW) is None
+    assert _stage(s) == "clear"
+    taxi = flight_scene(s, NOW)
+    assert taxi["phase"] == "taxi_in" and "arrival_stage" not in taxi
+    assert not taxi["illustrative_ground"] and taxi["observed_at"] == fix["observed_at"]
     monkeypatch.setattr(arrival, "_runways", lambda: {})
     assert _stage(s) == "rollout"
     fix["observed_at"] = (NOW+timedelta(seconds=168)).isoformat()
@@ -103,7 +106,9 @@ def test_missing_ground_fix_has_only_a_bounded_unmarked_touchdown_scene():
         assert scene["illustrative_rollout"] and scene["touchdown_at"] == s["operating_status"]["times"]["actual_on"]
         assert all(scene[key] is None for key in ("observed_at", "position_age_seconds", "heading_degrees",
                                                    "groundspeed_knots", "altitude_feet"))
-        assert flight_scene(s, NOW+timedelta(seconds=1)) is None
+        taxi = flight_scene(s, NOW+timedelta(seconds=1))
+        assert taxi["phase"] == "taxi_in" and "arrival_stage" not in taxi
+        assert taxi["illustrative_ground"] and taxi["observed_at"] is None
 
 
 @pytest.mark.parametrize("field,change", [

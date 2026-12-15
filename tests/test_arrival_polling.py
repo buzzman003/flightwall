@@ -105,7 +105,9 @@ def test_matched_poll_to_tv_handoff_uses_the_same_arrival_phase(provider):
             (0, (report(), position(0)), "approach"),
             (15, (position(15, altitude=25),), "approach"),
             (30, (report(actual_on=at(29).isoformat()), ground(30)), "rollout"),
-            (45, (ground(45, latitude=33.641),), None)):
+            (45, (ground(45, latitude=33.641),), "taxi_in"),
+            (165, (report(actual_on=at(29).isoformat(), actual_in=at(160).isoformat()),), "gate_in"),
+            (459, (), "gate_in"), (460, (), None)):
         poll(t, *replies)
         state = {"snapshot": {"flights": [FLIGHT], "demo": False, "last_sync": at(t).isoformat()},
                  "config": config, "operating_flight": FLIGHT, "operating_live": feed.live,
@@ -113,7 +115,8 @@ def test_matched_poll_to_tv_handoff_uses_the_same_arrival_phase(provider):
         entries = build_rotation(state, config, at(t))
         cursor = cursor or RotationCursor(entries, 0)
         slot = cursor.tick(entries, t)
-        assert (flight_scene(state, at(t)) or {}).get("arrival_stage") == expected
+        scene = flight_scene(state, at(t)) or {}
+        assert scene.get("arrival_stage", scene.get("phase")) == expected
         assert slot["view"] == ("flight_scene" if expected else "buzz_board")
         assert bool(slot.get("arrival_hold")) == bool(expected)
 

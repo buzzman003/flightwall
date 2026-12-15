@@ -1,3 +1,24 @@
+0.4.78 GATE TO GATE AND RETAINED UPLOADS
+
+Simulated operating reports cover the five-minute gate windows, changed
+estimates, taxi, missing fixes, Guest mode, provider expiry, manual control
+and handoff to another leg. The Atlanta to Nassau preview is synthetic.
+The Windows OpenGL tests exercise the new gate and taxi scenes. A live
+flight, gate position, taxi route and physical HDMI rendering are unverified.
+Normal polling or provider lag can delay or skip a short ground event.
+
+Headless Chrome used phone and tablet layouts, twelve HEIC files, mock
+receipts and a failed video retry. On the target mini PC the isolated
+system codec decoded synthetic 96 x 64, 3024 x 4032 and 8064 x 6048 stills.
+On the same drive a temporary album converted a portrait HEIC, discarded
+its metadata, deduplicated a retry and displayed all 33 synthetic photos
+across a deck reload, including all five moved to the archive.
+Tests exercise metadata removal, archived slots, daily rotation and
+failed writes. Video tests simulate a transfer over 256 MiB, validate
+the 2 GiB header boundary and reload a 2,048-video journal. A physical
+phone gallery, a 2 GiB transfer, a full 20-minute conversion and all
+camera-specific HEIF variants have not been tested.
+
 0.4.77 AUTOMATIC APPROACH AND ROLLOUT
 
 Tests use simulated provider responses, field elevations, airport geometry

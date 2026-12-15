@@ -157,6 +157,7 @@ dialog::backdrop{background:#030810bb}#sub{overflow-wrap:anywhere}#code{font:20p
 #familyMedia li small{display:block;color:var(--cyan);font-size:13px;overflow-wrap:anywhere}
 #familyMedia li .saved,#familyMedia #playbackStatus{color:#94dfc6}
 #familyMedia li .failed{color:#ffb4a5}
+#mediaQueue,#videoList{max-height:min(36vh,330px);overflow:auto;overscroll-behavior:contain}
 #mediaQueue span{flex:none;font-size:13px;color:var(--mute)}
 #photoResult,#videoStatus{color:var(--sun);font-size:14px}
 #sendActions{margin:10px 0}

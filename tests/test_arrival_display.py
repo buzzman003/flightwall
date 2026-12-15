@@ -48,14 +48,16 @@ def test_automatic_arrival_takes_priority_until_landing_view_ends():
     assert cursor.tick(bridge, 44)["view"] == "flight_scene"
     assert cursor.started_at == 2
     assert not any(s["view"] == "operating_map" for s in bridge)
-    later = build_rotation(landed, CONFIG, NOW + timedelta(seconds=200))
+    taxi = build_rotation(landed, CONFIG, NOW + timedelta(seconds=200))
+    assert cursor.tick(taxi, 244)["arrival_hold"] and cursor.started_at == 2
+    later = build_rotation(landed, CONFIG, NOW + timedelta(seconds=301))
     assert not any(s["view"] == "flight_scene" for s in later)
-    board = cursor.tick(later, 244)
-    assert board["view"] == "buzz_board" and cursor.remaining(board, 244) == 1
-    assert cursor.tick(later, 244 + board["duration_seconds"]) != board
+    board = cursor.tick(later, 345)
+    assert board["view"] == "buzz_board" and cursor.remaining(board, 345) == 1
+    assert cursor.tick(later, 345 + board["duration_seconds"]) != board
 
 
-def test_runway_fix_keeps_focus_until_a_slow_exit_fix():
+def test_runway_fix_keeps_focus_through_a_slow_exit_fix_and_gate_in():
     on_strip = sample(landed=True, latitude=30.481, longitude=-86.515, altitude=100, groundspeed=23)
     ground = build_rotation(on_strip, CONFIG, NOW)
     assert not any(slot["view"] == "operating_map" for slot in ground)
@@ -63,9 +65,16 @@ def test_runway_fix_keeps_focus_until_a_slow_exit_fix():
     assert cursor.tick(ground, 0)["arrival_hold"]
     off_strip = sample(landed=True, latitude=30.49, longitude=-86.51, altitude=100, groundspeed=18)
     cleared = build_rotation(off_strip, CONFIG, NOW)
-    assert cursor.tick(cleared, 5)["view"] == "buzz_board"
+    assert cursor.tick(cleared, 5)["view"] == "flight_scene" and cursor.following_arrival
+    assert not any(slot["view"] == "operating_map" for slot in cleared)
+    off_strip["operating_status"].update(phase="at_gate")
+    off_strip["operating_status"]["times"]["actual_in"] = NOW.isoformat()
+    at_gate = build_rotation(off_strip, CONFIG, NOW + timedelta(seconds=299))
+    assert cursor.tick(at_gate, 299)["arrival_hold"]
+    expired = build_rotation(off_strip, CONFIG, NOW + timedelta(seconds=300))
+    assert cursor.tick(expired, 300)["view"] == "buzz_board"
     assert not cursor.following_arrival
-    assert not any(slot["view"] == "flight_scene" for slot in cleared)
+    assert not any(slot["view"] == "flight_scene" for slot in expired)
 
 
 def test_landing_hold_respects_controls_and_featured_album():

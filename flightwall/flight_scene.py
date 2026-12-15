@@ -1,4 +1,4 @@
-"""A GPU-only, offline illustrated view centred on a verified aircraft fix.
+"""A GPU-only, offline illustrated view of a flight or a ground event.
 
 The normal screen retains ownership of the GL context, LED footer, timers,
 privacy decisions and software fallback. No network calls, tracking, databases
@@ -16,7 +16,8 @@ from .aircraft_mesh import FORWARD_PLUG, aircraft_parts
 from .flight_sky import QUAD, SKY, PLANE_VS, PLANE_FS
 from .flight_hud import _place, hud
 from .flight_cockpit import relief_image
-from .flight_surface import field_height, field_side, field_texture, nearest_field
+from .flight_surface import (GATE_PHASES, GROUND_TITLES, TAXI_PHASES, field_height,
+                             field_side, field_texture, nearest_field, unpositioned)
 from .operating_map import _runways, distance_miles
 
 # The camera travels in aircraft-local space. Its basis is also used by the
@@ -46,9 +47,11 @@ def _sun(lat, lon, stamp):
 
 
 def _heading(scene):
+    if unpositioned(scene):
+        return 0.
     if scene["heading_degrees"] is not None:
         return math.radians(scene["heading_degrees"])
-    if scene["phase"] == "rollout":
+    if scene["phase"] == "rollout" or scene["phase"] in GROUND_TITLES:
         return 0.  # Neutral orientation, never aim a ground model toward a stand.
     # Orient the illustrative model toward the destination. The HUD continues
     # to show an unknown track; this is not a measurement or a filed route.
@@ -116,6 +119,15 @@ def _frame_target(offset, drift, meters, fov, t):
     return eye, look, right, target
 
 
+def _pavement(scene, elapsed):
+    """Move only the painted foreground. No extrapolated map or ground fix."""
+    if scene["phase"] not in TAXI_PHASES:
+        return 0.
+    speed = None if unpositioned(scene) else scene.get("groundspeed_knots")
+    rate = 5. if speed is None else min(16., max(0., speed*.51444))
+    return rate * (elapsed % 3600)
+
+
 def _camera(scene, size, elapsed):
     angle = _heading(scene)
     c, s = math.cos(angle), math.sin(angle)
@@ -123,7 +135,8 @@ def _camera(scene, size, elapsed):
         return (x*c-z*s, y, x*s+z*c)
 
     rollout = scene["phase"] == "rollout"
-    grounded = rollout or scene["phase"] == "taxi_out"
+    parked = scene["phase"] in GATE_PHASES
+    grounded = rollout or scene["phase"] in GROUND_TITLES
     altitude = scene["altitude_feet"]
     side, field_feet = field_height(scene)
     height = field_feet if field_feet is not None else altitude
@@ -134,7 +147,7 @@ def _camera(scene, size, elapsed):
                     and (scene["remaining_miles"] < 14 or distance_miles(
                         (scene['longitude'], scene['latitude']), scene['origin_lonlat']) < 9))
     t = elapsed % 20.
-    inside = not rollout and 8.25 <= t < 12.4
+    inside = not (rollout or parked) and 8.25 <= t < 12.4
     cuts = [8.25, 12.4]
     approach = (not grounded and side == "destination"
                 and (scene.get("arrival_stage") == "approach"
@@ -172,6 +185,15 @@ def _camera(scene, size, elapsed):
     # On the ramp, frame the concourse behind the jet instead of looking
     # down into the pavement. Keep the camera clear of the ground.
     elevation = math.radians(6+4*math.sin(t*math.pi/10) if grounded else 8+17*math.sin(t*math.pi/10))
+    if parked:
+        # A continuous crane shot from the service lane. Stay on the open
+        # side of the set, with the bridge and concourse behind the model.
+        departure = scene["phase"] == "gate_out"
+        offset = 0. if departure else math.pi
+        orbit = math.radians(108.-31.*math.cos(t*math.pi/10+offset)) * (1. if departure else -1.)
+        elevation = math.radians(12.5+10.*math.sin(t*math.pi/10+offset))
+    elif scene["phase"] == "taxi_in":
+        orbit = -orbit
     if rollout:
         # Orbit the fix, from an eye-level view to an elevated view of
         # the field. No animation of the track or turn off a runway.
@@ -226,7 +248,7 @@ def _camera(scene, size, elapsed):
         cuts.append(20.)
         if elapsed >= 20.:
             cuts.append(0.)
-    fade = 1. if rollout or scene.get("paused") or scene.get("hold_seconds") else min(
+    fade = 1. if parked or rollout or scene.get("paused") or scene.get("hold_seconds") else min(
         1., .085+min(abs(t-cut) for cut in cuts)/.27)
     return dict(eye=eye, lookV=forward, rightV=right, upV=up,
                 planeX=plane_x, planeY=plane_y, planeZ=rotate(0, 0, 1),
@@ -367,11 +389,12 @@ class FlightSceneRenderer:
 
     def _aircraft(self, gl, variant):
         # Reuse one buffer across changes of operating equipment.
+        from .flight_terminal import ramp_parts
         if variant == self.variant:
             return
         gl.glBindBuffer(gl.GL_ARRAY_BUFFER, self.model)
         data = array("f")
-        for name, vertices in aircraft_parts(variant).items():
+        for name, vertices in (aircraft_parts(variant) | ramp_parts(variant)).items():
             self.parts[name] = (len(data)//9, len(vertices))
             data.extend(value for vertex in vertices for value in vertex)
         gl.glBufferData(gl.GL_ARRAY_BUFFER, len(data)*4, data.tobytes(), gl.GL_STATIC_DRAW)
@@ -408,7 +431,10 @@ class FlightSceneRenderer:
         # the shader blends back to the existing regional relief texture.
         # With only a landing event, the airport centre is a lighting
         # reference. Do not put a model on that point in the mapped field.
-        overview = scene.get("illustrative_rollout")
+        overview = unpositioned(scene)
+        parked = scene["phase"] in GATE_PHASES
+        # A 20 s loop brings the tug past the wing, resetting out of frame.
+        tug = (25. if scene["phase"] == "gate_out" else -25., 37.-4.*(elapsed % 20.))
         site = None if overview else nearest_field(scene)
         gl.glActiveTexture(gl.GL_TEXTURE2)
         gl.glBindTexture(gl.GL_TEXTURE_2D, self.airport)
@@ -437,6 +463,7 @@ class FlightSceneRenderer:
                                tile=(-130,58,1/70,-1/44) if region else (-180,90,1/360,-1/180),
                                altitude=(camera["altitude"],), second=(elapsed % 3600,),
                                rollout=(float(scene["phase"] == "rollout"),),
+                               parked=(float(parked),), paving=(_pavement(scene, elapsed),), tug=tug,
                                coverage=(density,), rain=(float(rain),), storm=(float(weather == "storm"),),
                                fog=(float(weather == "fog"),), airfield=(float(bool(strips)),),
                                drift=camera["drift"]).items():
@@ -444,7 +471,7 @@ class FlightSceneRenderer:
         for i in range(5):
             self._uniform(gl,self.sky,"strip"+str(i),*(strips[i] if i < len(strips) else (0.,)*4))
         _quad(gl)
-        if site and gear and self.terminals is not False:
+        if (site or overview and scene["phase"] in GROUND_TITLES) and gear and self.terminals is not False:
             if self.terminals is None:
                 from .flight_terminal import Terminals
                 self.terminals = Terminals()
@@ -470,14 +497,23 @@ class FlightSceneRenderer:
             flash = elapsed % 1.23
             # Select one trailing-edge silhouette. Takeoff and taxi use
             # less extension than the illustrative final approach.
-            flap = ("stowed" if not gear else "flaps" if scene["phase"] in {"airborne", "rollout"}
+            flap = ("stowed" if not gear or parked or scene["phase"]=="taxi_in"
+                    else "flaps" if scene["phase"] in {"airborne", "rollout"}
                     and scene["remaining_miles"] < 14 else "departure")
+            self._uniform(gl, self.jet, "localOffset", 0., 0., 0.)
             for name, indices in self.parts.items():
-                if name in {"gear", "landing", "slats"} and not gear:
+                if name in {"jetbridge", "baggage", "warning"} and not parked:
+                    continue
+                if parked and name in {"landing", "beacon", "strobe"}:
+                    continue
+                if (name in {"gear", "landing"} and not gear) or (name == "slats" and flap == "stowed"):
                     continue
                 if name in {"stowed", "flaps", "departure"} and name != flap:
                     continue
+                if name in {"baggage", "warning"}:
+                    self._uniform(gl, self.jet, "localOffset", tug[0], 0., tug[1])
                 pulse = {"red": 1., "green": 1., "beacon": 5. if flash < .16 else 0.,
+                         "warning": 4. if elapsed % .85 < .25 else .4,
                          "strobe": 5. if .55 < flash < .66 or .79 < flash < .89 else -.4,
                          "landing": 2.}.get(name, 0.)
                 self._uniform(gl, self.jet, "emission", pulse)
@@ -489,6 +525,7 @@ class FlightSceneRenderer:
         # Do not re-rasterize the label layer at animation frame rate.
         key = (scene['number'], scene['observed_at'], scene['phase'], scene['weather'],
                scene.get("arrival_stage"), overview, scene.get("touchdown_at"),
+               scene.get("ground_event_kind"), scene.get("ground_event_at"),
                int((scene['position_age_seconds'] or 0)//15), scene.get("paused"), scene.get("hold_seconds"),
                size, inside, sun[1] < .04, scene.get('preview'), scene.get("top_reserved_fraction"),
                scene["latitude"], scene["longitude"], scene["heading_degrees"], scene["altitude_feet"],

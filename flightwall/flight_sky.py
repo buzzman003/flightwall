@@ -22,6 +22,8 @@ uniform vec4 tile;
 uniform sampler2D relief, grain, surface;
 uniform vec4 bounds;
 uniform vec2 along;
+uniform float parked, paving;
+uniform vec2 tug;
 uniform float altitude, second, brightness, coverage, rain, storm, fog, airfield, rollout;
 uniform vec2 drift;
 uniform vec4 strip0, strip1, strip2, strip3, strip4;
@@ -80,6 +82,47 @@ vec3 runway(vec3 base, vec2 p, vec4 ends, float width, float night) {
     base+=vec3(1.,.81,.59)*night*exp(-.27*lights)*1.7;
     base+=vec3(.2,1.,.69)*night*exp(-.3*abs(tip));
     return base;
+}
+// Repeating artwork in aircraft-local metres. It moves independently of
+// all mapped data. It never extends into an inferred route on the diagram.
+vec3 apron(vec2 q, vec3 light, float dist, float night) {
+    vec2 p = q + vec2(0.,paving);
+    vec2 seams = abs(mod(p+vec2(3.,3.),6.)-3.);
+    float aa = clamp(dist*.00045,.02,.33);
+    float joint = 1.-smoothstep(.012,.035+aa,min(seams.x,seams.y));
+    float slab = n(floor((p+3.)/6.))*.085 + n(p*.31)*.029 + n(p*1.73)*.035;
+    vec3 base = vec3(.363,.388,.412)*(.84+slab-.23*joint);
+    vec3 yellow = vec3(.99,.67,.085);
+    float x = abs(q.x);
+    float line = x;
+    if (parked>.5) {
+        // Stand box, stop line, service lane and striped safety buffer.
+        float box = max(x-20.,abs(q.y)-23.5);
+        float band = step(-1.7,box)*step(box,0.)*step(.57,fract((q.x+.76*q.y)*.83));
+        float paint = max(band,1.-smoothstep(.07,.13+aa,abs(box)));
+        base = mix(base,vec3(.89,.25,.10),paint*.74);
+        float road = abs(q.x-tug.x);
+        base *= 1.-.28*(1.-smoothstep(3.25,3.40,road));
+        base += .41*(1.-smoothstep(.03,.09+aa,abs(road-3.31)));
+        line = min(max(line,q.y-16.),max(abs(q.y-16.),x-1.7));
+    } else {
+        line = min(line,abs(abs(x-14.)-.21));
+        base *= .87+.13*smoothstep(.2,4.,abs(x-2.9));
+    }
+    base *= .65+.35*smoothstep(.17,.26+aa,line);
+    base = mix(base,yellow,1.-smoothstep(.054,.105+aa,line));
+    vec3 result = base*(light+night*vec3(.17,.203,.23));
+    if (parked>.5) {
+        float under = max(abs(q.x-tug.x)-1.,abs(q.y+tug.y+3.9)-5.);
+        float bridge = max(abs(q.x+7.)-1.8,16.-q.y);
+        result *= .46+.54*smoothstep(0.,1.8,min(under,bridge));
+    } else {
+        vec2 lamp=vec2(x-16.,mod(p.y+15.,30.)-15.);
+        result+=vec3(.025,.43,1.)*exp(-1.54*length(lamp))*(.8+1.7*night);
+        vec2 guides=vec2(x,mod(p.y+6.,12.)-6.);
+        result+=vec3(.025,1.,.69)*exp(-3.*length(guides))*night;
+    }
+    return result;
 }
 vec3 ground(vec3 ray, float dist, float day, float gold, float shine) {
     vec2 p=eye.xz+dist*ray.xz+drift;
@@ -142,16 +185,14 @@ vec3 ground(vec3 ray, float dist, float day, float gold, float shine) {
         base=runway(base,p,strip4,width,night);
     }
     if(altitude<6.){
+        vec2 q=vec2(dot(p,vec2(-along.y,along.x)),dot(p,along));
         if(rollout<.5){
-            vec3 concrete=vec3(.34,.35,.36)*(.84+.35*fine)*groundLit;
-            vec2 pavement=vec2(dot(p,vec2(along.y,-along.x)),dot(p,along));
-            concrete+=vec3(.69,.46,.03)*(1.-smoothstep(.05,.18,abs(pavement.x)))*.6;
-            concrete+=vec3(.06)*(step(.96,fract(p.x*.16))+step(.96,fract(p.y*.16))-.5);
-            vec2 lamps=vec2(abs(pavement.x)-18.,mod(pavement.y+15.,30.)-15.);
-            concrete+=vec3(.025,.43,1.)*exp(-1.26*length(lamps))*1.5;
-            base=mix(concrete,base,smoothstep(55.,260.,length(p)));
+            float d=length(q);
+            if (d<260.) base=mix(apron(q,groundLit,dist,night),base,smoothstep(55.,260.,d));
         }
-        base*=.48+.52*smoothstep(3.,21.,length(p-vec2(-3.,4.)));
+        float fuselage=length(q*vec2(.35,.049));
+        float wing=length(vec2(q.x*.055,(q.y+abs(q.x)*.43-.7)*.25));
+        base*=.45+.55*smoothstep(.56,1.24,min(fuselage,wing));
     }
     return base;
 }
@@ -231,10 +272,11 @@ PLANE_VS = """
 varying vec3 normal, albedo, toEye;
 varying float localZ;
 uniform vec3 eye, rightV, upV, lookV, planeX, planeY, planeZ;
+uniform vec3 localOffset;
 uniform vec2 fov;
 void main(){
     mat3 orient=mat3(planeX,planeY,planeZ);
-    vec3 p=orient*gl_Vertex.xyz-eye;
+    vec3 p=orient*(gl_Vertex.xyz+localOffset)-eye;
     localZ=gl_Vertex.z;
     normal=orient*gl_Normal;
     toEye=-p;

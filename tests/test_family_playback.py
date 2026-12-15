@@ -47,6 +47,43 @@ def test_movie_segments_resume_from_disk_even_across_midnight(tmp_path, library)
     assert "clip.mp4" not in data
 
 
+def test_full_library_resumes_after_reboot_and_rotates_oldest_first(tmp_path, library):
+    clips, _, started = library
+    clips[:] = [media.Video(f"{i:064x}", tmp_path / f"clip-{i}.mp4", 1200, i, False, ())
+                for i in reversed(range(media.MAX_SLOTS))]
+    plays = [[movie.key, 0, 1] for movie in reversed(clips)]
+    # Every other film finished yesterday. Resume the last at minute 19.
+    plays[-1][1] = 1140
+    playback.private_json(tmp_path / playback.PROGRESS, {"day": DAY.isoformat(), "plays": plays})
+    assert (tmp_path / playback.PROGRESS).stat().st_size > 16384
+    for step in range(3):
+        deck = playback.FamilyVideos(tmp_path)
+        assert deck.slot(0, True, DAY + timedelta(days=1), True)["duration_seconds"] == 30
+        assert deck.update(0, True, False)
+        deck.job.status = "finished"
+        assert not deck.update(30, True, False)
+    assert started == [(clips[0].key, 1140, 30, 0), (clips[0].key, 1170, 30, 0),
+                       (clips[-1].key, 0, 30, 0)]
+
+
+def test_unchanged_album_avoids_rescanning_but_changes_are_seen(tmp_path, library, monkeypatch):
+    clips, _, _ = library
+    generation = [1]
+    lookup = Mock(wraps=media.videos)
+    monkeypatch.setattr(media, "library_stamp", lambda root, eligible: generation[0] if eligible else None)
+    monkeypatch.setattr(media, "videos", lookup)
+    deck = playback.FamilyVideos(tmp_path)
+    for tick in range(10):
+        assert deck.slot(tick, True, DAY, True)
+    assert lookup.call_count == 1
+    clips.insert(0, media.Video("b"*64, tmp_path / "new.mp4", 20, 400, False, ()))
+    generation[0] += 1
+    assert deck.slot(10, True, DAY, True)["duration_seconds"] == 20
+    assert lookup.call_count == 2
+    assert not deck.slot(10.1, True, DAY, False)
+    assert deck.candidate is None and deck.items == ()
+
+
 def test_privacy_removal_skip_and_pause_release_decoder_and_resume_actual_position(tmp_path, library):
     clips, prefs, started = library
     prefs.update(muted=False, volume=24, seconds=0)
