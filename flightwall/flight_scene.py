@@ -51,6 +51,8 @@ def _heading(scene):
         return 0.
     if scene["heading_degrees"] is not None:
         return math.radians(scene["heading_degrees"])
+    if scene.get("taxi_bearing") is not None and not scene.get("taxi_gap"):
+        return math.radians(scene["taxi_bearing"])
     if scene["phase"] == "rollout" or scene["phase"] in GROUND_TITLES:
         return 0.  # Neutral orientation, never aim a ground model toward a stand.
     # Orient the illustrative model toward the destination. The HUD continues
@@ -121,7 +123,7 @@ def _frame_target(offset, drift, meters, fov, t):
 
 def _pavement(scene, elapsed):
     """Move only the painted foreground. No extrapolated map or ground fix."""
-    if scene["phase"] not in TAXI_PHASES:
+    if scene["phase"] not in TAXI_PHASES or scene.get("taxi_gap"):
         return 0.
     speed = None if unpositioned(scene) else scene.get("groundspeed_knots")
     rate = 5. if speed is None else min(16., max(0., speed*.51444))
@@ -205,6 +207,8 @@ def _camera(scene, size, elapsed):
     plane_y = rotate(-sr, cr, 0.)
     shot, aim = None, None
     scale = max(.288, .584 / span)
+    if scene.get("taxi_replay"):
+        scale *= 1.12  # Keep the wings clear of the larger replay chart.
     if inside:
         # The glazing stays fixed in the flight deck. The eye, horizon and
         # sight line all follow the same bank, without a head-pan animation.
@@ -238,7 +242,7 @@ def _camera(scene, size, elapsed):
         if gear:
             # Leave room for the surface map, including the tail on a
             # broadside pass. Shift the entire camera, not the model.
-            shift = (.28 if grounded else .205) * scale * span
+            shift = (.38 if scene.get("taxi_replay") else .28 if grounded else .205) * scale * span
             forward = _unit(tuple(v + shift*r for v,r in zip(forward,right)))
             right = _unit(_cross(forward, (0., 1., 0.)))
     up = _unit(_cross(right, forward))
@@ -523,7 +527,13 @@ class FlightSceneRenderer:
         gl.glEnable(gl.GL_TEXTURE_2D)
         gl.glBindTexture(gl.GL_TEXTURE_2D, self.overlay)
         # Do not re-rasterize the label layer at animation frame rate.
+        points = scene.get("taxi_points") or ()
+        coverage = scene.get("taxi_coverage") or {}
         key = (scene['number'], scene['observed_at'], scene['phase'], scene['weather'],
+               scene.get("position_source"), scene.get("taxi_replay"), tuple(scene.get("taxi_replays") or ()),
+               scene.get("taxi_gap"), scene.get("taxi_bearing"), scene.get("replay_duration"),
+               len(points), points[-1]["observed_at"] if points else None,
+               int(scene.get("replay_progress",0)*40), coverage.get("hits"), coverage.get("samples"),
                scene.get("arrival_stage"), overview, scene.get("touchdown_at"),
                scene.get("ground_event_kind"), scene.get("ground_event_at"),
                int((scene['position_age_seconds'] or 0)//15), scene.get("paused"), scene.get("hold_seconds"),

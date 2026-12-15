@@ -1,6 +1,6 @@
-"""TV-only input for the illustrated flight scene. No polling or track log.
+"""TV-only input for the illustrated flight scene. No polling or disk log.
 
-Live markers stay at the last eligible FlightAware fix. Matched gate events
+Live markers stay at the last eligible FlightAware or airport fix. Matched gate events
 and forecasts can frame unmarked airport artwork without ground coverage.
 Airport METARs describe nearby surface conditions only.
 Distances are statute miles and airport coordinates are [longitude, latitude].
@@ -15,6 +15,7 @@ from .flight_alerts import provider_gate, provider_timeline, scene_aircraft, sta
 from .flight_surface import GATE_PHASES, TAXI_PHASES, _elevations
 from .household_policy import _operating_map_available
 from .operating_map import distance_miles, route_endpoints
+from .taxi_display import attach_taxi, matched_taxi, recent_fix
 from .trip_weather import CACHE_MAX_AGE, MAX_TRIP_AIRPORTS, METAR_MAX_AGE, _decode_token, _references
 
 
@@ -150,24 +151,34 @@ def flight_scene(state, now, config=None):
             return None
         if phase in GATE_PHASES:
             live = None  # Gate clocks never place an aircraft on the map.
-        if live is not None and not _operating_map_available(
-                status, flight, config, now, allow_landed=phase == "taxi_in"):
+        side = "origin" if phase in ("gate_out", "taxi_out") else "destination"
+        track = matched_taxi(state, config, phase)
+        airport_fix = recent_fix(track, phase, event, now, endpoints) if track else None
+        if airport_fix and phase in TAXI_PHASES and not _at_field(airport_fix, endpoints, flight, side):
+            airport_fix = None
+        if airport_fix and track["phase"] == "approach" and arrival_stage(
+                flight, provider, airport_fix, now, display_adsb=True) != "approach":
+            airport_fix = None
+        provider_ok = live is not None and _operating_map_available(
+            status, flight, config, now, allow_landed=phase == "taxi_in")
+        if airport_fix and (not provider_ok or stamp(airport_fix["observed_at"]) >= stamp(live["observed_at"])):
+            live = airport_fix
+        elif live is not None and not provider_ok:
             return None
         observed = stamp(live["observed_at"]) if live else None
         if phase == "airborne" and (not observed or observed < event):
             return None
-        side = "origin" if phase in ("gate_out", "taxi_out") else "destination"
         if phase in TAXI_PHASES:
             if not observed or observed < event or (now - observed).total_seconds() > FIX_SECONDS:
                 live, observed = None, None
             elif not _at_field(live, endpoints, flight, side):
                 return None
-        stage = arrival_stage(flight, provider, live, now)
+        stage = arrival_stage(flight, provider, live, now, display_adsb=live is not None and live is airport_fix)
         if phase == "taxi_in":
             if stage == "rollout" or (not observed and (now - event).total_seconds() < ILLUSTRATION_SECONDS):
                 phase, stage = "rollout", "rollout"
             else:
-                stage = None  # Leaving the rollout also ends the faster polling mode.
+                stage = None  # The display and FlightAware polling recheck their own positions.
         # The field center frames a camera only. No marker, flight telemetry
         # or weather from an older position may survive a change of phase.
         live = live or {}
@@ -199,10 +210,16 @@ def flight_scene(state, now, config=None):
                 scene[key] = gate
         if aircraft := scene_aircraft(provider.get("aircraft_type")):
             scene["aircraft_type"] = aircraft
+        if track:
+            if live is airport_fix:
+                scene["position_source"] = "ADSB.lol"
+            if phase != "gate_in" or config.get("motion_effects", True) is True:
+                attach_taxi(scene, track, state, now, endpoints)
     except (TypeError, KeyError, AttributeError, ValueError, OverflowError):
         return None
     try:
-        _weather(state, config, now, scene, from_origin)
+        if not scene.get("taxi_replay"):
+            _weather(state, config, now, scene, from_origin)
     except (TypeError, KeyError, AttributeError, ValueError, OSError, OverflowError):
         pass  # A bad weather record must not hide a valid flight fix.
     return scene

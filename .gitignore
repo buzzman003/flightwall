@@ -92,6 +92,7 @@ flightaware-usage.lock
 adsblol-usage.json
 adsblol-fast-usage.json
 adsblol-usage.lock
+taxi-coverage.json
 flight-environment.json
 national-radar.png
 national-radar-loop.png

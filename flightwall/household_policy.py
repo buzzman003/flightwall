@@ -511,7 +511,10 @@ def build_rotation(status, config, now=None, *, static_cards_open=True):
                 # Hold bounded gate, taxi and arrival views automatically.
                 # Manual stepping, pause and explicit media playback still win.
                 hold = "ground_event_kind" in scene or scene.get("arrival_stage") in ("approach", "rollout")
-                add("flight_scene", **({"arrival_hold": True} if hold else {}))
+                controls = {"arrival_hold": True} if hold else {}
+                if scene.get("taxi_replays"):
+                    controls["taxi_replays"] = scene["taxi_replays"]
+                add("flight_scene", **controls)
     if not any(entry["view"] == "home" for entry in entries):
         from .home_actions import visible_actions
 

@@ -1,4 +1,16 @@
-FLIGHT WALL 0.4.78 — GATE TO GATE AND A LASTING FAMILY ALBUM
+FLIGHT WALL 0.4.79 — TAXI TRACKS AND REPLAY
+
+Buzz in 3D can show a taxi trail on the airport map when FlightAware
+identifies the operating aircraft and ADSB.lol receives matching positions.
+The outside view is an illustration. Breaks in the line mark missing data.
+Any runway label is an estimate for family viewing only.
+
+At the arrival gate the first available taxi replay starts after five
+seconds and lasts 20 seconds. Press T during the gate view or replay to
+cycle through taxi in, taxi out and back to the gate. Missing tracks are
+skipped. The five-minute gate window still ends on time. Replays need
+the board to have been running during the flight. Restarting clears them.
+For the optional free key and local switch see docs/CLI.txt.
 
 During an operating flight, look immediately after Where’s Buzz? for Buzz
 in 3D. S → Cards lets you hide it. In S →

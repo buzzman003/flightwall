@@ -1,3 +1,20 @@
+## 0.4.79 Hybrid taxi tracking
+
+Local opt-in requires Nearby, FlightAware, a fresh operating roster, a matched
+flight, enabled detail and scene cards, and normal household access. Exclude
+demo, guests, passengers, cancellations, diversions and paused tracking. Keep
+all paid cadence and budget decisions independent from ADSB.lol observations.
+Require a matched registration and broadcast callsign before using the aircraft
+address to fetch recent history. Revalidate clock, airport, motion and phase.
+Keep only the current leg in memory. Only the private TV gets its projected
+points. Store aggregate airport counts and shared request timestamps privately.
+Use a nonredirecting HTTPS header for the optional key. The operating flight
+has priority over local traffic and both share a single rolling allowance.
+
+Replay is available only during the existing arrival gate window. Preserve
+signal gaps and distinguish the illustrated view from measured positions.
+Neither runway hints nor animations are suitable for navigation.
+
 ## 0.4.78 Gate to gate and retained media
 
 The operating animation may hold at the gate from five minutes before

@@ -1,3 +1,16 @@
+0.4.79 HYBRID TRACKS AND TAXI REPLAY
+
+Synthetic tests exercise the matched FlightAware to ADSB.lol to TV path,
+identity changes, stale clocks, compressed traces, gaps, overnight gate-in,
+T controls, both renderers, private-only projection and rolling budgets.
+An anonymous Atlanta test matched a moving Delta broadcast and accepted
+25 real surface points inside a synthetic eight-minute window. Windows
+system HTTPS handled that test after local Python certificate validation
+failed. Batocera Python verified the provider schema endpoint over TLS.
+The Atlanta video uses sample positions. A real operating flight, exact
+surface coverage, a physical TV replay and a newly issued ad hoc key still
+need field verification. This change requires no additional paid requests.
+
 0.4.78 GATE TO GATE AND RETAINED UPLOADS
 
 Simulated operating reports cover the five-minute gate windows, changed

@@ -47,6 +47,7 @@ class ReleasePrivacyTests(unittest.TestCase):
                  "trip-weather.json", "flight-environment.json", "national-radar.png", "national-radar-loop.png",
                  "dinner-options.json", "dinner-options-usage.json", "dinner-options.lock",
                  "adsblol-usage.json", "adsblol-fast-usage.json", "adsblol-usage.lock",
+                 "taxi-coverage.json", "adsblol.key",
                  "personal-travel.json", "personal-travel.lock",
                  "delta-travel-status.json", "delta-travel-lisa-status.json", "visit-activity.json",
                  "guest-ops-snapshot.json", "host-checkin.json", "hospitable.key")

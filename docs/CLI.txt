@@ -9,6 +9,29 @@ The installed wrapper supplies the installation/data directories automatically.
 For a source checkout use python -m flightwall. Global options such as --data-dir
 must appear before the command name.
 
+TAXI TRACKS AND REPLAY
+
+Start with the existing Nearby pin, FlightAware operating flight setup
+and Buzz in 3D. To enable tracking for the operating aircraft run
+
+    $FW config --set taxi_tracking_enabled true
+    $FW taxi-coverage
+
+To disable it, use the same config command with false. The optional
+free ad hoc ADSB.lol key increases the shared daily allowance. Request
+one at https://www.adsb.lol/request and verify your email within 24 hours.
+In an interactive Batocera terminal (SSH with -t), run
+
+    $FW store-secret adsblol
+
+Wait for "ADSB.lol API key (hidden):" before pasting the key and pressing
+Enter. Never put it on the command line or in a chat. One free sample
+lookup checks the response before saving adsblol.key privately. The key
+takes effect on the next eligible request. Run $FW taxi-coverage to see
+the key-present flag, local 24-hour total, limit and airport counts.
+This command makes no network requests. Counts represent received fixes
+out of valid surface checks. A blank airport list is normal at first.
+
 PERSONAL FLIGHTS
 
 Separate Gmail consent uses a Google OAuth Desktop client already saved in

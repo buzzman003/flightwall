@@ -85,6 +85,32 @@ Provider position altitude is converted from hundreds of feet to feet. Ground
 speed is in knots. These values are informational, not operational flight data.
 No real account or paid live endpoint was exercised during the included tests.
 
+OPTIONAL TAXI TRACKS AND REPLAY
+
+FlightAware provides the actual gate and runway event times. With local
+taxi tracking enabled (docs/CLI.txt), Flight Wall sends the matched aircraft
+registration and, after confirming the broadcast callsign, its ICAO address
+to ADSB.lol. The registration lookup can begin five minutes before expected
+pushback, at about 30-second intervals. Ordinary taxi checks target 10 seconds.
+Fast movement, the first two minutes of flight, a qualifying approach and
+rollout can request a fix roughly every five seconds. Provider lag, the backend
+loop, rate limits and reception can extend intervals. When available, recent
+trace samples can fill missed points during taxi. Cruise and gate-in require
+no extra community tracking calls. The normal FlightAware policy still applies.
+
+Live community fixes expire in 30 seconds. Gaps above 20 seconds, reported
+breaks and implausible jumps split the line. The TV may receive up to 100
+points per airport. Replays use only observed movement during the actual
+taxi windows and expire with the arrival gate view. Ground coverage varies,
+especially beside buildings. No gate assignment or taxi clearance is inferred.
+If no usable observations arrive, the existing illustrated scene remains
+available with eligible FlightAware fixes. Airport counts in taxi-coverage.json
+contain no aircraft IDs, times or tracks.
+
+ADSB.lol data © ADSB.lol contributors, Open Database License 1.0
+https://www.adsb.lol/docs/open-data/api
+https://opendatacommons.org/licenses/odbl/1-0/
+
 OFF-DUTY NEARBY TRAFFIC: ADSB.LOL (OPTIONAL COMMUNITY FEED)
 
 This uses https://api.adsb.lol/ without a paid FlightAware subscription. The
@@ -93,8 +119,11 @@ for more quota. Availability, access rules and coverage can change; continuous
 unlimited access is not promised. A shared request normally refreshes the near
 and surrounding areas every 210 seconds. While the Nearby card has focus, use
 Space to pause or P to hold it for roughly five-second polling. Flight Wall
-allows up to 60 extra fast requests and 480 total in a rolling 24 hours, and
-honors provider backoff. The card returns to ordinary polling when the fast
+allows up to 60 extra fast nearby requests. Taxi, replay data collection and
+nearby share 480 requests without a key or 960 with an ad hoc key per rolling
+24 hours. During a matched operating flight the last 200 remaining requests
+are reserved for the tracker. The normal Nearby allowance applies between trips.
+All requests honor provider backoff. The card returns to ordinary polling when the fast
 allowance runs out or you leave it. Roster flights retain priority for separate
 paid requests. Enabling the community feed does not enable paid lookups.
 

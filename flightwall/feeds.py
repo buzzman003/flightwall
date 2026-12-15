@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import copy
+import gzip
+import io
 import json
 import math
 import re
@@ -10,6 +12,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import zlib
 from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 from pathlib import Path
@@ -28,6 +31,7 @@ from .personal import PersonalError, PersonalStore
 from .personal_tracking import PersonalFlightTracker
 from .gate_checkpoint import GateCheckpoints
 from .presence import PresenceStore
+from .taxi_tracker import TaxiTracker
 
 
 PRICING_CHECKED = datetime(2026, 10, 31, tzinfo=timezone.utc).date()
@@ -113,10 +117,18 @@ def request_json(url, headers=None):
     class NoRedirect(urllib.request.HTTPRedirectHandler):
         def redirect_request(self, *args, **kwargs):
             return None
-    with urllib.request.build_opener(NoRedirect()).open(request, timeout=15) as response:
+    adsb = urllib.parse.urlsplit(url).netloc == "api.adsb.lol"
+    with urllib.request.build_opener(NoRedirect()).open(request, timeout=5 if adsb else 15) as response:
         if response.geturl().split(":", 1)[0] != "https":
             raise ValueError("Feed redirected outside HTTPS")
         raw = response.read(4_000_001)
+        if adsb and len(raw) <= 4_000_000 and raw.startswith(b"\x1f\x8b"):
+            # readsb traces may be gzip even without Content-Encoding.
+            try:
+                with gzip.GzipFile(fileobj=io.BytesIO(raw)) as compressed:
+                    raw = compressed.read(4_000_001)
+            except (EOFError, OSError, zlib.error):
+                raise ValueError("Invalid compressed ADS-B response") from None
         if len(raw) > 4_000_000:
             raise ValueError("Feed response is too large")
         return json.loads(raw)
@@ -142,6 +154,8 @@ NEARBY_POLL_SECONDS = 210
 NEARBY_FAST_POLL_SECONDS = 5
 NEARBY_FAST_REQUEST_LIMIT = 60
 NEARBY_REQUEST_LIMIT = 480
+ADSB_KEY_LIMIT = 960
+ADSB_TAXI_RESERVE = 200
 NEARBY_BACKOFF_MAX_SECONDS = 1800
 NEARBY_ROUTE_FAILURE_COOLDOWN_SECONDS = 900
 NEARBY_ROUTE_DIAGNOSTIC_CODES = ("attempts", "matched", "empty_response", "no_verified_match", "ambiguous",
@@ -288,6 +302,26 @@ def _nearby_route_failure_reason(error):
         error.code, "http_other")
 
 
+def _taxi_allowed(config, flight):
+    return (isinstance(flight, dict) and not flight.get("deadhead")
+            and config.get("taxi_tracking_enabled") is True
+            and config.get("demo") is False and config.get("guest_mode") is False
+            and config.get("flightaware_enabled") is True and config.get("nearby_enabled") is True
+            and all(card_enabled(view, config) for view in ("details", "buzz_board", "flight_scene")))
+
+
+def _adsb_key(value):
+    if (not isinstance(value, str) or not re.fullmatch(r"[a-zA-Z0-9._~-]{16,256}", value)
+            or value.startswith(("sk-proj-", "sk-svcacct-"))):
+        raise ValueError("Invalid ADSB.lol key. Use the ad hoc key from ADSB.lol.")
+    return value
+
+
+def _adsb_json(path, key):
+    url = "https://api.adsb.lol" + path
+    return request_json(url, {"x-api-key": key}) if key else request_json(url)
+
+
 class FlightFeeds:
     def __init__(self, data_dir, *, nearby_view_active=None):
         self.data_dir = Path(data_dir)
@@ -323,6 +357,8 @@ class FlightFeeds:
         self._operating_completed = (None, self.operating_status)
         self._operating_next = "status"
         self._operating_terminal = None
+        self._taxi_match = None
+        self._taxi = TaxiTracker(self.data_dir)
         self._gate_checkpoints = GateCheckpoints(self.data_dir, "operating")
         self._nearby_route_cache = {}
         self._last_nearby_route = -math.inf
@@ -479,6 +515,54 @@ class FlightFeeds:
         self.operating_status = result
         self._operating_completed = (flight_identity(flight, config), result)
 
+    def _match_taxi(self, config, flight, status, matched):
+        """Retain only the current matched aircraft in RAM, never in the status/checkpoint."""
+        self._taxi_match = None
+        if not _taxi_allowed(config, flight):
+            return
+        fields = {}
+        for name in ("registration", "atc_ident", "ident_icao", "ident"):
+            text = matched.get(name)
+            if not isinstance(text, str) or len(text) > 16:
+                continue
+            text = text.upper().strip()
+            if name == "registration":
+                if re.fullmatch(r"[A-Z0-9-]{2,12}", text):
+                    fields[name] = text
+            elif re.fullmatch(r"[A-Z]{3}[A-Z0-9]{1,5}", text) and any(c.isdigit() for c in text):
+                fields.setdefault("ident_icao" if name == "ident" else name, text)
+        if "registration" in fields and len(fields) >= 2:
+            self._taxi_match = (flight_identity(flight, config), status["provider_flight_id"],
+                                status["fetched_at"], fields)
+
+    def _taxi_status(self, config, flight, status):
+        match = self._taxi_match
+        if (match and _taxi_allowed(config, flight) and status.get("status") == "fresh"
+                and status.get("phase") not in {"blocked", "tracking_ended"}
+                and status.get("cancelled") is not True and status.get("diverted") is not True
+                and match[:3] == (flight_identity(flight, config), status.get("provider_flight_id"),
+                                  status.get("fetched_at"))):
+            return {**status, **match[3]}
+
+    def taxi_for_display(self, config, flight, status, now):
+        private = self._taxi_status(config, flight, status)
+        if private:
+            return self._taxi.snapshot(flight, private, now)
+
+    def _poll_taxi(self, config, flight, now, allowed):
+        if not allowed or not _taxi_allowed(config, flight):
+            self._taxi_match = None
+            self._taxi.reset()
+            return
+        status = self.operating_status_for_config(config, flight, now)
+        private = self._taxi_status(config, flight, status)
+        if private:
+            self._taxi.poll(flight, private, self.live, now, self._taxi_request)
+        elif (status.get("status") not in {"fresh", "stale"} or status.get("cancelled")
+              or status.get("diverted") or status.get("phase") in {"blocked", "tracking_ended"}):
+            self._taxi_match = None
+            self._taxi.reset()
+
     def select_operating_flight(self, snapshot, config, now):
         status = self.operating_status
         if (config.get("flightaware_household_gate_tracking_enabled") is True
@@ -606,12 +690,60 @@ class FlightFeeds:
         return ("ready" if accepted and timedelta(0) <= now - checked <= timedelta(seconds=NEARBY_MAX_AGE_SECONDS)
                 else "stale")
 
+    def _read_adsb_key(self):
+        try:
+            with (self.data_dir / "adsblol.key").open(encoding="ascii") as stream:
+                return _adsb_key(stream.read(258).strip())
+        except FileNotFoundError:
+            return None
+
+    def adsb_usage(self, now):
+        with self._nearby_usage_storage._locked():
+            usage = self._read_nearby_usage(now)
+            keyed = bool(self._read_adsb_key())
+            return {"key_present": keyed, "requests_last_24h": len(usage["requested_at"]),
+                    "limit": ADSB_KEY_LIMIT if keyed else NEARBY_REQUEST_LIMIT,
+                    "retry_until": usage["retry_until"]}
+
+    def test_adsb_key(self, candidate):
+        """One free lookup without any household coordinates or flight details."""
+        candidate = _adsb_key(candidate)
+        try:
+            data = self._taxi_request("/v2/reg/N123AB", candidate=candidate)
+            if isinstance(data, dict) and isinstance(data.get("ac"), list):
+                return
+        except urllib.error.HTTPError as exc:
+            if exc.code in {401, 403}:
+                raise ValueError("ADSB.lol rejected the key. Nothing saved.") from None
+        except (OSError, ValueError, TypeError, RecursionError, OverflowError):
+            pass
+        raise ValueError("No valid ADSB.lol response. Check taxi-coverage for a retry time and try again. Nothing saved.")
+
+    def _taxi_request(self, path, *, candidate=None):
+        if not re.fullmatch(r"/(?:v2/reg/[A-Z0-9-]{2,12}|1/trace/recent/[a-f0-9]{6})", path):
+            raise ValueError("Unsupported surface lookup")
+        key = self._read_adsb_key() if candidate is None else candidate
+        wait = self._reserve_nearby_request(utcnow(), tracking=True, keyed=bool(key))
+        if candidate and 0 < wait <= NEARBY_FAST_POLL_SECONDS:
+            # A concurrent Nearby refresh should not make someone retype a secret.
+            time.sleep(wait)
+            wait = self._reserve_nearby_request(utcnow(), tracking=True, keyed=True)
+        if wait:
+            raise OSError("ADSB.lol allowance or cadence reached")
+        try:
+            return _adsb_json(path, key)
+        except urllib.error.HTTPError as exc:
+            if exc.code == 429 or (exc.code in {401, 403} and candidate is None):
+                now = utcnow()
+                self._save_nearby_retry(now, max(NEARBY_BACKOFF_MAX_SECONDS, _nearby_retry_seconds(exc, now)))
+            raise
+
     def _read_nearby_usage(self, now):
         """Private request timestamps only; no home pin or aircraft history."""
         try:
             with self._nearby_usage_path.open(encoding="utf-8") as stream:
-                raw = stream.read(32769)
-            usage = json.loads(raw) if len(raw) <= 32768 else None
+                raw = stream.read(65537)
+            usage = json.loads(raw) if len(raw) <= 65536 else None
         except FileNotFoundError:
             return {"schema_version": 1, "requested_at": [], "retry_until": None}
         if (not isinstance(usage, dict) or set(usage) != {"schema_version", "requested_at", "retry_until"}
@@ -620,7 +752,7 @@ class FlightFeeds:
         retry = usage["retry_until"]
         if retry is not None and parse_time(retry) > now + timedelta(days=7):
             raise ValueError("Nearby retry clock is invalid")
-        usage["requested_at"] = self._nearby_usage_stamps(usage["requested_at"], now, NEARBY_REQUEST_LIMIT)
+        usage["requested_at"] = self._nearby_usage_stamps(usage["requested_at"], now, ADSB_KEY_LIMIT)
         return usage
 
     @staticmethod
@@ -643,7 +775,7 @@ class FlightFeeds:
         except (OSError, ValueError, TypeError, AttributeError, OverflowError, RecursionError):
             return None  # A damaged fast allowance still permits the ordinary cadence.
 
-    def _reserve_nearby_request(self, now, *, fast=False):
+    def _reserve_nearby_request(self, now, *, fast=False, tracking=False, keyed=False, priority=False):
         """A restart/config change cannot reset cadence or the daily allowance."""
         with self._nearby_usage_storage._locked():
             usage = self._read_nearby_usage(now)
@@ -651,12 +783,19 @@ class FlightFeeds:
             if usage["retry_until"] is not None:
                 waits.append((parse_time(usage["retry_until"]) - now).total_seconds())
             stamps = usage["requested_at"]
-            if len(stamps) >= NEARBY_REQUEST_LIMIT:
-                waits.append((parse_time(stamps[0]) + timedelta(days=1) - now).total_seconds())
+            limit = ADSB_KEY_LIMIT if keyed else NEARBY_REQUEST_LIMIT
+            if priority and not tracking:
+                limit -= ADSB_TAXI_RESERVE
+            if len(stamps) >= limit:
+                # A key can be removed or added without resetting request history.
+                waits.append((parse_time(stamps[-limit]) + timedelta(days=1) - now).total_seconds())
             if max(waits) > 0:
                 return max(waits)
             elapsed = (now - parse_time(stamps[-1])).total_seconds() if stamps else math.inf
-            if elapsed < NEARBY_POLL_SECONDS:
+            if tracking:
+                if elapsed < NEARBY_FAST_POLL_SECONDS:
+                    return NEARBY_FAST_POLL_SECONDS - elapsed
+            elif elapsed < NEARBY_POLL_SECONDS:
                 fast_stamps = self._read_nearby_fast_usage(now) if fast else None
                 if fast_stamps is None:
                     return NEARBY_POLL_SECONDS - elapsed
@@ -801,6 +940,7 @@ class FlightFeeds:
         # paid-request budget. Public requests never replace its live position.
         # Ground fixes after touchdown are only for the operating flight's
         # rollout and taxi views. Passenger tracking keeps its gate-status policy.
+        self._poll_taxi(config, selected, utcnow(), arrival_allowed is True and not paused)
         self.personal_tracking.share_operating(config, selected, self.operating_status,
                                                None if self.operating_status.get("phase") == "landed" else self.live)
         if not paused:
@@ -809,7 +949,7 @@ class FlightFeeds:
         if not self._nearby_lock.acquire(blocking=False):
             return
         try:
-            self._poll_nearby(config, now, on_duty=on_duty, nearby_visible=nearby_visible, nearby_fast=nearby_fast)
+            self._poll_nearby(config, utcnow(), on_duty=on_duty, nearby_visible=nearby_visible, nearby_fast=nearby_fast)
         finally:
             self._nearby_lock.release()
 
@@ -853,9 +993,14 @@ class FlightFeeds:
                 self._poll_nearby_routes(config, utcnow(), visible=True)
             return
         try:
-            wait = self._reserve_nearby_request(now, fast=fast)
+            key = self._read_adsb_key()
+            priority = (config.get("taxi_tracking_enabled") is True and self._taxi_match is not None
+                        and self.operating_status.get("phase") != "at_gate")
+            wait = self._reserve_nearby_request(now, fast=fast, keyed=bool(key), priority=priority)
             if wait > 0:
-                self._nearby_wait = (fast, tick + wait)
+                # Re-evaluate a newly installed key or completed flight without
+                # making a network request while the shared ledger is blocked.
+                self._nearby_wait = (fast, tick + min(wait, NEARBY_POLL_SECONDS))
                 return
             self._nearby_wait = (fast, -math.inf)
             self._last_nearby = tick
@@ -863,7 +1008,7 @@ class FlightFeeds:
             # One circle supplies both areas without an extra metered request.
             request_radius_nm = max(request_radius_nm, math.ceil(NEARBY_OUTER_RADIUS_MILES *
                                                                 METRES_PER_MILE / METRES_PER_NAUTICAL_MILE))
-            data = request_json(f"https://api.adsb.lol/v2/point/{lat}/{lon}/{request_radius_nm}")
+            data = _adsb_json(f"/v2/point/{lat}/{lon}/{request_radius_nm}", key)
             checked = utcnow()
             snapshot_time = _nearby_snapshot_time(data, checked)
             rows = _nearby_aircraft(data, lat, lon, max(radius_miles, NEARBY_OUTER_RADIUS_MILES), checked)
@@ -1134,6 +1279,7 @@ class FlightFeeds:
                     self._set_operating_status(config, selected, {"status": outcome, "source": FLIGHT_SOURCE})
                 return
             status = normalize_operating_status(matched, selected, now, previous=self.operating_status)
+            self._match_taxi(config, selected, status, matched)
             if follow_gate:
                 self._gate_checkpoints.save(selected, config.get("airline"), status, now)
             previous_id = self._live_id

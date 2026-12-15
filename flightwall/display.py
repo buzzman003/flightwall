@@ -37,6 +37,7 @@ from .echo_timers import EchoTimers
 from .echo_alerts import EchoAlerts
 from .echo_shopping import EchoShopping
 from .camera_highlights import CameraHighlights, THUMB_BOX, VIDEO_BOX, VIEW as CAMERA_HIGHLIGHTS
+from .taxi_display import TaxiReplay, taxi_enabled
 from .tv_options import GROUPS, draw_options, next_value
 
 
@@ -88,6 +89,9 @@ def fresh_household_status(status, config, now=None, *, backend_available=True):
         result["nearby_status"] = "stale" if status.get("nearby_status") in {"ready", "stale"} else "unavailable"
     from .flight_alerts import fresh_status
     result["operating_status"] = fresh_status(status.get("operating_status"), now, backend_available=backend_available)
+    if (not backend_available or not taxi_enabled(config) or (status.get("snapshot") or {}).get("demo") is not False
+            or result["operating_status"].get("status") != "fresh"):
+        result.pop("operating_taxi", None)
     if not backend_available:
         weather = status.get("weather")
         if isinstance(weather, dict):
@@ -180,6 +184,7 @@ def entry_render_state(status, config, entry, now=None):
              "operating_status": status.get("operating_status", {}),
              "operating_flight": status.get("operating_flight"),
              "operating_live": status.get("operating_live"),
+             "operating_taxi": status.get("operating_taxi") if view == "flight_scene" else None,
              "backend_available": status.get("backend_available", True),
              "trip_weather": status.get("trip_weather", {}),
              "national_radar": status.get("national_radar", {}),
@@ -1348,6 +1353,7 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
     ticker_started_at = last_fetch
     ticker_names = tuple(shopping_ticker_names(initial_status))
     camera_card_active = False
+    taxi_replay = TaxiReplay()
     wake_window = None
 
     def save_setting(name, value):
@@ -1379,6 +1385,7 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
     try:
         while running:
             camera_actions = []
+            taxi_requested = False
             wake_requested = False
             for event in pygame.event.get():
                 if event.type == pygame.QUIT:
@@ -1433,6 +1440,8 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
                         help_open = not help_open
                     elif event.key == pygame.K_w and not (settings_open or help_open):
                         wake_requested = True
+                    elif event.key == pygame.K_t and cursor.key == "flight_scene" and not (settings_open or help_open):
+                        taxi_requested = True
                     elif event.key == pygame.K_SPACE:
                         automatic = not automatic
                         cursor.started_at = time.monotonic()
@@ -1573,6 +1582,8 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
             animations_allowed = (config.get("motion_effects", True) is True
                                   and not (settings_open or help_open or sleeping or error
                                            or config.get("guest_mode") is True or not backend_available))
+            taxi_replay.update(state, entry, now, requested=taxi_requested,
+                               visible=animations_allowed, automatic=automatic and now >= cursor.hold_until)
             weather_motion = animations_allowed and state["view"] in WEATHER_MOTION_VIEWS
             if weather_motion:
                 state["weather_motion_tick"] = int(now * 8)
@@ -1625,7 +1636,7 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
                         "S SETTINGS / L LED EFFECT ON-OFF", "G HIDE MESSAGES & PRIVATE CARDS",
                         "R REFRESH CALENDAR / ESC EXIT", "GAMEPAD: D-PAD/STICK BACK/NEXT",
                         "A NEXT / B SETTINGS / SELECT EXIT", "CAMERA / V ONE / A FROM HERE / B LIST",
-                        "W WAKE FOR THIS SLEEP WINDOW",
+                        "W WAKE THIS NIGHT / T TAXI REPLAY",
                     )):
                         _text(draw, (52, 66 + 20 * i), line, WHITE if i < 6 else MUTED)
             if error:

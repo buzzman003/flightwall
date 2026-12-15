@@ -270,6 +270,13 @@ class Runtime:
         status["operating_status"] = operating_status
         status["operating_flight"] = operating
         status["operating_live"] = copy.deepcopy(operating_live)
+        tv_config["taxi_tracking_enabled"] = config.get("taxi_tracking_enabled") is True
+        if (tv_config["taxi_tracking_enabled"] and snapshot.get("demo") is False
+                and calendar_fresh(snapshot.get("last_sync"), now, config.get("kids_stale_minutes", 30),
+                                   failed=bool(snapshot.get("error")))):
+            taxi = self.feeds.taxi_for_display(config, operating, operating_status, now)
+            if taxi:
+                status["operating_taxi"] = taxi
         status["recent_vps_arrival"] = recent_arrival
         household = self.household.status(now=now)
         status.update(presence=self.presence.snapshot(now), kids=household.get("kids", {}))
@@ -523,6 +530,8 @@ class Runtime:
     def status(self, now=None):
         """Maintenance/MCP never receives Lisa's private cards or mailbox data."""
         status = self.display_status(now)
+        status.pop("operating_taxi", None)
+        status["config"].pop("taxi_tracking_enabled", None)
         status.pop("photo_focus", None)
         if status.get("operating_status", {}).get("phase") == "landed":
             status["operating_live"] = None  # Rollout positions belong only to the family display.

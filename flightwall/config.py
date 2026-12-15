@@ -27,6 +27,7 @@ DEFAULTS = {
     "show_deadheads": True, "takeover_hours": 18,
     "sleep_start": "23:00", "sleep_end": "06:00", "sleep_enabled": False,
     "nearby_enabled": False, "home_latitude": None, "home_longitude": None,
+    "taxi_tracking_enabled": False,
     "nearby_radius_nm": 50, "nearby_radius_miles": None, "nearby_detailed_map": True, "flightaware_enabled": False,
     "weather_enabled": False, "weather_latitude": None, "weather_longitude": None,
     "trip_weather_enabled": False, "national_radar_enabled": False, "airport_alerts_enabled": False,

@@ -322,10 +322,59 @@ def _duration(start, end):
     return f"{minutes // 60}H {minutes % 60:02d}M"
 
 
-def _flight_scene_board(draw, state, now, scene):
+def _taxi_replay_board(draw, scene, image):
+    """Pixel-exact track for machines on the software renderer."""
+    from .flight_surface import field_side, _airport_clock
+    from .taxi_chart import segments, replay_clock, project
+    from .operating_map import _runways
+    side = field_side(scene)
+    field = scene[side]
+    centre = scene[side+"_lonlat"]
+    _text(draw, (256, 111), "REPLAY   " + replay_clock(scene), CYAN, align="center")
+    _text(draw, (15, 140), "LAST FIX AT " + field, MUTED)
+    _text(draw, (15, 154), _airport_clock(scene.get("observed_at"), field), WHITE, 2, max_width=176)
+    knots = scene.get("groundspeed_knots")
+    speed = f"{knots:.0f} KT" if knots is not None else "-- KT"
+    _text(draw, (15, 180), "SIGNAL GAP" if scene.get("taxi_gap") else speed, AMBER, 2)
+    _text(draw, (15, 211), "ADSB.LOL / TAXI REPLAY", MUTED)
+    paths = segments(scene.get("taxi_points", ()), centre)
+    if not paths or image is None:
+        return
+    points = [fix.xy for group in paths for fix in group]
+    if scene.get("taxi_bounds"):
+        west, south, east, north = scene["taxi_bounds"]
+        points.extend((project(west,south,centre), project(east,north,centre)))
+    xx, yy = zip(*points)
+    cx, cy = (min(xx)+max(xx))/2, (min(yy)+max(yy))/2
+    scale = min(275/max(800,max(xx)-min(xx)), 66/max(230,max(yy)-min(yy)))
+    def at(p):
+        return round(146+(p[0]-cx)*scale), round(39+(p[1]-cy)*scale)
+    # Clip the runway lines to this map without smoothing the LED pixels.
+    chart = Image.new("RGB",(293,79),PANEL)
+    pen = ImageDraw.Draw(chart)
+    for a, b, _ in _runways().get(field, ()):
+        pen.line([at(project(*p,centre)) for p in (a,b)], fill=LINE, width=2)
+    for path in paths:
+        coords = [at(fix.xy) for fix in path]
+        if len(coords) > 1:
+            pen.line(coords, fill=CYAN, width=2)
+        pen.point(coords, fill=WHITE)
+    x, y = coords[-1]
+    pen.ellipse((x-3,y-3,x+3,y+3), fill=AMBER, outline=PANEL)
+    image.paste(chart,(203,127))
+    draw.rectangle((203,207,495,208), fill=LINE)
+    end = 203+round(292*max(0.,min(1.,scene.get("replay_progress",0.))))
+    draw.rectangle((203,207,end,208), fill=CYAN)
+
+
+def _flight_scene_board(draw, state, now, scene, image=None):
     """A useful flight instrument strip on software-only and older displays."""
     from .flight_surface import GROUND_TITLES, field_side, ground_event, touchdown_clock, unpositioned
-    _header(draw, state, now, "BUZZ / FLIGHT TRACK", page_scale=2)
+    from .taxi_chart import replay_hint
+    replay = bool(scene.get("taxi_replay"))
+    _header(draw, state, now, "BUZZ / TAXI REPLAY" if replay else "BUZZ / FLIGHT TRACK", page_scale=2)
+    if replay_hint(scene):
+        _text(draw, (497, 211), "T / " + replay_hint(scene), CYAN, align="right")
     _text(draw, (497, 40), scene["number"], AMBER, 2, align="right", max_width=180)
     _text(draw, (15, 73), scene["origin"], WHITE, 6)
     _text(draw, (497, 73), scene["destination"], WHITE, 6, align="right")
@@ -341,6 +390,9 @@ def _flight_scene_board(draw, state, now, scene):
         subtitle = f"{scene['remaining_miles']:,.0f} MI TO {scene['destination']}"
     _text(draw, (256, 71), phase, CYAN, 2, align="center")
     _arrow(draw, 170, 99, 172)
+    if replay:
+        _taxi_replay_board(draw, scene, image)
+        return
     _text(draw, (256, 111), subtitle, MUTED, align="center")
     if unpositioned(scene):
         side = field_side(scene)
@@ -350,15 +402,17 @@ def _flight_scene_board(draw, state, now, scene):
         _text(draw, (256, 184), "NO GROUND POSITION", MUTED, 2, align="center")
         _text(draw, (15, 211), "FLIGHTAWARE / LANDING EVENT" if rollout else "ILLUSTRATED VIEW", MUTED)
         return
+    adsb = scene.get("position_source") == "ADSB.lol"
     for index, (label, key, unit) in enumerate((("ALTITUDE", "altitude_feet", "FT"),
                                                ("GROUND SPEED", "groundspeed_knots", "KT"),
-                                               ("HEADING", "heading_degrees", "DEG"))):
+                                               ("TRACK" if adsb else "HEADING", "heading_degrees", "DEG"))):
         x = 15 + 163 * index
         value = scene[key]
         draw.rectangle((x, 137, x + 156, 197), fill=PANEL, outline=LINE)
         _text(draw, (x + 10, 148), label, MUTED)
         _text(draw, (x + 10, 167), f"{value:,.0f} {unit}" if value is not None else "--", WHITE, 2)
-    _text(draw, (15, 211), f"FLIGHTAWARE / POSITION {int(scene['position_age_seconds'])}S AGO", MUTED)
+    source = "ADSB.LOL" if adsb else "FLIGHTAWARE"
+    _text(draw, (15, 211), f"{source} / POSITION {int(scene['position_age_seconds'])}S AGO", MUTED)
 
 
 def _details(draw, state, config, now, flight, flights, tz):
@@ -1988,7 +2042,7 @@ def render_frame(state, config, size=BASE_SIZE):
         # including during a paused or manually held slot.
         scene = flight_scene(state, now, config)
         if scene:
-            _flight_scene_board(draw, state, now, scene)
+            _flight_scene_board(draw, state, now, scene, image)
             if state.get("defer_display_overlays") and "scene_elapsed" in state:
                 scene.update(paused=state.get("rotation_paused", False),
                              hold_seconds=state.get("rotation_hold_seconds", 0))

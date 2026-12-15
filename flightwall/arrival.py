@@ -59,15 +59,20 @@ def _number(value, low, high):
     return type(value) in (int, float) and low <= value <= high
 
 
-def arrival_stage(flight, provider, live, now):
-    """Classify fixes using the exact leg and destination field elevation."""
+def arrival_stage(flight, provider, live, now, *, display_adsb=False):
+    """Classify fixes using the exact leg and destination field elevation.
+
+    Only the TV may substitute a verified airport fix. Keep provider polling
+    and any spending decisions tied to the provider's own telemetry.
+    """
     if (not isinstance(now, datetime) or now.utcoffset() is None
             or not all(isinstance(row, dict) for row in (flight, provider, live))
             or not isinstance(flight.get("id"), str) or not flight["id"]
             or any(flight.get(k) for k in ("deadhead", "standby", "commute_role", "traveler", "cancelled", "status"))
             or not isinstance(provider.get("provider_flight_id"), str) or not provider["provider_flight_id"]
             or provider["provider_flight_id"] != live.get("provider_flight_id")
-            or live.get("source") not in ("FlightAware", "FlightAware AeroAPI")
+            or (live.get("source") not in ("FlightAware", "FlightAware AeroAPI")
+                and not (display_adsb and live.get("source") == "ADSB.lol"))
             or flight["id"] != live.get("flight_id") or flight["id"] != provider.get("flight_id")
             or any(provider.get(k) != flight.get(k) for k in ("number", "origin", "destination"))
             or provider.get("phase") not in ("airborne", "landed")):

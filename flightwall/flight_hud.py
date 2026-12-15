@@ -6,9 +6,10 @@ from PIL import Image, ImageDraw, ImageFont, ImageOps
 
 from .flight_cockpit import cruise_disk
 from .flight_place_images import picture
-from .flight_surface import (GROUND_TITLES, TAXI_PHASES, field_height, field_side, ground_event,
+from .flight_surface import (GROUND_TITLES, TAXI_PHASES, _airport_clock, field_height, field_side, ground_event,
                              nearest_field, surface_map, touchdown_clock, unpositioned)
 from .operating_map import _runways, distance_miles
+from .taxi_chart import replay_clock, replay_hint
 
 ICE = (228, 245, 255)
 AQUA = (112, 245, 232)
@@ -167,6 +168,34 @@ def _journey(draw, scene, right, y, u, text):
         text(x,y+u(23),label,14,color,"mm")
 
 
+def _replay_panel(draw, scene, right, bottom, u, text):
+    """Elapsed recording time, not time remaining to reach a gate."""
+    left, top = right-u(548), bottom-u(105)
+    draw.rounded_rectangle((left,top,right,bottom), u(13), fill=(4,19,32,243))
+    label = "DEPARTURE REPLAY" if scene["phase"] == "taxi_out" else "ARRIVAL REPLAY"
+    for x in (left+u(18), left+u(29)):
+        draw.polygon([(x,top+u(16)),(x+u(10),top+u(24)),(x,top+u(32))], fill=GOLD)
+    text(left+u(52),top+u(25),label,19,GOLD,bold=True)
+    text(right-u(17),top+u(25),replay_clock(scene),20,ICE,"rm")
+    x1, x2, y = left+u(21), right-u(21), top+u(50)
+    x = x1+round((x2-x1)*max(0., min(1., scene.get("replay_progress", 0.))))
+    draw.line((x1,y,x2,y),fill=(60,96,116),width=max(1,u(4)))
+    draw.line((x1,y,x,y),fill=AQUA,width=max(1,u(4)))
+    draw.ellipse((x-u(6),y-u(6),x+u(6),y+u(6)),fill=GOLD)
+    coverage = scene.get("taxi_coverage") or {}
+    samples, hits = coverage.get("samples"), coverage.get("hits")
+    if scene.get("taxi_gap"):
+        info = "SIGNAL GAP    /    LAST POSITION"
+    elif scene.get("preview"):
+        info = "SAMPLE    /    SIMULATED POSITIONS"
+    elif samples and hits is not None:
+        info = f"ADSB.lol    /    {hits} OF {samples} CHECKS WITH A FIX"
+    else:
+        info = "ADSB.lol    /    GROUND POSITIONS"
+    text(left+u(18),top+u(79),info,15,ICE)
+    text(right-u(18),top+u(79),"T    /    "+replay_hint(scene),15,AQUA,"rm")
+
+
 def hud(scene, size, inside, night, *, shot=None):
     # Cache the texture for the duration of the shot, not each frame.
     w = min(3840, max(960, size[0]))
@@ -174,16 +203,19 @@ def hud(scene, size, inside, night, *, shot=None):
     s = min(w/1440., h/640.)
     def u(v):
         return round(s*v)
-    if inside:
-        from .flight_cockpit import cockpit
-        base = cockpit((w,h), night).copy()
-    else:
-        base = Image.new("RGBA",(w,h))
     scrim = Image.new("RGBA",(1,h))
     for y in range(h):
         v = max(0., 1.-y/max(1,u(195)), min(1., (u(130)-(h-1-y))/max(1,u(62))))
         scrim.putpixel((0,y),(3,11,24,int(221*v**1.14)))
-    base.alpha_composite(scrim.resize((w,h)))
+    # Every column in the scrim is identical. Avoid the expensive full-HD
+    # RGBA resample and composite each time a replay receives a new fix.
+    veil = scrim.resize((w,h), Image.Resampling.NEAREST)
+    if inside:
+        from .flight_cockpit import cockpit
+        base = cockpit((w,h), night).copy()
+        base.alpha_composite(veil)
+    else:
+        base = veil
     d = ImageDraw.Draw(base)
     def text(x, y, value, px, color=ICE, anchor="lm", bold=False):
         stroke = int(bold and px*s >= 22)
@@ -193,11 +225,15 @@ def hud(scene, size, inside, night, *, shot=None):
     d.rounded_rectangle((left,u(27),left+u(5),u(90)),u(2),fill=AQUA)
     rollout = scene["phase"] == "rollout"
     surface = scene["phase"] in GROUND_TITLES
+    replay = bool(scene.get("taxi_replay"))
+    adsb = scene.get("position_source") == "ADSB.lol"
     overview = unpositioned(scene)
     arriving = scene.get("arrival_stage") == "approach"
     title = "TOUCHDOWN REPORTED" if rollout else "APPROACH" if arriving else "FLIGHT VIEW"
     if surface:
         title = GROUND_TITLES[scene["phase"]]
+    if replay:
+        title += "   /   REPLAY"
     text(left+u(20),u(35),"BUZZ   /   "+title,16,AQUA,bold=True)
     text(left+u(20),u(74),scene['origin'],38,bold=True)
     text(left+u(144),u(74),scene['destination'],38,bold=True)
@@ -213,15 +249,24 @@ def hud(scene, size, inside, night, *, shot=None):
     text(right,u(35),note,17,GOLD,anchor="rm",bold=True)
     view = {"airport": "AIRPORT VIEW", "spotter": "FROM THE GROUND",
             "landmark": "LANDMARK"}.get(shot, "RIGHT SEAT" if inside else "EXTERIOR")
-    if overview:
+    if replay:
+        caption = "SAMPLE TRACK" if scene.get("preview") else "ADSB.lol   /   RECORDED POSITIONS"
+    elif overview:
         caption = "NO GROUND POSITION"
     elif scene.get("preview"):
         caption = view+"   /   SIMULATED"
     else:
         age = int(scene["position_age_seconds"])
         freshness = "JUST NOW" if age<15 else (f"{age//15*15}s+" if age < 60 else f"{age//60} MIN AGO")
-        caption = ("GROUND" if rollout else view)+"   /   FIX "+freshness
+        caption = ("ADSB.lol" if adsb else "GROUND" if rollout else view)+"   /   FIX "+freshness
+    if not replay and not adsb and scene.get("taxi_points") and not scene.get("preview"):
+        caption += "   /   ADSB.lol TRACK"
+    if "ADSB.lol" in caption:
+        caption += "   /   ODbL 1.0"
     text(right,u(65),caption,16,ICE,"rm")
+    if not replay and replay_hint(scene):
+        d.rounded_rectangle((right-u(169),u(87),right,u(120)),u(8),fill=INK)
+        text(right-u(84),u(103),"T   /   "+replay_hint(scene),16,AQUA,"mm")
     if scene.get("paused") or scene.get("hold_seconds"):
         flag = "PAUSED" if scene.get("paused") else "DELAY  %d s" % scene["hold_seconds"]
         pos = u(53) + int(h*scene.get("top_reserved_fraction", 0))
@@ -235,7 +280,9 @@ def hud(scene, size, inside, night, *, shot=None):
     local = grounded or arriving or (distance_miles(here,scene[near+"_lonlat"]) < 19
              and height is not None and height <= 5000)
     detail = None
-    if local:
+    if replay:
+        detail = surface_map(scene,near,u(548),u(344))
+    elif local:
         detail = surface_map(scene,near,u(450 if grounded else 358),u(286 if grounded else 218))
     if detail:
         base.alpha_composite(detail,(right-detail.width,h-u(110)-detail.height))
@@ -248,7 +295,9 @@ def hud(scene, size, inside, night, *, shot=None):
         text(right,h-u(105),"© OpenStreetMap contributors",13,ICE,"rm")
     # Geographical caption with a little drawn silhouette and range.
     place = None if grounded or arriving else _place(here)
-    if surface:
+    if replay:
+        _replay_panel(d, scene, right, h-u(466), u, text)
+    elif surface:
         _journey(d, scene, right, h-u(448), u, text)
     elif shot == "airport":
         y = h-u(152)
@@ -290,9 +339,12 @@ def hud(scene, size, inside, night, *, shot=None):
         text(x+u(38),y-u(13),name,23,ICE,bold=True)
         text(x+u(38),y+u(14),_range(scene, place),14,AQUA)
     fields = [("ALTITUDE", "altitude_feet", " FT"),("GROUND SPEED","groundspeed_knots"," KT"),
-              ("HEADING","heading_degrees","°"),("TO "+scene['destination'],"remaining_miles"," MI")]
+              ("TRACK" if adsb else "HEADING","heading_degrees","°"),("TO "+scene['destination'],"remaining_miles"," MI")]
     metrics = []
-    if rollout:
+    if replay:
+        metrics.append(("LAST FIX AT "+scene[near], _airport_clock(scene.get("observed_at"), scene[near])))
+        fields = fields[1:3]
+    elif rollout:
         metrics.append(("LANDED AT "+scene["destination"], touchdown_clock(scene)))
         fields = [] if overview else fields[1:3]
     elif surface:

@@ -63,6 +63,7 @@ def _source_files(source: Path, private_key: Path | None = None):
                        "consents.json", "setup-consents.json", "setup-complete.json",
                        "openai-usage.json", "flightaware-usage.json", "flight-environment.json",
                        "adsblol-usage.json", "adsblol-fast-usage.json", "adsblol-usage.lock",
+                       "taxi-coverage.json",
                        "personal-travel.json", "personal-travel.lock",
                        "delta-travel-status.json", "delta-travel-lisa-status.json",
                        "national-radar.png", "national-radar-loop.png", "trip-weather.json",

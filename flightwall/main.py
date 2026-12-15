@@ -81,8 +81,9 @@ def parser():
     shopping_mail = commands.add_parser("shopping-email", help="Bind Lisa's private shopping-list email recipient")
     shopping_mail.add_argument("--recipient", required=True)
     secret = commands.add_parser("store-secret", help="Store your own optional API credential privately")
-    secret.add_argument("name", choices=["flightaware", "openai", "hospitable"])
+    secret.add_argument("name", choices=["flightaware", "openai", "hospitable", "adsblol"])
     secret.add_argument("--file", type=Path)
+    commands.add_parser("taxi-coverage", help="Read aggregate airport coverage and the shared ADSB.lol allowance")
     remote = commands.add_parser("remote-info", help="Show connection URL and private token file path")
     remote.add_argument("--show-token", action="store_true", help="Explicitly print the private control token locally")
     setup = commands.add_parser("setup-info", help="Show the setup URL and local owner-token file path")
@@ -370,11 +371,28 @@ def main(argv=None):
                 return config.get("demo") is False and config.get("personal_enabled") is True
             mail = RecipeMail(store.data_dir, PersonalStore(store.data_dir, store.get)._locked, enabled=enabled)
             emit(mail.status())
+        elif command == "taxi-coverage":
+            from .feeds import FlightFeeds, utcnow
+            from .taxi_tracker import read_coverage
+            emit({"enabled": store.get().get("taxi_tracking_enabled") is True,
+                  "adsblol": FlightFeeds(store.data_dir).adsb_usage(utcnow()),
+                  "airports": read_coverage(store.data_dir)})
         elif command == "store-secret":
             label = {"openai": "OpenAI API key", "flightaware": "FlightAware AeroAPI key",
+                     "adsblol": "ADSB.lol API key",
                      "hospitable": "Hospitable read-only API token"}[args.name]
             prompt = f"{label} (hidden): "
-            key = args.file.read_text().strip() if args.file else getpass.getpass(prompt).strip()
+            if args.name == "adsblol":
+                import warnings
+                from .feeds import FlightFeeds
+                if not sys.stdin.isatty() or args.file:
+                    raise ValueError("Use store-secret adsblol in an interactive terminal with hidden input.")
+                with warnings.catch_warnings():
+                    warnings.simplefilter("error", getpass.GetPassWarning)
+                    key = getpass.getpass(prompt).strip()
+                FlightFeeds(store.data_dir).test_adsb_key(key)
+            else:
+                key = args.file.read_text().strip() if args.file else getpass.getpass(prompt).strip()
             if not key or len(key) > 4096 or any(c.isspace() for c in key):
                 raise ValueError("The API key is empty or invalid")
             if args.name == "openai" and not re.fullmatch(r"sk-[A-Za-z0-9_-]{20,250}", key):
@@ -384,6 +402,7 @@ def main(argv=None):
             next_step = {
                 "openai": "Optional: enable OpenAI locally in setup. API usage is billed through your own OpenAI API account.",
                 "flightaware": "Set your airline code and flightaware_enabled locally; API billing is through your FlightAware account.",
+                "adsblol": "ADSB.lol responded. Nearby and taxi share 960 requests per rolling day. Run taxi-coverage to check usage.",
                 "hospitable": "Enable guest_ops_enabled locally to refresh four days of arrival and departure counts.",
             }[args.name]
             emit({"stored": True, "path": str(path), "next_step": next_step})
