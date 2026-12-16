@@ -47,7 +47,7 @@ def main():
         return (any(part.casefold() in private_dirs for part in path.parts)
                 or path.name.casefold().lstrip(".").startswith(("shopping-complete-", "shopping-result-", "shopping-claim-",
                                                                "shopping-ready.json", "shopping-purchases.json",
-                                                               "grocery-checks.json", "grocery-store.json",
+                                                               "grocery-checks.json", "grocery-store.json", "pantry-pick.json",
                                                                "recipe-add-", "recipe-claim-", "recipe-result-",
                                                                "recipe-shopping.json", "family-planner.json", "dinner-recent.json",
                                                                "family-pantry.json", "photo-rotation-cache.json",

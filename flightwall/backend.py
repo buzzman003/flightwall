@@ -1007,15 +1007,19 @@ class Runtime:
 
     def _run_dinner_options(self):
         # Slow optional generation cannot block calendars, Alexa or rendering.
+        next_meals = 0
         while not self.stop_event.is_set():
             try:
                 if self.config.get().get("dinner_options_enabled") is True:
-                    kids = self.household.status().get("kids", {})
-                    self.dinner_options.poll(kids, datetime.now(timezone.utc))
-                    self.dinner_options.poll_picture(kids, datetime.now(timezone.utc))
+                    if time.monotonic() >= next_meals:
+                        kids = self.household.status().get("kids", {})
+                        self.dinner_options.poll(kids, datetime.now(timezone.utc))
+                        self.dinner_options.poll_picture(kids, datetime.now(timezone.utc))
+                        next_meals = time.monotonic() + 60
+                    self.dinner_options.pantry_pick.poll(self.dinner_options)
             except Exception:
                 pass  # The generator exposes bounded, nonsecret status only.
-            self.stop_event.wait(60)
+            self.stop_event.wait(5)
 
     def _recipe_mail_enabled(self):
         config = self.config.get()

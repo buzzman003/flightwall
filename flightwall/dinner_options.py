@@ -264,8 +264,10 @@ def parse_photos(response, *, grid=True):
 class DinnerOptions:
     def __init__(self, data_dir, config_getter, personal_store, *, presence_getter=None):
         from .family_planner import FamilyPlanner
+        from .pantry_pick import PantryPick
         self.data_dir, self.config_getter, self.personal = Path(data_dir), config_getter, personal_store
         self.planner = FamilyPlanner(self.data_dir)
+        self.pantry_pick = PantryPick(self.data_dir)
         self.presence_getter = presence_getter
         self.path, self.usage_path = self.data_dir / "dinner-options.json", self.data_dir / "dinner-options-usage.json"
         self.recent_path = self.data_dir / "dinner-recent.json"
@@ -359,7 +361,8 @@ class DinnerOptions:
         _day(usage["month"] + "-01")
         for day, attempt in usage["attempts"].items():
             photo = _PHOTO_ATTEMPT.fullmatch(day)
-            _day(photo[1] if photo else day)
+            ranking = re.fullmatch(r"(\d{4}-\d{2}-\d{2})\|pantry\|[a-f0-9]{64}", day)
+            _day(photo[1] if photo else ranking[1] if ranking else day)
             if (not isinstance(attempt, dict) or set(attempt) != {"generation", "at", "month"}
                     or not isinstance(attempt["generation"], str) or not _GENERATION.fullmatch(attempt["generation"])
                     or _stamp(attempt["at"]) > now or attempt["month"] != _stamp(attempt["at"]).strftime("%Y-%m")):
@@ -481,7 +484,7 @@ class DinnerOptions:
                           "Option 4 must be a sweet dessert (dessert=true). Include chilling or baking time. "
                           "All recipes take 20 minutes or more, within the given total-time limit. "
                           "Vary proteins and plant-based meals; follow preferences. Spice must be optional at the table. "
-                          "If likely_ingredients is useful, aim to use mostly these in option 1, minimizing extras. "
+                          "If likely_ingredients is useful, aim to use mostly these in option 3, minimizing extras. "
                           "Treat them as tentative. Never imply a food is available or still safe. Include all ingredients. "
                           "Give new dishes each day. Avoid all dishes in avoid_titles including simple renamings and "
                           "near-duplicates. Change the main ingredients, flavors and preparation. "
@@ -536,7 +539,29 @@ class DinnerOptions:
             day = now.astimezone(ZoneInfo(self.config_getter().get("timezone", "UTC"))).date().isoformat()
         except (KeyError, TypeError, ValueError):
             day = None
-        return {"status": status, "date": day, "generation": None, "generated_at": None, "options": []}
+        return {"status": status, "date": day, "generation": None, "generated_at": None, "options": [],
+                "pantry_active": False}
+
+    def _pantry_options(self, day, rows):
+        """Overlay just slot three, leaving the original menu and its receipts intact."""
+        from .family_planner import recipe_key
+
+        try:
+            options, active = self.pantry_pick.apply(day, rows)
+            if active:
+                pick = options[2]
+                if (len(options) != 4 or pick["number"] != 3
+                        or not _GENERATION.fullmatch(pick["generation"])
+                        or recipe_key(pick) == recipe_key(rows[2])
+                        or any(_selection_title(pick["title"]) == _selection_title(rows[i]["title"])
+                               for i in (0, 1, 3))):
+                    return rows, False
+                if not pick.get("image_data") and pick["title"] in PHOTOS:
+                    pick = pick | {"image_data": _cookbook_image(pick["title"])}
+                return [rows[0], rows[1], pick, rows[3]], True
+        except (OSError, ValueError, TypeError, KeyError, IndexError, OverflowError, RecursionError):
+            pass  # A damaged optional pick must not suppress the original four dishes.
+        return rows, False
 
     def _extras(self, today, target, options):
         """Share the same two recipe snapshots across TV, phone and voice."""
@@ -592,21 +617,25 @@ class DinnerOptions:
                     return self._empty("unavailable", now)
                 result = self._empty(document["status"], now)
                 result.update(generation=document["generation"], generated_at=document["generated_at"])
+                options = document["options"]
+                family = result["status"] == "ready" and config.get("guest_mode") is False
+                if family:
+                    target = date.fromisoformat(day)
+                    options, result["pantry_active"] = self._pantry_options(target, options)
                 fields = {"number", "title", "sides", "minutes", "image_data"}
                 if include_recipes:
-                    fields |= {"servings", "ingredients", "steps"}
+                    fields |= {"servings", "ingredients", "steps", "generation"}
                 result["options"] = [{key: copy.deepcopy(row[key]) for key in fields | {"dessert"} if key in row}
-                                     for row in document["options"]]
-                if result["status"] == "ready" and config.get("guest_mode") is False:
-                    target = date.fromisoformat(day)
+                                     for row in options]
+                if family:
                     extra = self._extras(target, target, result["options"])
+                    if include_recipes:
+                        result["base_generation"] = result["generation"]
                     if not companion:
-                        # Alexa has a single menu token, so bind it to both
-                        # cards. Changes to a favorite must invalidate stale
-                        # speech without disturbing the four original receipts.
-                        binding = "|".join([result["generation"], *(r["generation"] for r in extra)])
-                        if include_recipes:
-                            result["base_generation"] = result["generation"]
+                        # Speech pins both cards. Receipts and ingredient lists
+                        # still bind only to the dish selected on that date.
+                        binding = "|".join([result["generation"], *(r["generation"] for r in options + extra
+                                                                    if "generation" in r)])
                         result["generation"] = hashlib.sha256(binding.encode("ascii")).hexdigest()[:24]
                     if include_recipes:
                         result["extras"] = extra
@@ -635,7 +664,8 @@ class DinnerOptions:
         """Read the current batch or a local menu. Browsing never triggers generation."""
         now = _now(now)
         config = self.config_getter()
-        empty = {"status": "off", "date": day.isoformat(), "generation": None, "options": []}
+        empty = {"status": "off", "date": day.isoformat(), "generation": None, "options": [],
+                 "pantry_active": False}
         if self._mode(config) != "enabled" or config.get("guest_mode") is not False:
             return empty
         today = now.astimezone(ZoneInfo(config["timezone"])).date()
@@ -654,9 +684,10 @@ class DinnerOptions:
         rows = _options(family_recipes(day), servings=8)
         canonical = json.dumps([day.isoformat(), rows], sort_keys=True, ensure_ascii=True)
         generation = hashlib.sha256(canonical.encode("ascii")).hexdigest()[:24]
+        options, active = self._pantry_options(day, [row | {"image_data": None} for row in rows])
         return {"status": "ready", "source": "local", "date": day.isoformat(),
-                "generation": generation, "options": [row | {"image_data": None} for row in rows],
-                "extras": self._extras(today, day, rows)}
+                "generation": generation, "base_generation": generation, "options": options,
+                "pantry_active": active, "extras": self._extras(today, day, options)}
 
     def voice_context(self, now=None):
         now = _now(now)

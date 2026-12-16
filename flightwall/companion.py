@@ -73,7 +73,7 @@ def _menu_rows(menu):
     if menu.get("status") != "ready":
         return
     for row in menu["options"][:4]:
-        yield row, menu["generation"]
+        yield row, row.get("generation", menu["generation"])
     for row in menu.get("extras", []):
         if row["number"] in (5, 6):
             yield row, row["generation"]
@@ -82,6 +82,8 @@ def _menu_rows(menu):
 def _tile(choice, images):
     item = {k: choice[k] for k in ("number", "title", "minutes", "sides", "servings")}
     item.update(key=recipe_key(choice), cover=_photo(choice))
+    if "generation" in choice:
+        item["generation"] = choice["generation"]
     if choice.get("dessert") is True:
         item["dessert"] = True
     if images:
@@ -291,6 +293,15 @@ class Companion:
                 pantry = self.pantry.summary(day, choices.items(), menu_day=target)
             except (ValueError, TypeError, KeyError, OSError, OverflowError):
                 pass  # Estimates are optional, including when the private file needs repair.
+        pantry_pick = None
+        if pantry is not None:
+            from .pantry_pick import PantryPick
+            try:
+                batch, _, progress = self.pantry.refresh_batch(day)
+                pantry_pick = {"progress": progress, "active": ideas.get("pantry_active") is True,
+                               "pending": PantryPick(self.parent.data_dir).pending(batch)}
+            except (OSError, ValueError, TypeError, KeyError, RecursionError):
+                pass
         alexa_items = None
         if (config.get("alexa_enabled") is True and config.get("demo") is False
                 and config.get("guest_mode") is False):
@@ -298,6 +309,7 @@ class Companion:
             alexa_items = read_shopping_items(self.parent.data_dir)
         return {"person": person, "today": str(day), "tomorrow": str(day + timedelta(days=1)),
                 "alexaShoppingCount": len(alexa_items) if alexa_items is not None else None,
+                "pantryPick": pantry_pick,
                 "pantry": pantry,
                 "media": family_media.summary(self.parent.data_dir, person, config.get("couple_photos_enabled") is True),
                 **picks, "desserts": library["desserts"] if library else {},

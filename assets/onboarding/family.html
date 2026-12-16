@@ -155,6 +155,13 @@
 <div class="grid dayTabs" role="group" aria-label="Dinner recipes">
 <button id="todayMenu" aria-pressed="false">Today</button><button id="tomorrowMenu" aria-pressed="false">Tomorrow</button></div>
 <h3 id="menuDate" aria-live="polite"></h3>
+<div id="pickProgress" hidden>
+<div><strong id="pickHeading"></strong>
+<span id="pickCount" role="status"></span>
+<progress id="pickMeter" max="10" value="0" aria-label="Pantry updates toward the next dinner pick"></progress></div>
+<button type="button" id="pickRefresh" aria-label="Refresh option 3 from Flight Wall">Refresh ↻</button>
+<small id="pickHint"></small>
+</div>
 <details id="pantry" hidden><summary><span>What’s on hand?</span><span id="pantryCount"></span></summary>
 <button type="button" id="unpackFromPantry">Unpack groceries</button>
 <div id="pantryItems"></div><button type="button" class="link" id="retryPantry" hidden>Refresh pantry ↻</button></details>

@@ -1,3 +1,15 @@
+## 0.4.92 Pantry pick
+
+Count new, distinct positive pantry confirmations across both phones and
+confirmed shopping purchases. Do not backfill from prior inventory. Keep
+progress and the dated pick private. Browsing must never spend. A worker
+reserves at most one ranking call per batch in the existing dinner ledger.
+Only vocabulary foods, dinner preferences and public cookbook candidates
+may reach the model. Accept a single candidate ID and use the matching
+local photo and instructions. A model failure falls back to local ranking.
+Slot three gets an independent recipe version. Reject stale selections.
+Never alter a saved plan, send email or edit a shopping list on refresh.
+
 ## 0.4.91 Unanswered inventory questions
 
 The shared pantry accepts answer pairs and an optional, disjoint set of

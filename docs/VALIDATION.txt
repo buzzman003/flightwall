@@ -1,3 +1,14 @@
+0.4.92 PANTRY PICK
+
+Check nine positive answers, the tenth, duplicate checkoffs, outstanding
+shopping items, Unknown and expired estimates. Test slot three, photos,
+tomorrow's menu, a meal selected during ranking, guest mode, exhausted
+allowance, malformed output and restart behavior. Confirm untouched options
+still work and old selections for slot three require review. Automated tests
+use synthetic inventory, a mocked ranking response and simulated Alexa.
+The first real family recommendation needs ten fresh confirmations. Verify
+its appearance on the paired phone and TV when the meal card is eligible.
+
 0.4.91 WEEKLY PANTRY AND DICTATION
 
 Check mixed answers, an unanswered page, shared revision conflicts, a

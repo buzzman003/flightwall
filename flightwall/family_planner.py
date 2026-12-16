@@ -28,7 +28,7 @@ _LOCK = threading.Lock()
 
 def _content(recipe):
     """Use the dinner generator's bounds for both cookbook and generated meals."""
-    if isinstance(recipe, dict) and recipe.get("number") in (5, 6) and "generation" in recipe:
+    if isinstance(recipe, dict) and recipe.get("number") in (3, 5, 6) and "generation" in recipe:
         _key(recipe["generation"])
         recipe = {k: v for k, v in recipe.items() if k != "generation"}
     if not isinstance(recipe, dict) or set(recipe) - {"image_data", "dessert"} != _FIELDS:

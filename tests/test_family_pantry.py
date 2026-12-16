@@ -15,6 +15,87 @@ def receipt(name, index):
     return {"name": name, "id": f"{index:032x}"}
 
 
+_TEN = ["milk", "eggs", "rice", "tomatoes", "steak", "mushrooms", "salt", "apples", "grapes", "sugar"]
+
+
+def test_refresh_progress_is_unique_durable_and_carries_across_batch_boundaries(tmp_path):
+    store = Pantry(tmp_path)
+    assert store.refresh_batch(DAY) == (0, (), 0) and not store.path.exists()
+    store.verify([[n, True] for n in _TEN[:7]], 0, DAY)
+    store.unpack(_TEN[:8], DAY)
+    store.verify([["eggs", True]], 2, DAY)
+    assert Pantry(tmp_path).refresh_batch(DAY) == (0, tuple(sorted(_TEN[:8])), 8)
+    store.observe([], DAY, purchases=[receipt("grapes", 1), receipt("grape", 2)])
+    assert store.refresh_batch(DAY)[2] == 9
+    store.unpack(["sugar"], DAY)
+    assert Pantry(tmp_path).refresh_batch(DAY) == (1, tuple(sorted(_TEN)), 0)
+    # A checkoff arriving after unpack must not contribute again to the next ten.
+    store.observe([], DAY, purchases=[receipt("sugar", 3), receipt("grapes", 1)])
+    store.verify([["eggs", True]], store.summary(DAY, [])["revision"], DAY)
+    assert store.refresh_batch(DAY) == (1, tuple(sorted(_TEN)), 0)
+    more = ["bananas", "onions", "yogurt", "lettuce", "avocados", "soy sauce", "garlic",
+            "shrimp", "salmon", "butter", "cheese", "tea"]
+    store.observe([], DAY, purchases=[receipt(n, i + 4) for i, n in enumerate(more)])
+    assert Pantry(tmp_path).refresh_batch(DAY) == (2, tuple(sorted(_TEN + more)), 2)
+    assert store.refresh_batch(DAY + timedelta(days=28)) == (2, (), 0)
+
+
+def test_refresh_prunes_nonpositive_old_and_listed_foods(tmp_path):
+    store = Pantry(tmp_path)
+    store.unpack(_TEN[:9], DAY)
+    store.verify([["steak", False]], 1, DAY, skipped=["eggs"])
+    store.made(KEY, ["milk"], DAY, False)
+    store.observe(["grapes"], DAY, local=True)
+    assert store.refresh_batch(DAY)[2] == 5
+    store.shopping(["garlic"], {"items": [None]}, DAY, reviewed=True)
+    assert "garlic" in store.on_hand(DAY) and store.refresh_batch(DAY)[2] == 5
+    store.observe([], DAY, local=True)
+    assert store.refresh_batch(DAY)[2] == 5
+    later = DAY + timedelta(days=3)
+    assert Pantry(tmp_path).refresh_batch(later) == (0, ("rice", "salt"), 2)
+    store.unpack(["sugar", "rice"], later)
+    assert store.refresh_batch(later) == (0, ("rice", "salt", "sugar"), 3)
+
+
+def test_refresh_waits_for_unpacked_item_to_clear_both_lists(tmp_path):
+    store = Pantry(tmp_path)
+    store.observe(["milk"], DAY)
+    store.observe(["milk"], DAY, local=True)
+    store.unpack(_TEN, DAY)
+    assert store.refresh_batch(DAY) == (0, tuple(sorted(_TEN[1:])), 9)
+    store.observe([], DAY, purchases=[receipt("milk", 1)])
+    assert store.refresh_batch(DAY)[2] == 9
+    store.observe([], DAY, local=True, purchases=[receipt("milk", 2)])
+    assert store.refresh_batch(DAY) == (1, tuple(sorted(_TEN)), 0)
+    store.observe([], DAY, local=True, purchases=[receipt("milk", 2)])
+    assert store.refresh_batch(DAY)[2] == 0
+
+
+def test_refresh_legacy_pantry_has_no_retroactive_counts_or_read_writes(tmp_path):
+    store = Pantry(tmp_path)
+    store.unpack(_TEN, DAY)
+    old = json.loads(store.path.read_text())
+    del old["batch"], old["pending"]
+    store.path.write_text(json.dumps(old))
+    original = store.path.read_bytes()
+    assert store.refresh_batch(DAY) == (0, tuple(sorted(_TEN)), 0)
+    assert store.path.read_bytes() == original
+    store.unpack(["bananas"], DAY)
+    assert Pantry(tmp_path).refresh_batch(DAY) == (0, tuple(sorted(_TEN + ["bananas"])), 1)
+
+
+@pytest.mark.parametrize("invalid", [{"batch": -1}, {"batch": False}, {"pending": _TEN},
+                                     {"pending": ["garlic", "garlic"]}, {"pending": ["private"]}])
+def test_refresh_rejects_broken_progress_without_replacing_pantry(tmp_path, invalid):
+    store = Pantry(tmp_path)
+    store.unpack(["garlic"], DAY)
+    store.path.write_text(json.dumps(json.loads(store.path.read_text()) | invalid))
+    original = store.path.read_bytes()
+    with pytest.raises(ValueError):
+        store.refresh_batch(DAY)
+    assert store.path.read_bytes() == original
+
+
 def test_household_checkoff_spellings_stay_conservative():
     for variant in ("1 pint of half and half", "half & half", "half-and-half", "1/2 & 1/2", "½ and ½"):
         assert foods([variant], shopping=True) == {"half and half"}
@@ -280,6 +361,7 @@ def test_legacy_ice_cream_spelling_migrates_only_on_next_write(tmp_path):
     old, new = "quart vanilla ice cream", "vanilla ice cream"
     store.verify([[new, True], ["garlic", True]], 0, DAY)
     legacy = json.loads(store.path.read_text().replace(new, old))
+    del legacy["batch"], legacy["pending"]
     legacy["local"] = legacy["listed"] = [old]
     store.path.write_text(json.dumps(legacy))
     assert store.summary(DAY, [])["items"] == {new: "list", "garlic": "have"}

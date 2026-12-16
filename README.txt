@@ -1,3 +1,17 @@
+FLIGHT WALL 0.4.92 — PANTRY PICK
+
+After ten new foods are confirmed on hand, look for a fresh option 3 in
+the Companion. Have, unpacking and confirmed shopping checkoffs count.
+See your progress next to the pantry pick. Skips and missing foods don't
+count. After dinner closes or you pick today's meal, look under Tomorrow.
+The other numbered options and anything you already saved stay available.
+
+Flight Wall compares the pantry with illustrated cookbook dinners. It can
+use the existing OpenAI dinner connection to choose from the shortlist.
+Each request reserves ten cents of the existing monthly dinner allowance.
+When spending is paused or unavailable, Flight Wall chooses locally.
+Check the ingredients and amounts before you start cooking.
+
 FLIGHT WALL 0.4.91 — PANTRY CHECKS
 
 Next 5, Next 10 and Save checks record your answers and mark any unanswered

@@ -163,6 +163,19 @@ def _listed(book):
     return set(book["listed"]) | set(book["local"])
 
 
+def _new_confirmations(book, names, today):
+    """Compare before editing. An unpack and its matching receipt count once,
+    even if the first write just completed a batch."""
+    already = {name for name, row in book["items"].items() if row == ["have", str(today)]}
+    return set(names) - (already - _listed(book))
+
+
+def _pending(book, available):
+    # A recipe skip can guide a meal, but only confirmed food advances a refresh.
+    return [name for name in book["pending"]
+            if name in available and book["items"][name][0] == "have"]
+
+
 def _suggestion(names):
     for kind in _IDEAS:
         if any(kind in name.split() and not name.endswith(("broth", "sauce")) for name in names):
@@ -172,7 +185,7 @@ def _suggestion(names):
 
 def _empty():
     return {"schema": 1, "items": {}, "listed": [], "local": [], "verified": {}, "revision": 0,
-            "made": {}, "leftovers": None, "receipts": []}
+            "made": {}, "leftovers": None, "receipts": [], "batch": 0, "pending": []}
 
 
 class Pantry:
@@ -192,8 +205,16 @@ class Pantry:
             if isinstance(book, dict):
                 book.setdefault("local", [])
                 book.setdefault("receipts", [])
+                # Upgrades start counting at the next new confirmation. Never
+                # backfill from older estimates, or save on a read.
+                if "batch" not in book and "pending" not in book:
+                    book.update(batch=0, pending=[])
             if (not isinstance(book, dict) or book.keys() != _empty().keys() or book["schema"] != 1
                     or type(book["revision"]) is not int or book["revision"] < 0
+                    or type(book["batch"]) is not int or book["batch"] < 0
+                    or not isinstance(book["pending"], list) or len(book["pending"]) >= 10
+                    or len(set(book["pending"])) != len(book["pending"])
+                    or not set(book["pending"]) <= _FOODS
                     or any(not isinstance(book[k], list) or not set(book[k]) <= _STORED_FOODS
                            for k in ("listed", "local"))
                     or not isinstance(book["receipts"], list) or len(book["receipts"]) > _MAX_RECEIPTS
@@ -230,9 +251,23 @@ class Pantry:
         except (TypeError, KeyError, RecursionError) as exc:
             raise ValueError from exc
 
-    def _save(self, book):
+    def _save(self, book, today=None, confirmed=()):
+        if today is not None:
+            available = _have(book["items"], today) - _listed(book)
+            queue = _pending(book, available)
+            queue.extend(sorted((set(confirmed) & available) - set(queue)))
+            completed = len(queue) // 10
+            book["batch"] += completed
+            book["pending"] = queue[10 * completed:]
         book["revision"] += 1
         private_json(self.path, book)
+
+    def refresh_batch(self, today):
+        """One consistent, read-only menu snapshot, including active progress."""
+        with _LOCK:
+            book = self._load()
+            available = _have(book["items"], today) - _listed(book)
+            return book["batch"], tuple(sorted(available)), len(_pending(book, available))
 
     def on_hand(self, today):
         with _LOCK:
@@ -272,6 +307,7 @@ class Pantry:
             if not bought and names == set(book[source]):
                 return
             book["receipts"] = book["receipts"][-_MAX_RECEIPTS:]
+            confirmed = _new_confirmations(book, bought, today)
             previous = _listed(book)
             book[source] = sorted(names)
             listed = _listed(book)
@@ -285,7 +321,7 @@ class Pantry:
             # Don't count an estimated purchase as a manual weekly check.
             for name in bought - listed:
                 book["items"][name] = ["have", str(today)]
-            self._save(book)
+            self._save(book, today, confirmed)
 
     def shopping(self, lines, result, today, selected=(), *, reviewed=False):
         """A deliberate bulk submit confirms skips. Browsing and cancelling do nothing."""
@@ -305,7 +341,7 @@ class Pantry:
             for name in need:
                 items[name] = ["list", str(today)]
             if items != before:
-                self._save(book)
+                self._save(book, today)
 
     def unpack(self, names, today):
         """A reviewed grocery delivery is independent of the weekly quiz."""
@@ -315,9 +351,10 @@ class Pantry:
             book = self._load()
             value = ["have", str(today)]
             if any(book["items"].get(name) != value for name in names):
+                confirmed = _new_confirmations(book, names, today)
                 for name in names:
                     book["items"][name] = value
-                self._save(book)
+                self._save(book, today, confirmed)
 
     def verify(self, checks, revision, today, *, skipped=()):
         if (not isinstance(checks, list) or len(checks) > 10
@@ -332,13 +369,14 @@ class Pantry:
             book = self._load()
             if type(revision) is not int or book["revision"] != revision:
                 raise ValueError("Pantry changed")
+            confirmed = _new_confirmations(book, (name for name, present in checks if present), today)
             for name, present in checks:
                 book["items"][name] = ["have" if present else "need", str(today)]
                 book["verified"][name] = str(today)
             for name in skipped:
                 book["items"][name] = ["unknown", str(today)]
                 book["verified"].pop(name, None)
-            self._save(book)
+            self._save(book, today, confirmed)
 
     def made(self, key, lines, today, leftovers):
         if type(leftovers) is not bool or not re.fullmatch("[a-f0-9]{24,64}", key):
@@ -356,7 +394,7 @@ class Pantry:
                 book["items"][name] = ["used", str(today)]
             kind = _suggestion(names)
             book["leftovers"] = [kind, str(today)] if leftovers and kind else None
-            self._save(book)
+            self._save(book, today)
 
     def clear_idea(self, revision):
         with _LOCK:
