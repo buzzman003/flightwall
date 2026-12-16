@@ -1,3 +1,16 @@
+0.4.88 SHOPPING BY STORE
+
+Offline phone and tablet checks covered narrow screens, interrupted
+refreshes and saved pantry answers. Synthetic tests cover an unavailable
+dinner menu, stale revisions, separate pantry and recipe writes, changed
+Alexa versions, incomplete lists, confirmation and recipe outbox contents.
+No actual email or Amazon write is needed for those tests.
+
+For a live check, use a wanted item. Check it off on the paired phone
+with the TV running, then verify it disappears from Alexa and the ticker.
+Check off a different item in Alexa and verify the open phone list updates.
+Store sections are approximate. No store inventory or floor plan is queried.
+
 0.4.87 FAMILY MESSAGES
 
 Offline Companion browser testing used synthetic recordings. On the target

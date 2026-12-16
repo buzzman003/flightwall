@@ -280,9 +280,9 @@ class Companion:
             except (ValueError, OSError, TypeError, KeyError):
                 pass  # Keep dinner selections available if the planner needs repair.
         pantry = None
-        if options:
+        if config.get("dinner_options_enabled") is True:
             try:
-                choices = {recipe_key(row): row for row, _ in _menu_rows(ideas)}
+                choices = {recipe_key(row): row for row, _ in _menu_rows(ideas)} if options else {}
                 for entry in (library or {}).get("favorites", []):
                     if entry["key"] not in choices:
                         saved = self.planner.get(entry["key"], day)
@@ -316,10 +316,16 @@ class Companion:
             family_media.change(self.parent.data_dir, person, action, fields)
             return {"saved": True, "media": family_media.summary(self.parent.data_dir, person, True)}
         if action in ("pantry", "clear_idea"):
-            if self.callbacks["companion_dinner_options"](now, now.date(), preview=True)["status"] != "ready":
-                raise ValueError
+            # Inventory is shared across menus, including after today's dinner closes.
+            if self.parent.config_getter().get("dinner_options_enabled") is not True:
+                raise SetupError("Enable dinner ideas to save your pantry checks.")
             if action == "pantry" and set(fields) == {"checks", "revision"}:
-                self.pantry.verify(fields["checks"], fields["revision"], now.date())
+                try:
+                    self.pantry.verify(fields["checks"], fields["revision"], now.date())
+                except ValueError as exc:
+                    if str(exc) == "Pantry changed":
+                        raise SetupError("The shared pantry changed. Review your answers and save again.") from exc
+                    raise SetupError("Choose up to ten different pantry items to save together.") from exc
             elif action == "clear_idea" and set(fields) == {"revision"}:
                 self.pantry.clear_idea(fields["revision"])
             else:
@@ -678,6 +684,8 @@ class Companion:
                 bucket = (person, "media") if endpoint in {"photo", "video", "note-send"} else person
                 if endpoint in {"note-state", "note-remove"}:
                     bucket = (person, "notes")
+                if endpoint == "groceries":
+                    bucket = (person, "groceries")
                 recent = self.recent.setdefault(bucket, deque(maxlen=60))
                 if len(recent) == recent.maxlen and time.monotonic() - recent[0] < 60:
                     return reply(429, {"error": "Wait a minute and try again."})
@@ -694,6 +702,19 @@ class Companion:
                     return reply(401, {"error": "Pair again."})
                 return reply(200, self.ai.run("audio", audio, now))
             body = self.parent._body(handler, 4096)
+            if endpoint == "groceries":
+                with self.lock:
+                    current = self.parent.config_getter()
+                    if (self._browser_slot(handler) != slot or current.get("demo") is not False
+                            or current.get("guest_mode") is not False or handler.headers.get_all("Origin") != [origin]
+                            or handler.headers.get_all("X-Flight-Wall") != ["family"]
+                            or "Authorization" in handler.headers or len(handler.headers.get_all("Cookie", [])) != 1):
+                        return reply(403, {"error": "Open your paired family browser."})
+                    try:
+                        groceries = self.callbacks["companion_groceries"](body)
+                    except ValueError:
+                        return reply(400, {"error": "The list changed. Refresh and check the item again."})
+                return reply(200, groceries)
             if endpoint == "renew":
                 with self.lock:
                     if self._browser_slot(handler) != slot:

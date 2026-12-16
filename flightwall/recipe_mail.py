@@ -11,12 +11,22 @@ import time
 import unicodedata
 
 from .config import private_json
+from .grocery_sections import STORES, get_store, group_items
 
 _ADDRESS = re.compile(r"[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]{1,64}@[A-Za-z0-9.-]{1,180}\.[A-Za-z]{2,32}")
 _MAX_ROWS = 48
-_MAX_BODY = 7000
+_MAX_BODY = 12000
 # JSON may encode one supplementary Unicode character as 12 ASCII bytes.
 _MAX_OUTBOX_BYTES = _MAX_ROWS * (12 * _MAX_BODY + 2500)
+
+
+def _by_department(directory, names):
+    store = get_store(directory)
+    lines = [STORES[store]]
+    for section in group_items([{"name": name} for name in names], store):
+        lines.extend(["", section["name"]])
+        lines.extend("- " + row["name"] for row in section["items"])
+    return "\n".join(lines)
 
 
 def validate_mail_settings(settings):
@@ -114,7 +124,7 @@ class RecipeMail:
         except (OSError, ValueError, TypeError, KeyError, OverflowError):
             return None
 
-    def queue(self, option, day, generation, *, create=True):
+    def queue(self, option, day, generation, *, create=True, groceries=()):
         """Report the existing reservation on a replay, without creating or resending mail."""
         settings = self._config()
         binding = self._binding(settings)
@@ -134,6 +144,8 @@ class RecipeMail:
                      f"Serves {option['servings']} · about {option['minutes']} minutes"]
             if option.get('sides'):
                 lines.append(('Serve with ' if option.get("dessert") else 'Sides: ') + option['sides'])
+            if groceries:
+                lines.extend(["", "Shopping for this recipe", _by_department(self.directory, groceries)])
             lines.extend(['', 'Ingredients', *('- ' + line for line in option['ingredients']), '', 'Directions',
                           *(f'{i}. {line}' for i, line in enumerate(option['steps'], 1))])
             body = '\n'.join(lines)
@@ -207,7 +219,7 @@ class ShoppingMail(RecipeMail):
     """Deliver a fresh, complete Alexa list to the locally bound recipient."""
 
     # Each list has up to 100 256-character items, plus bullets and newlines.
-    max_outbox_bytes = _MAX_ROWS * (12 * 26000 + 2500)
+    max_outbox_bytes = _MAX_ROWS * (12 * 27000 + 2500)
     _delays = {**RecipeMail._delays, "scheduled": timedelta(minutes=15)}
 
     def __init__(self, data_dir, lock, **kwargs):
@@ -274,7 +286,7 @@ class ShoppingMail(RecipeMail):
         items = read_shopping_items(self.directory)
         if not items or not any(self._ingredient(item) in row["ingredients"] for item in items):
             return None
-        return "Alexa shopping list", "\n".join("- " + item for item in items)
+        return "Alexa shopping list", _by_department(self.directory, items)
 
     def queue_list(self, request_id, read_items):
         if not isinstance(request_id, str) or not re.fullmatch(r"[!-~]{1,512}", request_id):
@@ -300,6 +312,6 @@ class ShoppingMail(RecipeMail):
             if len(rows) >= _MAX_ROWS:
                 return "full"
             rows[key] = {"binding": binding, "created_at": now.isoformat(), "status": "queued",
-                         "subject": "Alexa shopping list", "body": "\n".join("- " + item for item in items)}
+                         "subject": "Alexa shopping list", "body": _by_department(self.directory, items)}
             private_json(self.outbox, rows)
         return "queued"

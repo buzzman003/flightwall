@@ -1,8 +1,9 @@
-"""Private Echo snapshots and opt-in, add-only recipe shopping requests."""
+"""Private Echo snapshots with separate opt-ins for recipe adds and checkoffs."""
 
 from __future__ import annotations
 
 import asyncio
+from collections import Counter
 from collections.abc import Mapping
 from contextlib import suppress
 from datetime import datetime, timedelta, timezone
@@ -31,6 +32,8 @@ _MAX_DURATION = timedelta(days=7)
 _UTC = timezone.utc
 _TIMER_TYPE = "Timer"
 _RECIPE_FILE = re.compile(r"recipe-add-([0-9a-f]{32})\.json")
+_COMPLETE_FILE = re.compile(r"shopping-complete-([0-9a-f]{32})\.json")
+_COMPLETE_METHOD = "set_todo_list_item_checked_status"
 _RECIPE_AGE = timedelta(minutes=2)
 
 
@@ -146,35 +149,51 @@ def _alerts_enabled():
         return False
 
 
-def _recipe_enabled():
+def _write_enabled(marker_name):
     from .shopping import _enabled
 
     try:
         _private_directory(_EXCHANGE)
-        marker = (_EXCHANGE / "recipe-add-enabled").lstat()
+        marker = (_EXCHANGE / marker_name).lstat()
         return (stat.S_ISREG(marker.st_mode) and marker.st_uid == os.geteuid()
                 and stat.S_IMODE(marker.st_mode) == 0o600 and marker.st_size == 0
-                and _enabled(_EXCHANGE))
+                and marker.st_nlink == 1 and _enabled(_EXCHANGE))
     except OSError:
         return False
 
 
-def _recipe_queue():
+def _recipe_enabled():
+    return _write_enabled("recipe-add-enabled")
+
+
+def _completion_enabled():
+    return _write_enabled("shopping-complete-enabled")
+
+
+def _queue(pattern, prefix, enabled):
     """Flight Wall owns cleanup of requests, claims and results."""
-    if not _recipe_enabled():
+    if not enabled():
         return None
     pending = []
     for path in _EXCHANGE.iterdir():
-        match = _RECIPE_FILE.fullmatch(path.name)
+        match = pattern.fullmatch(path.name)
         if not match:
             continue
         ident = match[1]
-        if ((_EXCHANGE / f"recipe-claim-{ident}").exists()
-                or (_EXCHANGE / f"recipe-result-{ident}.json").exists()):
+        if ((_EXCHANGE / f"{prefix}-claim-{ident}").exists()
+                or (_EXCHANGE / f"{prefix}-result-{ident}.json").exists()):
             continue
         with suppress(FileNotFoundError):
             pending.append((path.lstat().st_mtime_ns, ident))
     return [ident for _, ident in sorted(pending)[:32]]
+
+
+def _recipe_queue():
+    return _queue(_RECIPE_FILE, "recipe", _recipe_enabled)
+
+
+def _completion_queue():
+    return _queue(_COMPLETE_FILE, "shopping", _completion_enabled)
 
 
 def _unique_recipe_keys(pairs):
@@ -183,38 +202,58 @@ def _unique_recipe_keys(pairs):
     return dict(pairs)
 
 
-def _recipe_request(ident):
+def _read_request(ident, action, enabled):
     """Read only a private, bounded request. Never accept list/account selectors."""
-    if not re.fullmatch("[0-9a-f]{32}", ident) or not _recipe_enabled():
-        raise ValueError("Recipe additions disabled")
-    path = _EXCHANGE / f"recipe-add-{ident}.json"
+    if not re.fullmatch("[0-9a-f]{32}", ident) or not enabled():
+        raise ValueError("Shopping writes disabled")
+    path = _EXCHANGE / f"{action}-{ident}.json"
     descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     with os.fdopen(descriptor, "rb") as stream:
         info = os.fstat(descriptor)
         if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
                 or stat.S_IMODE(info.st_mode) != 0o600 or info.st_nlink != 1
                 or not 0 < info.st_size <= 4096):
-            raise ValueError("Invalid recipe file")
+            raise ValueError("Invalid shopping request file")
         raw = stream.read(4097)
         if len(raw) != info.st_size or os.fstat(descriptor).st_mtime_ns != info.st_mtime_ns:
-            raise ValueError("Recipe request changed")
-    return _decode_recipe(ident, raw)
+            raise ValueError("Shopping request changed")
+    return raw
+
+
+def _recipe_request(ident):
+    return _decode_recipe(ident, _read_request(ident, "recipe-add", _recipe_enabled))
+
+
+def _completion_request(ident):
+    return _decode_completion(ident, _read_request(ident, "shopping-complete", _completion_enabled))
+
+
+def _decode_request(ident, raw, field):
+    row = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_recipe_keys)
+    if (not isinstance(row, dict) or set(row) != {"schema", "id", field, "requested_at"}
+            or type(row["schema"]) is not int or row["schema"] != 1 or row["id"] != ident):
+        raise ValueError("Invalid shopping request")
+    if not isinstance(row["requested_at"], str):
+        raise ValueError("Invalid shopping time")
+    stamp = datetime.fromisoformat(row["requested_at"])
+    if (stamp.utcoffset() != timedelta(0)
+            or not -timedelta(seconds=5) <= datetime.now(_UTC) - stamp < _RECIPE_AGE):
+        raise ValueError("Expired shopping request")
+    return row[field], stamp
+
+
+def _decode_completion(ident, raw):
+    token, stamp = _decode_request(ident, raw, "token")
+    if not isinstance(token, str) or not re.fullmatch("[0-9a-f]{64}", token):
+        raise ValueError("Invalid shopping selection")
+    return token, stamp
 
 
 def _decode_recipe(ident, raw):
-    row = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_recipe_keys)
-    if (not isinstance(row, dict) or set(row) != {"schema", "id", "item", "requested_at"}
-            or type(row["schema"]) is not int or row["schema"] != 1 or row["id"] != ident):
-        raise ValueError("Invalid recipe request")
-    item = row["item"]
-    if not isinstance(row["requested_at"], str):
-        raise ValueError("Invalid recipe time")
-    stamp = datetime.fromisoformat(row["requested_at"])
+    item, stamp = _decode_request(ident, raw, "item")
     if (not isinstance(item, str) or not 1 <= len(item) <= 180 or item != " ".join(item.split())
-            or any(unicodedata.category(c).startswith("C") for c in item)
-            or stamp.utcoffset() != timedelta(0)
-            or not -timedelta(seconds=5) <= datetime.now(_UTC) - stamp < _RECIPE_AGE):
-        raise ValueError("Invalid or expired ingredient")
+            or any(unicodedata.category(c).startswith("C") for c in item)):
+        raise ValueError("Invalid ingredient")
     return item, stamp
 
 
@@ -226,12 +265,11 @@ def _sync_exchange():
         os.close(directory)
 
 
-def _claim_recipe(ident, request):
-    """A crash or lost response after this point must never replay an addition."""
-    if (_recipe_request(ident) != request
-            or (_EXCHANGE / f"recipe-result-{ident}.json").exists()):
+def _claim(ident, request, prefix, read):
+    """A crash or lost response after this point must never replay a write."""
+    if (read(ident) != request or (_EXCHANGE / f"{prefix}-result-{ident}.json").exists()):
         return False
-    path = _EXCHANGE / f"recipe-claim-{ident}"
+    path = _EXCHANGE / f"{prefix}-claim-{ident}"
     try:
         descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     except FileExistsError:
@@ -244,13 +282,25 @@ def _claim_recipe(ident, request):
     return True
 
 
-def _recipe_result(ident, status):
-    result = _Snapshot(_EXCHANGE / f"recipe-result-{ident}.json")
+def _claim_recipe(ident, request):
+    return _claim(ident, request, "recipe", _recipe_request)
+
+
+def _claim_completion(ident, request):
+    return _claim(ident, request, "shopping", _completion_request)
+
+
+def _result(ident, status, prefix):
+    result = _Snapshot(_EXCHANGE / f"{prefix}-result-{ident}.json")
     result.publish({"schema": 1, "id": ident, "status": status})
     _sync_exchange()
 
 
-def _shop_target(hass):
+def _recipe_result(ident, status):
+    _result(ident, status, "recipe")
+
+
+def _shop_target(hass, method="add_todo_list_item"):
     entries = hass.config_entries.async_loaded_entries("alexa_devices")
     if len(entries) != 1:
         return None
@@ -260,18 +310,154 @@ def _shop_target(hass):
     api = coordinator.api
     lists = [entry.id for entry in api.todo_lists if entry.list_type == "SHOP"]
     if (len(lists) != 1 or not isinstance(lists[0], str) or not lists[0]
-            or not callable(getattr(api, "add_todo_list_item", None))):
+            or not callable(getattr(api, method, None))):
         return None
     return api, lists[0]
 
 
-def _same_shop(hass, api, list_id):
-    current = _shop_target(hass)
+def _same_shop(hass, api, list_id, method="add_todo_list_item"):
+    current = _shop_target(hass, method)
     return current is not None and current[0] is api and current[1] == list_id
 
 
 def _normalized_item(name):
     return " ".join(unicodedata.normalize("NFKC", name).casefold().split())
+
+
+def _item_tokens(salt, list_id, names, rows):
+    """Opaque selections tied to an exact active row, including its version."""
+    if len(names) != len(rows):
+        raise ValueError("Mismatched selection count")
+    counts = Counter(map(_normalized_item, names))
+    tokens = []
+    for name, (item_id, version, raw) in zip(names, rows):
+        if (counts[_normalized_item(name)] != 1 or raw != name or version is None
+                or len(item_id) > 1024 or not item_id.isprintable()):
+            tokens.append(None)
+            continue
+        identity = json.dumps([list_id, item_id, version, raw], ensure_ascii=True).encode()
+        tokens.append(hmac.digest(salt, identity, "sha256").hex())
+    return tokens
+
+
+class _Completions:
+    """One native list and one in-memory key per healthy connection."""
+
+    def __init__(self, hass, writes):
+        self.hass = hass
+        self.job = hass.async_add_executor_job
+        self.writes = writes
+        self.ready = _Snapshot(_EXCHANGE / "shopping-ready.json")
+        self.api = self.list_id = self.salt = self.sample = None
+        self.tokens = set()
+
+    async def clear(self, close=False):
+        self.api = self.list_id = self.salt = self.sample = None
+        self.tokens.clear()
+        with suppress(OSError):
+            await self.job(self.ready.clear, close)
+
+    def _current(self, api, list_id):
+        return (self.api is api and self.list_id == list_id
+                and _same_shop(self.hass, api, list_id, _COMPLETE_METHOD))
+
+    async def publish(self, api, list_id, payload, rows):
+        if self.api is None:
+            return
+        self.sample = None
+        self.tokens.clear()
+        try:
+            if (not payload["complete"] or not await self.job(_completion_enabled)
+                    or not self._current(api, list_id)):
+                await self.job(self.ready.clear)
+                return
+            tokens = _item_tokens(self.salt, list_id, payload["items"], rows)
+            stamp = payload["sampled_at"]
+            await self.job(self.ready.publish, {"schema": 1, "sampled_at": stamp, "tokens": tokens})
+            self.sample = datetime.fromisoformat(stamp)
+            self.tokens = set(tokens) - {None}
+        except (OSError, ValueError):
+            # A checkoff outage must not disable read-only shopping.
+            with suppress(OSError):
+                await self.job(self.ready.clear)
+
+    async def poll(self, api, list_id):
+        """Return True when the mirror needs a fresh sample immediately."""
+        try:
+            queue = await self.job(_completion_queue)
+            if queue is None or not _same_shop(self.hass, api, list_id, _COMPLETE_METHOD):
+                if self.api is not None:
+                    await self.clear()
+                return False
+            if self.api is not api or self.list_id != list_id:
+                await self.clear()
+                self.api, self.list_id, self.salt = api, list_id, secrets.token_bytes(32)
+                return True
+            if not queue or self.writes.locked():
+                return False
+            ident = queue[0]
+            async with self.writes:
+                status = await self._complete(ident, api, list_id)
+            if status is not None:
+                await self.job(_result, ident, status, "shopping")
+            return True
+        except Exception:
+            # Neither request contents nor Amazon diagnostics belong in HA logs.
+            await self.clear()
+            return False
+
+    def _fresh(self):
+        return (self.sample is not None
+                and -timedelta(seconds=5) <= datetime.now(_UTC) - self.sample < timedelta(seconds=130))
+
+    async def _complete(self, ident, api, list_id):
+        from .shopping import _read_items
+
+        status = "unavailable"
+        try:
+            request = await self.job(_completion_request, ident)
+            token, _ = request
+            if not self._fresh() or token not in self.tokens:
+                return "stale"
+            active = []
+            async with asyncio.timeout(40):
+                names, complete = await _read_items(api, list_id, active=active)
+            if not complete or not self._current(api, list_id):
+                return status
+            tokens = _item_tokens(self.salt, list_id, names, active)
+            if tokens.count(token) != 1 or not self._fresh():
+                return "stale"
+            item_id, version, _ = active[tokens.index(token)]
+            if not await self.job(_claim_completion, ident, request):
+                return None
+            if (not await self.job(_completion_enabled)
+                    or not self._current(api, list_id) or not self._fresh()):
+                return status
+            # The only operation is checking this exact, versioned item.
+            # Never replay an ambiguous response, even following a restart.
+            status = "unconfirmed"
+            accepted = False
+            with suppress(Exception):
+                async with asyncio.timeout(_QUERY_TIMEOUT):
+                    reply = await api.set_todo_list_item_checked_status(list_id, item_id, True, version)
+                    accepted = reply is not False
+            async with asyncio.timeout(40):
+                for delay in (0, 1, 3):
+                    await asyncio.sleep(delay)
+                    if not self._current(api, list_id):
+                        break
+                    # The active-count shortcut may omit all checked history.
+                    # If the write timed out, absence alone is inconclusive.
+                    checked = {item_id: -1}
+                    remaining = []
+                    _, complete = await _read_items(api, list_id, active=remaining, checked=checked)
+                    if (complete and self._current(api, list_id)
+                            and not any(row[0] == item_id for row in remaining)
+                            and (accepted or checked[item_id] > version)):
+                        return "completed"
+        except Exception:
+            pass
+        return status
 
 
 async def _add_ingredient(hass, ident, api, list_id):
@@ -314,9 +500,10 @@ async def _add_ingredient(hass, ident, api, list_id):
     return status
 
 
-async def _recipe_worker(hass):
+async def _recipe_worker(hass, writes=None):
     """Serialize additions separately from the read-only timer and list mirrors."""
     ready = _Snapshot(_EXCHANGE / "recipe-ready.json")
+    writes = writes or asyncio.Lock()
     next_heartbeat = 0.0
     loop = asyncio.get_running_loop()
     try:
@@ -334,8 +521,9 @@ async def _recipe_worker(hass):
                         await hass.async_add_executor_job(ready.publish, {
                             "schema": 1, "sampled_at": datetime.now(_UTC).isoformat()})
                         next_heartbeat = loop.time() + _REFRESH_INTERVAL
-                    if queue:
-                        status = await _add_ingredient(hass, queue[0], *target)
+                    if queue and not writes.locked():
+                        async with writes:
+                            status = await _add_ingredient(hass, queue[0], *target)
                         if status is not None:
                             await hass.async_add_executor_job(_recipe_result, queue[0], status)
             except Exception:
@@ -447,16 +635,17 @@ async def async_setup(hass, config):
         from .shopping import mirror_shopping
 
         alerts = _Snapshot(_EXCHANGE / "echo-alerts.json")
+        writes = asyncio.Lock()
         hass.async_create_background_task(
             _mirror(hass, _Snapshot(_EXCHANGE / _SNAPSHOT), alerts),
             "Flight Wall Echo timer bridge",
         )
         hass.async_create_background_task(
-            mirror_shopping(hass, _Snapshot(_EXCHANGE / "echo-shopping.json")),
+            mirror_shopping(hass, _Snapshot(_EXCHANGE / "echo-shopping.json"), _Completions(hass, writes)),
             "Flight Wall Alexa shopping list",
         )
         hass.async_create_background_task(
-            _recipe_worker(hass), "Flight Wall recipe ingredients",
+            _recipe_worker(hass, writes), "Flight Wall recipe ingredients",
         )
 
     async_at_started(hass, start)

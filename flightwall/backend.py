@@ -24,6 +24,7 @@ from .flight_brief_view import brief_rows
 from .commute import CommuteStore, attach_commute_plan
 from .recipe_mail import RecipeMail, ShoppingMail
 from .recipe_shopping import RecipeShopping
+from .family_groceries import FamilyGroceries
 from .household_calendar import HouseholdCalendars
 from .presence import PresenceStore
 from .messages import MessageFeeds
@@ -119,6 +120,8 @@ class Runtime:
         self.airline_mail = AirlineMail(data_dir, self.config.get)
         self.breeze_mail = AirlineMail(data_dir, self.config.get, person="chris")
         self.shopping_list = ShoppingListStore(data_dir)
+        self.groceries = FamilyGroceries(data_dir, self._shopping_mail_enabled, self.shopping_list,
+                                        lambda payload: self._shopping_edit("remove", payload))
         self.shopping_alerts = ShoppingAlerts(data_dir, self.config.get, list_source=self.shopping_list)
         self.household = HouseholdCalendars(data_dir, self.config.get)
         self.chris_agenda = ChrisAgenda(data_dir, self.config.get, lambda: self.household.client_for("chris"))
@@ -721,7 +724,15 @@ class Runtime:
             recipe_status = "unavailable" if create else "unconfirmed"
             try:
                 if self._recipe_mail_enabled():
-                    status = self.recipe_mail.queue(option, day, generation, create=create)
+                    extras = {}
+                    if create and self._shopping_mail_enabled():
+                        try:
+                            selected = self.recipe_shopping.selected_items(option, day, generation)
+                            if selected:
+                                extras["groceries"] = selected
+                        except (OSError, ValueError, KeyError, TypeError, RecursionError):
+                            pass  # Keep the actual recipe deliverable if a checklist needs repair.
+                    status = self.recipe_mail.queue(option, day, generation, create=create, **extras)
                     if status in ("queued", "accepted", "unconfirmed", "expired"):
                         recipe_status = status
             except (OSError, ValueError, TypeError, KeyError, OverflowError, RecursionError, PersonalError):
@@ -1033,7 +1044,7 @@ class Runtime:
         pantry = Pantry(self.data_dir)
         next_sample = 0
         while not self.stop_event.is_set():
-            for mail in (self.recipe_shopping, self.recipe_mail, self.shopping_mail):
+            for mail in (self.recipe_shopping, self.groceries, self.recipe_mail, self.shopping_mail):
                 try:
                     mail.poll()
                 except Exception:
@@ -1103,6 +1114,7 @@ class Runtime:
             "companion_select_option": lambda payload: self.select_dinner_option(payload, companion=True),
             "companion_recipe": self.recipe_mail.selection_status,
             "companion_checklist": self.recipe_shopping.checklist,
+            "companion_groceries": self.groceries.view,
             "update_presence": self.update_presence,
             "receive_notification": self.receive_notification,
             "setup_get": self.setup_get, "setup_save": self.setup_save,

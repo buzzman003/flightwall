@@ -1,3 +1,18 @@
+FLIGHT WALL 0.4.88 — SHOPPING BY STORE
+
+In a paired Companion, open Shopping list. Choose Walmart or Publix in
+Destin, or Sam’s Club in Fort Walton Beach. The family shares this choice.
+Groups are approximate store sections. The TV ticker and new shopping
+emails follow the same order. Check off an Alexa item while the board and
+Home Assistant are running. Wait for confirmation before retrying.
+Items marked Flight Wall only stay on the local list.
+
+In the pantry, expand Likely at home for an alphabetical list. Answering
+Don’t have changes inventory only. To buy ingredients, open a recipe,
+select the ones you need and add them before sending the meal to the TV.
+With recipe email configured, the email includes those items by section.
+The automatic full list email still follows confirmed additions.
+
 FLIGHT WALL 0.4.87 — LEAVE A MESSAGE
 
 In your paired Companion, open Leave a message. Choose Voice message or

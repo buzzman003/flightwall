@@ -14,6 +14,24 @@
 <section class="flight" id="buzz">
 <div class="row"><p class="tag">Where’s Buzz?</p><button class="link" id="refresh">Refresh ↻</button></div>
 <h1 id="route"></h1><div id="flightDetails"></div></section>
+<details id="shopping-list">
+<summary>
+<svg viewBox="0 0 32 32" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+<path d="M3 5h4l3 14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-1.6L29 9H8M14 13l2.5 2.5L21 11"/><circle cx="13" cy="26" r="1.6"/><circle cx="24" cy="26" r="1.6"/></svg>
+<span>Shopping list<small id="shopSummary">Shop by store section · Check items off</small></span>
+</summary>
+<div id="shopBody">
+<div id="stores" role="group" aria-label="Preferred store for both of you">
+<button type="button" data-store="walmart">Walmart</button>
+<button type="button" data-store="publix">Publix</button>
+<button type="button" data-store="sams">Sam’s Club</button></div>
+<p class="hint" id="shopStoreHelp">Choose a store to sort the shared list for both of you.</p>
+<div class="row"><button type="button" id="shopAdd" data-act="shopping">＋ Add item</button>
+<button type="button" id="shopRefresh" class="link">Refresh ↻</button></div>
+<p id="shopStatus" role="status"></p>
+<p id="shopNotice" class="hint"></p>
+<div id="shopSections"></div>
+</div></details>
 <details id="share-tv">
 <summary>
 <svg viewBox="0 0 32 32" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -134,13 +152,13 @@
 <button id="todayMenu" aria-pressed="false">Today</button><button id="tomorrowMenu" aria-pressed="false">Tomorrow</button></div>
 <h3 id="menuDate" aria-live="polite"></h3>
 <details id="pantry" hidden><summary><span>What’s on hand?</span><span id="pantryCount"></span></summary>
-<div id="pantryItems"></div></details>
+<div id="pantryItems"></div><button type="button" class="link" id="retryPantry" hidden>Refresh pantry ↻</button></details>
 <p class="hint" id="choices"></p><div class="grid" id="ideas"></div>
 <p class="hint" id="favoriteStatus" role="status"></p>
 <div id="library" hidden>
 <details id="favorites"><summary><span><span aria-hidden="true">★</span> &nbsp;Shared favorites</span><span id="favoriteCount"></span></summary><div id="favoriteRows"></div></details>
 <details id="planner"><summary><span>Weekly dinner planner</span><span id="planCount"></span></summary>
-<p class="hint">Plan a main dish and dessert separately for each day. Choose &amp; email puts that recipe on the TV and sends it to Lisa.</p>
+<p class="hint">Plan a main dish and dessert separately for each day. Send to TV &amp; email puts the recipe on the TV and sends it to Lisa.</p>
 <div id="weekRows"></div></details></div>
 <button class="wide" data-act="dinner">Set our own dinner</button></section>
 <section id="familyMedia"><p class="tag">Saved album</p><h2>Family photos &amp; videos</h2>

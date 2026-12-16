@@ -51,22 +51,37 @@ class EchoShopping:
 
     def add_to_ticker(self, state, tick, now, *, permitted):
         """Merge into this frame only. The stored and remotely readable list stays separate."""
+        from .grocery_sections import get_store, group_items
+
         if not permitted:
             self.next_poll = float("-inf")
             self.sample = None
+            self._ticker_key = None
             return
         if tick >= self.next_poll:
             self.next_poll = tick + 1
             self.sample = _snapshot(self.data_dir, now)
-        if self.sample is None or not -CLOCK_SKEW <= now - self.sample[0] < MAX_AGE:
-            return
+            self._store = get_store(self.data_dir)
         shopping = state.get("shopping_list")
-        if not isinstance(shopping, dict) or not self.sample[1]:
+        if not isinstance(shopping, dict):
+            self._ticker_key = None
             return
-        rows = [{"name": name} for name in self.sample[1]]
+        rows = []
+        if self.sample is not None and -CLOCK_SKEW <= now - self.sample[0] < MAX_AGE:
+            rows = [{"name": name} for name in self.sample[1]]
         local = shopping.get("items")
         if isinstance(local, list):
             known = {row["name"].casefold() for row in rows}
             rows.extend(row for row in local if isinstance(row, dict) and isinstance(row.get("name"), str)
                         and row["name"].casefold() not in known)
-        state["shopping_list"] = {**shopping, "items": rows}
+        # Preserve the ticker's existing 100-item priority. Cache the order,
+        # not the item dictionaries, so fresh metadata survives each frame.
+        names = tuple(row["name"] for row in rows[:100])
+        key = self._store, names
+        if getattr(self, "_ticker_key", None) != key:
+            indexed = [{"name": name, "index": i} for i, name in enumerate(names)]
+            self._ticker_order = [row["index"] for group in group_items(indexed, self._store)
+                                  for row in group["items"]]
+            self._ticker_key = key
+        ordered = [rows[i] for i in self._ticker_order] + rows[100:]
+        state["shopping_list"] = {**shopping, "items": ordered}

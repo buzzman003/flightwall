@@ -333,6 +333,6 @@ class Pantry:
             elif state in {"have", "skip"} and name not in available:
                 estimates[name] = "recheck"
         return {"revision": book["revision"], "week": str(start), "checked": len(seen),
-                "due": due[:40], "items": estimates,
+                "due": due, "items": estimates,
                 "matches": matches[:3], "idea": idea,
                 "made": [key for key, stamp in book["made"].items() if stamp == str(today)]}

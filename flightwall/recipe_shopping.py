@@ -63,7 +63,7 @@ def _selection(action, index, ingredients, slots):
 
 
 class RecipeShopping:
-    """Keep receipt states on the board, never expose Alexa's list to phones."""
+    """Only offer recipe writes for a specific board-validated checklist."""
 
     def __init__(self, data_dir, enabled, schedule):
         self.directory = Path(data_dir)
@@ -129,6 +129,31 @@ class RecipeShopping:
             return {"ready": ready, "gathered": row["gathered"],
                     "items": [entries.get(slot, {}).get("status") for slot in slots],
                     "mailUnavailable": any(item.get("mail") is False for item in entries.values())}
+
+    def selected_items(self, option, day, generation):
+        """Read explicit choices for this exact recipe. Pantry checks are not purchases."""
+        with self.lock:
+            row = self._load().get(f"{day}/{generation}/{option['number']}")
+            if not row or row["gathered"]:
+                return []
+            current = read_shopping_items(self.directory) if self.enabled() else None
+            normalize = lambda text: " ".join(unicodedata.normalize("NFKC", text).casefold().split())
+            active = {normalize(name) for name in current or []}
+            entries = row["items"]
+            lines = option["ingredients"]
+            result = {}
+            for slot, line in zip(_ingredient_slots(lines, entries), lines):
+                receipt = entries.get(slot)
+                if not receipt:
+                    continue
+                # A new add can arrive before the mirror refreshes. A previously confirmed
+                # purchase absent from a later complete list should stay off the email.
+                if (current is not None and receipt["status"] in ("added", "existing")
+                        and normalize(line) not in active
+                        and datetime.now(timezone.utc) - _utc_stamp(receipt["at"]) > timedelta(seconds=130)):
+                    continue
+                result.setdefault(slot, line)
+            return list(result.values())
 
     def _enqueue(self, rows, row, selected, stamp):
         jobs = []

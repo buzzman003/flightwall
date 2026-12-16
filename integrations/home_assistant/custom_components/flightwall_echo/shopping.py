@@ -67,7 +67,7 @@ def _exact_active_count(page, list_id):
     return None if capped else count
 
 
-async def _read_items(api, list_id):
+async def _read_items(api, list_id, *, active=None, checked=None):
     # aioamazondevices 18.0.4's public get_todo_list_items drops nextToken.
     # Use its existing authenticated read transport for the same v2 endpoint.
     handler = api._todo_handler
@@ -96,22 +96,31 @@ async def _read_items(api, list_id):
             raise ValueError("Unexpected shopping page size")
         for row in rows:
             item_id = row.get("itemId") if isinstance(row, Mapping) else None
-            if not isinstance(item_id, str) or not item_id:
+            if not isinstance(item_id, str) or not item_id or row.get("listId", list_id) != list_id:
                 raise ValueError("Missing shopping item ID")
             key = sha256(item_id.encode()).digest()
             name = _active_name(row)
+            version = row.get("version")
+            if type(version) is not int or not 0 <= version < 2 ** 63:
+                version = None  # A missing version permits viewing, never a write.
+            identity = (row.get("itemName") if name is not None else None, version)
             if key in seen_items:
-                if seen_items[key] != name:
+                if seen_items[key] != identity:
                     # The same item changed between pages. Retry on the next read.
                     raise ValueError("Shopping list changed during read")
                 continue
-            seen_items[key] = name
+            seen_items[key] = identity
             if name is not None:
                 if len(names) == _MAX_ITEMS:
                     return names, False
                 names.append(name[:256])
                 if len(name) > 256:
                     return names, False
+                if active is not None:
+                    active.append((item_id, version, row["itemName"]))
+            elif checked is not None and item_id in checked and version is not None:
+                # A single requested item, never an export of completed history.
+                checked[item_id] = version
         token = page.get("nextToken")
         if token is not None and (not isinstance(token, str) or len(token) > 16384):
             raise ValueError("Invalid shopping continuation")
@@ -131,7 +140,7 @@ async def _read_items(api, list_id):
     return names, False
 
 
-async def mirror_shopping(hass, sink):
+async def mirror_shopping(hass, sink, completion=None):
     """Pull on account/list changes, Amazon push updates, and once a minute."""
     loop = asyncio.get_running_loop()
     previous = None
@@ -139,6 +148,8 @@ async def mirror_shopping(hass, sink):
     published = False
     try:
         await hass.async_add_executor_job(sink.clear)
+        if completion is not None:
+            await completion.clear()
         while True:
             try:
                 entries = hass.config_entries.async_loaded_entries("alexa_devices")
@@ -148,6 +159,11 @@ async def mirror_shopping(hass, sink):
                          if allowed and coordinator is not None else [])
                 if len(lists) == 1 and coordinator.last_update_success:
                     list_id = lists[0].id
+                    if (completion is not None and (previous is not None or loop.time() >= retry_after)
+                            and await completion.poll(coordinator.api, list_id)):
+                        # Re-read immediately after a checkoff. HA push may arrive
+                        # later, or be absent if the phone sent the same update.
+                        previous, retry_after = None, 0
                     # HA's push handler mutates its per-list dictionary in place.
                     # This signature is a change hint, never our proof of freshness.
                     cached = coordinator.todo_list_items.get(list_id, {})
@@ -158,20 +174,29 @@ async def mirror_shopping(hass, sink):
                         previous = revision
                         retry_after = tick + _MIN_READ_INTERVAL
                         next_read = tick + _REFRESH
+                        api = coordinator.api
+                        rows = []
                         async with asyncio.timeout(40):
-                            names, complete = await _read_items(coordinator.api, list_id)
+                            names, complete = await _read_items(api, list_id, active=rows)
                         active = hass.config_entries.async_loaded_entries("alexa_devices")
-                        if len(active) != 1 or active[0].runtime_data is not coordinator:
+                        if (len(active) != 1 or active[0].runtime_data is not coordinator
+                                or coordinator.api is not api or not coordinator.last_update_success
+                                or [item.id for item in api.todo_lists if item.list_type == "SHOP"] != [list_id]
+                                or not await hass.async_add_executor_job(_enabled, sink.path.parent)):
                             raise ValueError("Alexa account changed")
                         payload = {"schema": 1, "sampled_at": datetime.now(timezone.utc).isoformat(),
                                    "complete": complete, "items": names}
                         await hass.async_add_executor_job(sink.publish, payload)
                         published = True
+                        if completion is not None:
+                            await completion.publish(api, list_id, payload, rows)
                 else:
                     previous = None
                     if published:
                         await hass.async_add_executor_job(sink.clear)
                         published = False
+                        if completion is not None:
+                            await completion.clear()
             except Exception:
                 # Account/API errors can include private information. A failed read
                 # never renews the snapshot or becomes a confirmed empty list.
@@ -179,9 +204,15 @@ async def mirror_shopping(hass, sink):
                     with suppress(OSError):
                         await hass.async_add_executor_job(sink.clear)
                     published = False
+                if completion is not None:
+                    with suppress(OSError):
+                        await completion.clear()
                 previous = None
                 retry_after = loop.time() + _REFRESH
             await asyncio.sleep(_CHECK)
     finally:
         with suppress(OSError):
             await hass.async_add_executor_job(sink.clear, True)
+        if completion is not None:
+            with suppress(OSError):
+                await completion.clear(close=True)

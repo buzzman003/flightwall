@@ -57,7 +57,8 @@ def test_one_email_after_last_distinct_addition_survives_restart_and_includes_en
     batch.smtp.send_message.assert_called_once()
     message = batch.smtp.send_message.call_args.args[0]
     assert message["To"] == SETTINGS["recipient"] and message["Subject"] == "Alexa shopping list"
-    assert message.get_content().splitlines() == ["- Olives", "- Fresh basil", "- Coffee"]
+    assert message.get_content().splitlines() == [
+        "Walmart · Destin", "", "Produce", "- Fresh basil", "", "Pantry", "- Olives", "", "Beverages", "- Coffee"]
     assert restarted.status()["recent"]["accepted"] == 1
     assert set(next(iter(json.loads(mail.outbox.read_text()).values()))) == {"created_at", "status", "binding"}
 
@@ -67,7 +68,8 @@ def test_voice_email_does_not_wait_for_recipe_email(batch):
     assert batch.mail.queue_list("voice-request", lambda: ["Oil"]) == "queued"
     batch.mail.poll()
     batch.smtp.send_message.assert_called_once()
-    assert batch.smtp.send_message.call_args.args[0].get_content().splitlines() == ["- Oil"]
+    assert batch.smtp.send_message.call_args.args[0].get_content().splitlines() == [
+        "Walmart · Destin", "", "Pantry", "- Oil"]
     assert batch.mail.status()["recent"]["scheduled"] == 1
     batch.read.assert_not_called()
 

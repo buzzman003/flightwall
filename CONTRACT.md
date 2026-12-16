@@ -1,3 +1,17 @@
+## 0.4.88 Family shopping
+
+Only paired family browsers outside guest and demo modes can view the
+shared shopping endpoint. Keep the store preference, receipts and private
+exchange files out of releases. Section groupings are estimates.
+
+Home Assistant adapter 1.3.0 requires shopping-enabled plus an empty private
+shopping-complete-enabled file (0600) in echo-timer-import for check-offs.
+Recipe additions retain the separate recipe-add-enabled opt-in. Bind each
+completion to one current item and version on a complete fresh list.
+Never resolve a check-off solely by name or retry an uncertain write.
+Pantry verification never queues purchases. Bind recipe email selections
+to their exact day, menu generation and option. Preserve the fixed recipient.
+
 ## 0.4.87 Family messages
 
 Paired family browsers can send voice and video messages for the shared

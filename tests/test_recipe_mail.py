@@ -36,7 +36,8 @@ def test_shopping_email_delivers_the_native_snapshot_once_only_to_bound_recipien
     smtp.send_message.assert_called_once()
     msg = smtp.send_message.call_args.args[0]
     assert msg["To"] == SETTINGS["recipient"] and msg["Subject"] == "Alexa shopping list"
-    assert msg.get_content().splitlines() == ["- Olives", "- Whole milk"]
+    assert msg.get_content().splitlines() == [
+        "Walmart · Destin", "", "Dairy, eggs & refrigerated", "- Whole milk", "", "Pantry", "- Olives"]
     assert "Olives" not in queue.outbox.read_text()
 
 
