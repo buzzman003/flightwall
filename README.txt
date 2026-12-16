@@ -1,4 +1,10 @@
-FLIGHT WALL 0.4.93 — NIGHT CALLS
+FLIGHT WALL 0.4.94 — QUIETER NIGHTS
+
+During scheduled sleep, Flight Wall clears the TV once and pauses drawing
+the cards. W still wakes the board for the night. New family calls can
+still interrupt sleep. This setting keeps the computer running.
+
+0.4.93 — NIGHT CALLS
 
 On a paired phone, open Share to TV. Above Camera + voice, check whether
 Flight Wall is awake or sleeping. Preview stays on your phone. Start on TV

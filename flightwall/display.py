@@ -1237,6 +1237,17 @@ class DisplayScreen:
         if texture is not None:
             self.gl.glDeleteTextures([texture])
 
+    def blank(self):
+        """Clear the full output directly, without expanding/uploading an LED frame."""
+        self._forget_motion()
+        self._shared_still = None
+        if self.gl:
+            self.gl.glClearColor(0, 0, 0, 1)
+            self.gl.glClear(self.gl.GL_COLOR_BUFFER_BIT)
+        else:
+            self.screen.fill((0, 0, 0))
+        self.pygame.display.flip()
+
     def _draw_motion(self, frame, config, size):
         """Scale moving RGB frames on the GPU. Never change the board's texture."""
         GL = self.gl
@@ -1534,8 +1545,12 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
         pygame.quit()
         raise
     config = dict(status["config"])
-    initial_status = fresh_household_status(status, config, datetime.now(timezone.utc))
-    entries = build_rotation(initial_status, config, datetime.now(timezone.utc))
+    initial_now = datetime.now(timezone.utc)
+    if is_sleeping(config, initial_now):
+        initial_status, entries = {}, []
+    else:
+        initial_status = fresh_household_status(status, config, initial_now)
+        entries = build_rotation(initial_status, config, initial_now)
     cursor = RotationCursor(entries, time.monotonic())
     card_transition = CardTransition()
     logo_key, logo_started = None, 0.0
@@ -1563,6 +1578,7 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
     timer_transition = TimerStripTransition(bool(visible_timers(initial_status, datetime.now(timezone.utc))))
     ticker_started_at = last_fetch
     ticker_names = tuple(shopping_ticker_names(initial_status))
+    del initial_status
     camera_card_active = False
     taxi_replay = TaxiReplay()
     wake_window = None
@@ -1573,6 +1589,9 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
     awake_call_id = None
     prompt = answered = None
     held_answers = set()
+    parked = black = False
+    repaint_events = (pygame.WINDOWEXPOSED, pygame.WINDOWSHOWN, pygame.WINDOWRESTORED,
+                      pygame.WINDOWFOCUSGAINED, pygame.WINDOWSIZECHANGED, pygame.VIDEOEXPOSE)
 
     def window_focused():
         try:
@@ -1605,6 +1624,31 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
         nonlocal settings_group, settings_rows, settings_row
         settings_group = (settings_group + direction) % len(GROUPS)
         settings_rows, settings_row = GROUPS[settings_group][1], 0
+
+    def draw_controls(frame):
+        if settings_open or help_open:
+            draw = ImageDraw.Draw(frame)
+            draw.rectangle((36, 28, 476, 229), fill=PANEL, outline=CYAN)
+            _text(draw, (52, 41), "FLIGHT WALL / " + ("SETTINGS" if settings_open else "CONTROLS"), CYAN)
+            if settings_open:
+                draw_options(draw, config, settings_group, settings_row)
+            else:
+                for i, line in enumerate((
+                    "LEFT/RIGHT BACK/NEXT / TAB NEXT", "SPACE PAUSE / P HOLD 45 SEC",
+                    "S SETTINGS / L LED EFFECT ON-OFF", "G HIDE MESSAGES & PRIVATE CARDS",
+                    "R REFRESH CALENDAR / ESC EXIT", "GAMEPAD: D-PAD/STICK BACK/NEXT",
+                    "A NEXT / B SETTINGS / SELECT EXIT", "CAMERA / V ONE / A FROM HERE / B LIST",
+                    "W WAKE THIS NIGHT / T TAXI REPLAY",
+                )):
+                    _text(draw, (52, 66 + 20 * i), line, WHITE if i < 6 else MUTED)
+        if error:
+            draw = ImageDraw.Draw(frame)
+            draw.rectangle((0, 233, 511, 255), fill=PANEL)
+            _text(draw, (8, 241), error, AMBER, max_width=496)
+        elif config.get("guest_mode") is True:
+            draw = ImageDraw.Draw(frame)
+            draw.rectangle((0, 233, 511, 255), fill=PANEL)
+            _text(draw, (8, 241), "GUEST MODE / MESSAGES & PRIVATE CARDS HIDDEN", AMBER, max_width=496)
 
     def add_overlays(frame, state, now, wall_now, *, permitted):
         nonlocal displayed_alert
@@ -1642,6 +1686,8 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
             dismiss_note = None
             lost_focus = False
             for event in pygame.event.get():
+                if event.type in repaint_events:
+                    black = False
                 if event.type in (pygame.WINDOWFOCUSLOST, pygame.WINDOWHIDDEN, pygame.WINDOWMINIMIZED):
                     lost_focus = True
                     held_answers.clear()  # The key-up may go to another window.
@@ -1802,7 +1848,6 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
                     error = "BACKEND OFFLINE / PRIVATE CARDS HIDDEN"
                 last_fetch = now
             wall_now = datetime.now(timezone.utc)
-            current_status = fresh_household_status(status, config, wall_now, backend_available=backend_available)
             # This session can skip one active window. Never arm a future
             # night, persist the override, or change service polling policies.
             sleeping = is_sleeping(config, wall_now)
@@ -1813,6 +1858,37 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
                 if wake_requested or wake_window != sleep_window:
                     wake_window = sleep_window if wake_requested else None
                 sleeping = wake_window is None
+            if sleeping:
+                if not parked:
+                    # Release all media, including paused decoders, before a
+                    # possible overnight call. Never keep a transition frame.
+                    card_transition.cancel()
+                    notes.slots(now, wall_now, False)
+                    highlights.update(now, wall_now, timezone.utc, permitted=False)
+                    movies.slot(now, False, None, False)
+                    couple_photos.refresh(now, False, None)
+                    echo_shopping.add_to_ticker({}, now, wall_now, permitted=False)
+                    echo_timers.visible(now, wall_now, permitted=False)
+                    echo_alerts.visible(now, wall_now, permitted=False)
+                    _decode_artwork_png.cache_clear()
+                    camera_card_active = False
+                    dismiss_ready = displayed_alert = logo_key = None
+                    ticker_names = last_agenda_ids = ()
+                    timer_transition = TimerStripTransition()
+                    entries = []
+                    cursor.reconcile(entries, now)
+                    frame = state = entry = deck = original_entries = video = thumbnail = None
+                # Only session metadata and the live privacy gates are needed.
+                # Build the household context again before any card can return.
+                current_status = {"quick_share": status.get("quick_share"), "demo": status.get("demo"),
+                                  "snapshot": status.get("snapshot"),
+                                  "backend_available": backend_available and status.get("backend_available", True) is True}
+            else:
+                black = False
+                current_status = fresh_household_status(status, config, wall_now, backend_available=backend_available)
+                if parked:
+                    timer_transition = TimerStripTransition(bool(visible_timers(current_status, wall_now)))
+            parked = sleeping
             private_display_ready = couple_photos_display_ready(current_status, config)
             share_allowed = private_display_ready and not (help_open or settings_open or error
                                                            or current_status.get("demo"))
@@ -1836,6 +1912,7 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
             if not active_call:
                 prompt = answered = None
             if share_allowed and share.active:
+                black = False
                 # This is an interruption, never a new slot. Skip deck rendering,
                 # decoder activity, agenda receipts and nearby polling entirely.
                 if shared_since is None:
@@ -1912,6 +1989,28 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
                 logo_started += elapsed
                 ticker_started_at += elapsed
                 shared_since = None
+            if sleeping:
+                if settings_open or help_open:
+                    black = False
+                    frame = Image.new("RGB", BASE_SIZE)
+                    draw_controls(frame)
+                    screen.draw(frame, config)
+                elif not black:
+                    if hasattr(screen, "blank"):
+                        screen.blank()
+                    else:
+                        screen.draw(Image.new("RGB", BASE_SIZE), config)
+                    frame = None
+                    black = True
+                if max_frames is None and activity_view != "other":
+                    report_display_activity(connection, "other")
+                activity_view = "other"
+                if frame_complete():
+                    break
+                # Poll SDL and the two-second status heartbeat without
+                # rebuilding the deck or swapping identical black buffers.
+                clock.tick(8)
+                continue
             static_hours = config.get("static_card_hours", 0)
             note_allowed = share_allowed and not sleeping and running and not lost_focus and window_focused()
             if note_allowed and dismiss_note and dismiss_note == notes.key == cursor.key:
@@ -2052,29 +2151,7 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
             guard = (transition_signature(current_status, config, entries, backend_available, wall_now)
                      if animations_allowed and state["view"] in ANIMATED_VIEWS else None)
             frame = card_transition.render(frame, entry["key"], guard, now, view=state["view"], enabled=animations_allowed)
-            if settings_open or help_open:
-                draw = ImageDraw.Draw(frame)
-                draw.rectangle((36, 28, 476, 229), fill=PANEL, outline=CYAN)
-                _text(draw, (52, 41), "FLIGHT WALL / " + ("SETTINGS" if settings_open else "CONTROLS"), CYAN)
-                if settings_open:
-                    draw_options(draw, config, settings_group, settings_row)
-                else:
-                    for i, line in enumerate((
-                        "LEFT/RIGHT BACK/NEXT / TAB NEXT", "SPACE PAUSE / P HOLD 45 SEC",
-                        "S SETTINGS / L LED EFFECT ON-OFF", "G HIDE MESSAGES & PRIVATE CARDS",
-                        "R REFRESH CALENDAR / ESC EXIT", "GAMEPAD: D-PAD/STICK BACK/NEXT",
-                        "A NEXT / B SETTINGS / SELECT EXIT", "CAMERA / V ONE / A FROM HERE / B LIST",
-                        "W WAKE THIS NIGHT / T TAXI REPLAY",
-                    )):
-                        _text(draw, (52, 66 + 20 * i), line, WHITE if i < 6 else MUTED)
-            if error:
-                draw = ImageDraw.Draw(frame)
-                draw.rectangle((0, 233, 511, 255), fill=PANEL)
-                _text(draw, (8, 241), error, AMBER, max_width=496)
-            elif config.get("guest_mode") is True:
-                draw = ImageDraw.Draw(frame)
-                draw.rectangle((0, 233, 511, 255), fill=PANEL)
-                _text(draw, (8, 241), "GUEST MODE / MESSAGES & PRIVATE CARDS HIDDEN", AMBER, max_width=496)
+            draw_controls(frame)
             echo_shopping.add_to_ticker(
                 state, now, wall_now, permitted=private_display_ready and not sleeping
                 and config.get("shopping_ticker_visible") is True and config.get("shopping_ticker_enabled") is True)
@@ -2101,8 +2178,6 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
                                           wall_now)
                     if show_couple_photo:
                         attach_couple_photo(frame, state, config, couple_photos, display_surface.get_size())
-            if sleeping and not (settings_open or help_open):
-                frame = Image.new("RGB", frame.size)
             screen.draw(frame, config)
             if not notes.key or dismiss_held:
                 dismiss_ready = None

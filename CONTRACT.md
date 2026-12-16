@@ -1,3 +1,11 @@
+## 0.4.94 Idle display
+
+Enter sleep with no active card, transition, camera player or family media.
+Clear both presentation paths directly on entry and on exposure. Skip
+compositing while idle and check input at 8 Hz. Keep the status heartbeat,
+privacy gates, local controls, W override and new-call handling active.
+Rebuild from current household context before displaying cards on wake.
+
 ## 0.4.93 Night calls
 
 Use the effective native sleep state, including the local W override, for

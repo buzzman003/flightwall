@@ -1,3 +1,11 @@
+0.4.94 IDLE DISPLAY
+
+Simulate a minute of uninterrupted sleep and check one clear, no deck
+builds, continued input and status checks. Exercise GL and software clearing,
+exposure, settings, call ending, W and morning wake. The simulated clock
+does not measure host power or TV standby. For comparisons, sample the
+same idle system after startup settles, with no call or media running.
+
 0.4.93 NIGHT CALLS
 
 With synthetic phones and a simulated clock, verify the first status,
