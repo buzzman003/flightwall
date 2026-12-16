@@ -254,7 +254,9 @@ def _radio_inset(draw, scene, x, y, u, text, *, attributed):
     text(left, y+u(61), "LAST SEEN", 15, AQUA)
     text(right, y+u(61), f"{age} MIN AGO" if age else "JUST NOW", 17, GOLD, "rm")
     text(mid, y+u(87), topic_for(protocol, label), 25, ICE, "mm", True)
-    text(mid, y+u(113), f"{count} MESSAGE{'S' if count != 1 else ''} IN {WINDOW//60} MIN", 16, ICE, "mm")
+    total = ("LATEST MESSAGE" if link.get("count_incomplete")
+             else f"{count} MESSAGE{'S' if count != 1 else ''} IN {WINDOW//60} MIN")
+    text(mid, y+u(113), total, 16, ICE, "mm")
     text(left, y+u(144), protocol, 17, AQUA)
     text(right, y+u(144), "LABEL "+label if label else "UNCLASSIFIED", 15, AQUA, "rm")
     credit = "SENDER UNKNOWN" if attributed else "ADSB.lol   /   ODbL 1.0"
@@ -333,10 +335,10 @@ def hud(scene, size, inside, night, *, shot=None):
         d.rounded_rectangle((right-u(169),u(87),right,u(120)),u(8),fill=INK)
         text(right-u(84),u(103),"T   /   "+replay_hint(scene),16,AQUA,"mm")
     if scene.get("paused") or scene.get("hold_seconds"):
-        flag = "PAUSED" if scene.get("paused") else "DELAY  %d s" % scene["hold_seconds"]
+        flag = "ROTATION PAUSED" if scene.get("paused") else "DELAY  %d s" % scene["hold_seconds"]
         pos = u(53) + int(h*scene.get("top_reserved_fraction", 0))
-        d.rounded_rectangle((w//2-u(92),pos-u(21),w//2+u(92),pos+u(21)),u(9),fill=INK)
-        text(w//2,pos,flag,23,GOLD,"mm",True)
+        d.rounded_rectangle((w//2-u(122),pos-u(21),w//2+u(122),pos+u(21)),u(9),fill=INK)
+        text(w//2,pos,flag,20,GOLD,"mm",True)
     here = scene["longitude"], scene["latitude"]
     near = field_side(scene)
     _, height = field_height(scene)

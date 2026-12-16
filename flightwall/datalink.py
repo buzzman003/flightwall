@@ -258,9 +258,18 @@ def for_scene(state, config, phase, now):
         latest, first = stamp(row["observed_at"]), stamp(row["oldest_at"])
         times = status["times"]
         begin = stamp(times.get("actual_out") or times.get("actual_off") or times.get("actual_on"))
-        if not (begin <= first <= latest <= now and (now - first).total_seconds() < WINDOW):
+        if (not begin <= first <= latest <= now or (now - latest).total_seconds() >= WINDOW
+                or (latest - first).total_seconds() >= WINDOW or (row["count"] == 1 and first != latest)):
             return None
     except (TypeError, ValueError, KeyError, AttributeError, OverflowError):
         return None
-    return dict(count=row["count"], age_minutes=int((now - latest).total_seconds() // 60),
-                protocol=row["protocol"], label=row["label"], direction="unknown")
+    result = dict(count=row["count"], age_minutes=int((now - latest).total_seconds() // 60),
+                  protocol=row["protocol"], label=row["label"], direction="unknown")
+    # During a pause the oldest member can expire before the next snapshot.
+    # Only the newest is provably fresh. Do not present an outdated total or
+    # expose a message history just to recompute it between backend polls.
+    if (now - first).total_seconds() >= WINDOW:
+        result["count"] = 1
+        if row["count"] > 2:
+            result["count_incomplete"] = True
+    return result

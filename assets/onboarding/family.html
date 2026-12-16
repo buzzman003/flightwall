@@ -213,6 +213,12 @@
 <p id="renewHelp"></p><p class="hint">You can renew early with a new one-time code. Your other devices stay connected.</p>
 <form id="renew"><label>New pairing code<input id="renewCode" autocapitalize="characters" autocomplete="one-time-code" maxlength="16" required></label><button class="primary">Renew this browser</button></form>
 <p role="status" id="renewStatus"></p></details>
+<section id="wakeControls" hidden aria-label="Wake computers">
+<p class="tag">Home computers</p>
+<div class="grid"><button type="button" id="wakeDesktop">Wake desktop</button>
+<a id="wakeMini" target="_blank" rel="noreferrer noopener" hidden>Wake mini PC ↗</a></div>
+<p class="hint" id="wakeHelp" hidden>While the desktop is awake, open and bookmark the mini PC wake page. Use that bookmark over Tailscale if Flight Wall is offline.</p>
+<p id="wakeStatus" role="status"></p></section>
 <footer><span id="zone"></span><button class="link" id="logout">Disconnect browser</button></footer></div>
 <dialog id="unpackReview" aria-labelledby="unpackHeading">
 <p class="tag">Shared pantry</p><h2 id="unpackHeading">What came home?</h2>

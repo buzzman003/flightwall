@@ -14,6 +14,7 @@ function clearPage() {
   window.familyMedia?.reset?.();
   window.familyShare?.reset();
   window.familyNotes?.reset();
+  showWakeControls(null);
   shopping.reset();
   unpack.reset();
   data=null;menu=undefined;current=null;
@@ -59,6 +60,64 @@ function at(iso) {
   return new Date(iso).toLocaleString('en-US',{weekday:'short',hour:'numeric',minute:'2-digit',
       timeZone:data.timezone,timeZoneName:'short'});
 }
+
+// Monthly layout review. Only a fixed section name goes to this board.
+function observeSections() {
+  const sections={'shopping-list':'shopping',buzz:'flight','share-tv':'share','family-notes':'notes',
+    requests:'requests',table:'dinner',pantry:'pantry',favorites:'favorites',planner:'planner',familyMedia:'album'};
+  const selector=Object.keys(sections).map(id=>'#'+id).join(',');
+  const last=new Map();
+  document.addEventListener('click',event=>{
+    if(!event.isTrusted || document.hidden || !data || $('home').hidden)return;
+    const control=event.target.closest?.('summary,button,select,input[type=checkbox]');
+    if(!control || control.disabled || (control.tagName==='SUMMARY' && control.parentElement.open))return;
+    const section=sections[control.closest(selector)?.id];
+    if(!section)return;
+    const tick=performance.now(), previous=last.get(section);
+    last.set(section,tick);
+    if(previous!==undefined && tick-previous<30000)return;
+    // Best effort, independent of the clicked control and of session refresh.
+    fetch('/companion/usage',{method:'POST',credentials:'same-origin',redirect:'error',
+      headers:{'Content-Type':'application/json','X-Flight-Wall':'family'},
+      body:JSON.stringify({section})}).catch(()=>{});
+  },true);
+}
+observeSections();
+
+let wakeTimer, wakeUntil=0;
+function showWakeControls(options) {
+  const mini=$('wakeMini'), button=$('wakeDesktop');
+  clearTimeout(wakeTimer);
+  $('wakeControls').hidden=!options;
+  mini.hidden=$('wakeHelp').hidden=!options?.miniUrl;
+  if(options?.miniUrl)mini.href=options.miniUrl;
+  else mini.removeAttribute('href');
+  if(!options) {
+    wakeUntil=0;
+    $('wakeStatus').textContent='';
+    return;
+  }
+  wakeUntil=Math.max(wakeUntil,Date.now()+options.retryAfter*1000);
+  function tick() {
+    const left=Math.ceil((wakeUntil-Date.now())/1000);
+    button.disabled=left>0;
+    button.textContent=left>0?'Wait '+left+'s':'Wake desktop';
+    if(left>0)wakeTimer=setTimeout(tick,1000);
+  }
+  tick();
+}
+$('wakeDesktop').onclick=async()=>{
+  if(data?.person!=='chris'||!data.desktopWake||$('wakeDesktop').disabled)return;
+  const seq=session;
+  showWakeControls({...data.desktopWake,retryAfter:30});
+  $('wakeStatus').textContent='Sending wake signal…';
+  try {
+    await listRequest('wake-desktop',{id:newId(),confirm:true});
+    if(seq===session)$('wakeStatus').textContent='Signal sent. Give the desktop a moment to wake.';
+  } catch(error) {
+    if(seq===session)$('wakeStatus').textContent=error.message;
+  }
+};
 function line(parent, title, value, important=false, dessert='') {
   const el=node('div',''); el.className='metric'+(important?' important':'');
   const text=node('strong',value);
@@ -469,6 +528,7 @@ function draw(next) {
   if(data && (data.person!==next.person || data.session.device!==next.session.device)) clearPage();
   const previous=data;
   data=next;
+  showWakeControls(next.person==='chris'?next.desktopWake:null);
   $('pair').hidden=true; $('home').hidden=false;
   shopping.start();
   const device=next.session.device==='tablet'?'Tablet / iPad':next.session.device==='desktop'?'Desktop browser':'Phone';

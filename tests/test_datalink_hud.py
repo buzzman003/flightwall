@@ -45,6 +45,12 @@ def test_cdu_projects_only_label_derived_activity_and_has_six_keys_per_side(capt
             assert image.getpixel((1440-44-358+col, 96+row))[:3] == ICE
 
 
+def test_rotation_hold_shows_latest_even_during_partial_expiry(captions):
+    hud(_scene(paused=True, datalink=LINK | dict(count_incomplete=True)), SIZE, False, False)
+    assert {"ROTATION PAUSED", "LATEST MESSAGE", "Aircraft systems", "3 MIN AGO"} <= set(captions)
+    assert not any("MESSAGES IN" in s for s in captions)
+
+
 def test_generic_activity_is_neutral_and_carries_one_attribution(captions):
     scene = _scene(datalink=dict(protocol="VDL2", label="", count=1, age_minutes=0),
                    phase="taxi_out", longitude=-84.42, latitude=33.64, position_source="ADSB.lol",

@@ -169,3 +169,36 @@ def test_scene_clock_survives_hold_but_never_covers_settings_or_guest_mode(monke
     assert frames[0][0]["hold_seconds"] == 45 and frames[0][1] == 0
     assert frames[1][1] == (.25 if motion else 0.)
     assert frames[2] is None and frames[3][1] == 0 and frames[4] is None
+
+
+def test_space_pauses_rotation_but_keeps_the_scene_live_through_touchdown(monkeypatch):
+    from test_arrival_display import NOW as start, sample
+
+    pygame = pytest.importorskip("pygame")
+    monkeypatch.setenv("SDL_VIDEODRIVER", "dummy")
+    times = iter([0., .5, 2.5, 22., 29., 32.])
+    tick = 0.
+    frames = []
+    screen = SimpleNamespace(gl=True, draw=lambda frame, _: frames.append(frame.info.get("flight_scene")))
+    conn = Mock(data_dir=None)
+    conn.status.side_effect = [sample(), sample(altitude=850), sample(altitude=490),
+                               sample(landed=True) | {"operating_live": None}, OSError("offline")]
+
+    def events():
+        nonlocal tick
+        tick = next(times)
+        return [pygame.event.Event(pygame.KEYDOWN, key=pygame.K_SPACE)] if tick == .5 else []
+
+    with patch.object(display, "datetime") as clock, patch.object(display, "DisplayScreen", return_value=screen), \
+            patch.object(display.time, "monotonic", side_effect=lambda: tick), \
+            patch.object(pygame.event, "get", side_effect=events), patch.object(pygame.time, "Clock"):
+        clock.now.side_effect = lambda *_: start + timedelta(seconds=tick)
+        display.run_gui(conn, windowed=True, max_frames=6)
+
+    assert conn.status.call_count == 5  # No extra poll when Space is pressed.
+    assert not frames[0][0]["paused"]
+    assert [elapsed for _, elapsed in frames[1:5]] == [.5, 2.5, 22., 29.]
+    assert all(scene["paused"] for scene, _ in frames[1:5])
+    assert [scene["altitude_feet"] for scene, _ in frames[1:4]] == [1200, 850, 490]
+    assert frames[4][0]["phase"] == "rollout"
+    assert frames[5] is None

@@ -143,9 +143,55 @@ def test_cruise_expiry_privacy_and_provider_authority(monkeypatch, tmp_path):
         count=1, protocol="ACARS", label="5U", age_minutes=14, direction="unknown")}
     assert "datalink" not in flight_scene(state, NOW+timedelta(seconds=5))
     for change in ({"flight_id": "x"}, {"provider_flight_id": "y"}, {"observed_at": "?"}, {"count": True},
-                   {"label": "sensitive"}, {"protocol": "ACARS?"}, {"label": []}, {"oldest_at": None}):
+                   {"label": "sensitive"}, {"protocol": "ACARS?"}, {"label": []}, {"oldest_at": None},
+                   {"oldest_at": (event - timedelta(seconds=1)).isoformat()},
+                   {"count": 2, "oldest_at": (event - timedelta(minutes=15)).isoformat()}):
         state["operating_datalink"] = row | change
         assert flight_scene(state, NOW) == before
+    tracker.close()
+
+
+@pytest.mark.parametrize("delayed", [False, True])
+def test_paused_inset_keeps_newest_match_until_its_own_expiry(monkeypatch, tmp_path, delayed):
+    state = _state()
+    config, flight, provider = _target(state)
+    tracker = link.Datalink(tmp_path)
+    tracker._window = link._identity(config, flight, provider, NOW)
+    tracker._lease = lease = link._Lease()
+    lease.renew(provider["fetched_at"], NOW)
+    monkeypatch.setattr(link, "_utcnow", lambda: NOW)
+    old = NOW - timedelta(seconds=899)
+    latest = NOW - timedelta(minutes=14)
+    assert tracker._receive(lease, _frame(old, label="5U"))
+    state["operating_datalink"] = tracker.snapshot(config, flight, provider, NOW)
+    entry = {"view": "flight_scene"}
+    paused = entry_render_state(state, config, entry, NOW) | {"rotation_paused": True}
+    assert flight_scene(paused, NOW, config)["datalink"]["label"] == "5U"
+
+    # The next valid update replaces the inset. Replay, out-of-order traffic
+    # and a newer packet for another aircraft cannot overwrite its topic.
+    for _ in range(2):
+        assert tracker._receive(lease, _frame(latest, label="Q2"))
+    if delayed:
+        assert tracker._receive(lease, _frame(old + timedelta(seconds=12), label="H1"))
+    assert tracker._receive(lease, _frame(NOW, aircraft={"reg": "N123AC", "callsign": "DL123"}))
+    row = state["operating_datalink"] = tracker.snapshot(config, flight, provider, NOW)
+    assert row["count"] == 2 + delayed and row["observed_at"] == latest.isoformat()
+    paused = entry_render_state(state, config, entry, NOW) | {"rotation_paused": True}
+    current = flight_scene(paused, NOW, config)["datalink"]
+    assert current["count"] == row["count"] and current["label"] == "Q2"
+
+    # Hold this exact frame across both expiries, without a backend refresh.
+    one_second = NOW + timedelta(seconds=1)
+    held = flight_scene(paused, one_second, config)["datalink"]
+    assert held["label"] == "Q2" and held["count"] == 1
+    assert held.get("count_incomplete", False) is delayed
+    assert row["count"] == 2 + delayed
+    assert flight_scene(paused, NOW + timedelta(seconds=59), config)["datalink"]["label"] == "Q2"
+    assert "datalink" not in flight_scene(paused, NOW + timedelta(seconds=60), config)
+    refreshed = tracker.snapshot(config, flight, provider, one_second)
+    assert refreshed["count"] == 1 + delayed and refreshed["label"] == "Q2"
+    assert tracker.snapshot(config, flight, provider, NOW + timedelta(seconds=60)) is None
     tracker.close()
 
 

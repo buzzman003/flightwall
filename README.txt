@@ -1,3 +1,22 @@
+FLIGHT WALL 0.4.98 — FLIGHT VIEW AND COMPANION
+
+Press Space on Buzz in 3D to hold that card. With motion enabled the camera
+continues around the aircraft. Flight Wall still updates the fix, landmark
+and radio summary as matching reports arrive. Press Space again to rotate.
+The geographic inset follows reported positions. Exterior motion between
+shots and the terminal architecture are illustrations. See docs/TERMINALS.md.
+
+When configured, Chris's paired Companion has two wake controls at the
+bottom. Wake desktop uses the mini PC. Open Wake mini PC while the desktop
+is running and bookmark its separate private page on your phone. When the
+board is offline, open that bookmark over Tailscale and tap the wake button.
+An awake sender at home and wired wake support on the target are needed.
+A sent signal does not guarantee a wake. This does not turn on the TV.
+
+Companion keeps monthly counts of sections used on this board for layout
+recommendations. No automatic reordering. Repeated taps within a short
+burst count once. These counts contain no recordings, text or user names.
+
 FLIGHT WALL 0.4.96 — DIGITAL RADIO
 
 During an active Delta operating flight, Buzz in 3D can show a small

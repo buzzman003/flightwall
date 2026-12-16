@@ -14,12 +14,29 @@ import re
 from .aircraft_mesh import FORWARD_PLUG, _panel, _rod
 from .flight_surface import GATE_PHASES, TAXI_PHASES, airfield, unpositioned
 from .operating_map import ASSETS
+from .terminal_architecture import DESIGNS, accents, concourse
 
 
-def _backdrop(gate):
+def _backdrop(gate, style=None):
     """Stage scenery in model space. No geographic features or named stands."""
     def block(x1, z1, x2, z2):
         return "", [(x1,z1), (x2,z1), (x2,z2), (x1,z2), (x1,z1)]
+    if gate and style in DESIGNS:
+        # Keep the plane and jet bridge in their own coordinate frame.
+        # These are scenic sets, never a claim about an assigned stand.
+        hall = block(-175,-96,175,-42)
+        if style in ("SLC", "ATL", "DTW"):
+            # Linear concourse and the next parallel pier across the apron.
+            wings = [block(-400,220,400,259), block(-215,-190,215,-142)]
+        elif style in ("NAS", "RDU", "IND"):
+            wings = [("",[(side*x,z) for x,z in
+                          ((59,-42),(104,-42),(212,73),(174,93),(59,-42))]) for side in (-1,1)]
+        elif style in ("SEA", "SFO", "MSP"):
+            wings = [block(-132,-42,-93,106), block(100,9,178,124)]
+        else:
+            wings = [block(94,-42,141,99), block(-196,42,-103,88)]
+        return {"ways": {"terminal": [hall, *wings],
+                         "hangar": [block(-240,140,-170,204), block(198,127,306,221)]}}
     if gate:
         return {"ways": {"terminal": [block(-150,-83,155,-42), block(88,-42,124,54),
                                       block(-124,-42,-88,54)],
@@ -106,7 +123,8 @@ void main() {
 
 _FS = """
 #version 120
-uniform vec3 sun;
+uniform vec3 sun, glazing, cladding;
+uniform vec2 bays;
 uniform float brightness, obscuration;
 varying vec3 offset, normal, facade;
 varying float height;
@@ -124,7 +142,20 @@ void main() {
     float detail = (1.-smoothstep(160.,800.,distanceM))*(1.-smoothstep(.7,2.,dx));
     vec3 paint = vec3(.68,.71,.74);
     vec3 light = vec3(0.);
-    if (facade.z > 1.5) {
+    if (facade.z > 2.5) {
+        // Thin, two-sided steel, luminous fabric, and shaded glass.
+        direct = abs(dot(normal,sun));
+        paint = vec3(.88,.91,.94);
+        if (facade.z > 5.5) {
+            light = vec3(.26,.68,.98);
+        } else if (facade.z > 4.5) {
+            paint = glazing * .86;
+            light = vec3(.95,.72,.43)*mix(.38,.68,opening(along,3.,.09,dx));
+        } else if (facade.z > 3.5) {
+            paint = vec3(.72,.81,.9);
+            light = mix(vec3(.12,.59,.91),vec3(.62,.21,.82),smoothstep(-1570.,-1470.,along));
+        }
+    } else if (facade.z > 1.5) {
         // A stable facade pattern, with lit floors tapering to a single
         // distant glow before the window grid can shimmer at subpixel sizes.
         float seed = fract(sin(top*.83+normal.x*3.)*401.3);
@@ -140,19 +171,37 @@ void main() {
         if (normal.y > .5) { paint = stone*.71; light = vec3(0.); }
     } else if (normal.y > .5) {
         // Muted seams in the metal roof.
-        paint *= .82-.07*detail*(1.-opening(along,4.,.12,dx));
+        if (facade.z < .5) paint = cladding;
+        paint *= .89-.11*detail*(1.-opening(along,2.,.075,dx));
+        if (facade.z < .5 && bays.y > .5) {
+            float strip = 1.-opening(along,33.,1.65,dx);
+            paint = mix(paint,glazing,strip*.68);
+            light = vec3(.46,.38,.25)*strip;
+        }
     } else if (height < top-1.) {
         if (facade.z < .5) {
             // Upper curtain wall with mullions, warm interior, lower apron.
             vec3 reflected = reflect(offset/distanceM,normal);
             float interior = .5+.5*sin(floor(along/10.2)*3.);
             float highlight = pow(max(0.,dot(reflected,sun)),36.);
-            vec3 glass = mix(vec3(.07,.14,.19),vec3(.26,.52,.69),height/top);
+            vec3 glass = mix(glazing*.29,glazing,height/top);
             glass += .08*interior+.2*max(0.,reflected.y)+.7*highlight;
-            float bay = opening(along,3.4,.066,dx)*opening(height,3.2,.09,dy);
-            paint = mix(paint,glass,(.91+.09*detail)*mix(.91,bay,detail));
+            float bay = opening(along,bays.x,.076,dx)*opening(height,3.2,.09,dy);
+            float pier = 1.-opening(along,bays.x*4.,.23,dx);
+            vec3 frame = cladding;
+            if (bays.y > .5) {
+                float diag = abs(mod(along,bays.x*4.)-bays.x*2.);
+                float brace = abs(diag-.56*(height-3.));
+                pier = max(pier,(1.-smoothstep(.14,.24+dx,brace))*detail);
+                if (bays.y > 1.5) frame = vec3(.81,.51,.27);
+            }
+            bay *= 1.-pier;
+            paint = mix(frame,glass,(.91+.09*detail)*mix(.91,bay,detail));
             light = vec3(.95,.68,.34)*mix(.42,bay*(.25+.6*interior),detail);
-            if (height < 3.2) { paint *= .67; light *= .4; }
+            if (height < 3.2) {
+                paint = mix(cladding*.63,vec3(.13,.17,.21),opening(along,bays.x*4.,2.,dx)*.63);
+                light *= .07;
+            }
         } else {
             // Broad ribbed hangar doors with an upper strip of glazing.
             paint *= .66-.09*detail*(1.-opening(height,.8,.05,dy));
@@ -166,7 +215,7 @@ void main() {
     } else if (height < top-.55) {
         paint = vec3(.15,.23,.32);
         light = vec3(.52,.79,1.);
-    }
+    } else if (facade.z < .5) { paint = cladding; }
     vec3 color = paint*(.16+day*(.51+.46*direct))+light*(1.-day);
     vec3 haze = mix(vec3(.04,.07,.11),vec3(.68,.79,.85),day);
     float cover = .23*smoothstep(180.,2900.,distanceM)+.77*smoothstep(3500.,24000.,distanceM);
@@ -241,11 +290,13 @@ def _skyline(code, origin):
         return ()
 
 
-def _mesh(ways):
+def _mesh(ways, code=None, staged=False):
     data = array("f")
     for kind, name in enumerate(("terminal", "hangar", "city")):
         for value, line in ways.get(name, ()):
             points, roof = _roof(line)
+            if kind == 0 and concourse(data, code, points, roof, staged):
+                continue
             top = value if kind == 2 else (14. if name == "terminal" else 11.)
             for triangle in roof:
                 for x, z in triangle:
@@ -258,26 +309,30 @@ def _mesh(ways):
                 for (x,z), y, s in ((a,0.,0.), (a,top,0.), (b,top,length),
                                      (b,top,length), (b,0.,length), (a,0.,0.)):
                     data.extend((x, y, z, *normal, s, top, kind))
+    if data and not staged:
+        accents(data, code)
     return data
 
 
 class Terminals:
     def __init__(self):
-        self.site = self.program = None
+        self.site = self.program = self.style = None
         self.count = 0
 
-    def _load(self, gl, code, field):
+    def _load(self, gl, code, field, style):
         from .flight_scene import _program
-        mesh = _mesh(dict(field["ways"], city=_skyline(code, tuple(field.get("origin", ())))))
+        mesh = _mesh(dict(field["ways"], city=_skyline(code, tuple(field.get("origin", ())))),
+                     style, staged=code in ("apron", "taxi"))
         if mesh:
             if self.program is None:
                 self.program = _program(gl, _VS, _FS)
                 self.buffer = int(gl.glGenBuffers(1))
                 self.locations = {k: gl.glGetUniformLocation(self.program, k)
-                                  for k in ("eye", "rightV", "upV", "lookV", "fov", "sun", "brightness", "obscuration")}
+                                  for k in ("eye", "rightV", "upV", "lookV", "fov", "sun", "brightness",
+                                            "obscuration", "glazing", "cladding", "bays")}
             gl.glBindBuffer(gl.GL_ARRAY_BUFFER, self.buffer)
             gl.glBufferData(gl.GL_ARRAY_BUFFER, len(mesh)*4, mesh.tobytes(), gl.GL_STATIC_DRAW)
-        self.count, self.site = len(mesh)//9, code
+        self.count, self.site, self.style = len(mesh)//9, code, style
 
     def draw(self, gl, scene, camera, sun, dim, *, site=None):
         phase = scene.get("phase")
@@ -286,10 +341,12 @@ class Terminals:
         if unpositioned(scene) and phase in GATE_PHASES + TAXI_PHASES:
             gate = phase in GATE_PHASES
             code = "apron" if gate else "taxi"
-            field = _backdrop(gate)
+            style = scene.get("origin" if phase.endswith("out") else "destination")
+            field = _backdrop(gate, style)
             x, z = 0., 0.
         elif site or phase in TAXI_PHASES:
             code = site or scene.get("destination" if phase=="taxi_in" else "origin")
+            style = code
             field = airfield(code)
             if not field or not any(field["ways"].get(k) for k in ("terminal", "hangar")):
                 return
@@ -308,8 +365,8 @@ class Terminals:
         gl.glPushAttrib(gl.GL_DEPTH_BUFFER_BIT | gl.GL_ENABLE_BIT)
         gl.glPushClientAttrib(gl.GL_CLIENT_VERTEX_ARRAY_BIT)
         try:
-            if self.site != code:
-                self._load(gl, code, field)
+            if self.site != code or self.style != style:
+                self._load(gl, code, field, style)
             if not self.count:
                 return
             from OpenGL.raw.GL.VERSION.GL_1_1 import glVertexPointer, glNormalPointer, glTexCoordPointer
@@ -320,6 +377,10 @@ class Terminals:
             gl.glClear(gl.GL_DEPTH_BUFFER_BIT)
             gl.glUseProgram(self.program)
             loc = self.locations
+            design = DESIGNS.get(style, DESIGNS["ATL"])
+            gl.glUniform3f(loc["glazing"], *design.glass)
+            gl.glUniform3f(loc["cladding"], *design.metal)
+            gl.glUniform2f(loc["bays"], design.pitch, design.brace)
             gl.glUniform3f(loc["eye"], x+ex, camera["altitude"]+ey, z+ez)
             for key in ("rightV", "upV", "lookV"):
                 gl.glUniform3f(loc[key], *camera[key])

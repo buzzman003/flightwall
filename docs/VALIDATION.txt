@@ -1,3 +1,21 @@
+0.4.98 LIVE FLIGHT VIEW, TERMINALS AND COMPANION
+
+Synthetic Space tests check movement through a full shot cycle, new fixes,
+touchdown, and loss of backend. Exercise newest-message replacement and
+partial expiry without calling a live flight feed. Compare all supported
+terminal roof meshes and the gate sets. Look at the two Atlanta canopies,
+Seattle walkway and LAX arches. Supports, glazing and proportions are art.
+No real flight, ground clearance or exact gate sightline is validated here.
+
+Verify the paired owner sees wake controls at the bottom only when
+configured. Check wrong identity, foreign origin, replay and rate limits.
+The independent mini PC wake page requires an awake desktop and private
+access. Packet delivery to a running machine does not prove wake from
+sleep, firmware shutdown or the ability to switch on a TV. Do not suspend
+an active desktop to test it. Check the household section counters across
+month rollover, with repeat taps, and ensure the voice budget is untouched.
+These counts measure interaction, not time spent reading the screen.
+
 0.4.97 AIRPORT SCENERY
 
 Use synthetic flights to check the surface chart and sample taxi path for

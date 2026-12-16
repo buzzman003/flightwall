@@ -1,3 +1,18 @@
+## 0.4.98 Held flight views and Companion
+
+Space holds the card selection. Continue checking scene eligibility,
+observations, timestamps, and radio expiry. An older packet expiring
+cannot hide a newer match. Keep motion preferences and the ground replay
+controls independent of this selection. Use airport-specific presentation
+meshes only as artwork. An illustrative gate set cannot supply a position.
+
+Only the owner's paired, same-origin Companion may request one configured
+desktop wake. No network target may be supplied by a browser or voice.
+The optional local desktop-wake.json is private, outside releases. Store
+only bounded monthly section totals in companion-layout-counts.json,
+separate from voice budgets. Do not log clicks, account or device IDs,
+request values, audio, pairing, wake or background polling for this review.
+
 ## 0.4.97 Airport scenery and sky
 
 Select public, offline geography from the current fix. Never put a calendar,

@@ -15,8 +15,10 @@ from zoneinfo import ZoneInfo
 
 from . import family_media, family_notes
 from .buzz_board import buzz_summary
+from .companion_usage import CompanionUsage
 from .companion_voice import PhoneAI, MAX_PCM, PCM_RATE
 from .config import private_json
+from .desktop_wake import DesktopWake
 from .family_cookbook import PHOTOS
 from .family_pantry import Pantry
 from .family_planner import FamilyPlanner, recipe_key
@@ -107,6 +109,8 @@ class Companion:
         self.path = parent.data_dir / "family-devices.json"
         self.planner = FamilyPlanner(parent.data_dir)
         self.pantry = Pantry(parent.data_dir)
+        self.usage = CompanionUsage(parent.data_dir)
+        self.desktop_wake = DesktopWake(parent.data_dir)
         self.codes = {}
         self.failures = deque(maxlen=12)
         self.recent = {}
@@ -705,6 +709,8 @@ class Companion:
                     bucket = (person, "notes")
                 if endpoint in ("groceries", "unpack"):
                     bucket = (person, "groceries")
+                if endpoint == "usage":
+                    bucket = "usage"
                 recent = self.recent.setdefault(bucket, deque(maxlen=60))
                 if len(recent) == recent.maxlen and time.monotonic() - recent[0] < 60:
                     return reply(429, {"error": "Wait a minute and try again."})
@@ -720,8 +726,8 @@ class Companion:
                 if self._browser_slot(handler) != slot:
                     return reply(401, {"error": "Pair again."})
                 return reply(200, self.ai.run("audio", audio, now))
-            body = self.parent._body(handler, 4096)
-            if endpoint in ("groceries", "unpack"):
+            body = self.parent._body(handler, 96 if endpoint == "usage" else 4096)
+            if endpoint in ("groceries", "unpack", "wake-desktop", "usage"):
                 with self.lock:
                     current = self.parent.config_getter()
                     if (self._browser_slot(handler) != slot or current.get("demo") is not False
@@ -729,6 +735,16 @@ class Companion:
                             or handler.headers.get_all("X-Flight-Wall") != ["family"]
                             or "Authorization" in handler.headers or len(handler.headers.get_all("Cookie", [])) != 1):
                         return reply(403, {"error": "Open your paired family browser."})
+                    if endpoint == "usage":
+                        if current.get("public_url", "").rstrip("/") != origin or len(handler.headers.get_all("Host", [])) != 1:
+                            return reply(403, {"error": "Open your paired family browser."})
+                        self.usage.record(body, datetime.now(ZoneInfo(current["timezone"])).date())
+                        return reply(200, {})
+                    if endpoint == "wake-desktop":
+                        if (person != "chris" or current.get("public_url", "").rstrip("/") != origin
+                                or len(handler.headers.get_all("Host", [])) != 1):
+                            return reply(403, {"error": "This browser cannot wake the desktop."})
+                        return reply(*self.desktop_wake.request(body))
                     if endpoint == "unpack":
                         if current.get("dinner_options_enabled") is not True:
                             return reply(400, {"error": "Turn on dinner ideas to use the shared pantry."})
@@ -753,6 +769,8 @@ class Companion:
             if endpoint == "state" and set(body) <= {"images", "menu"}:
                 state = self._state(person, config, now, body.get("images") is True, body.get("menu"))
                 session = self._session(handler, slot)
+                if person == "chris" and (wake := self.desktop_wake.state()):
+                    state["desktopWake"] = wake
                 # Reissue the cookie with the remaining absolute lifetime, including
                 # when the first response after a legacy migration was interrupted.
                 token = SimpleCookie(handler.headers["Cookie"])[COOKIE].value

@@ -17,6 +17,8 @@ button:focus-visible,input:focus,textarea:focus{outline:2px solid var(--cyan)}.p
 .hint,summary,footer{font-size:13px;color:var(--mute)}summary{cursor:pointer;margin:10px 0}.request{margin-bottom:10px}
 #mic{flex-shrink:0;border-radius:50%;height:58px;width:58px;display:grid;place-items:center}#mic.live{background:#fe8f84}
 .grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:14px}.quick button{text-align:left}
+#wakeMini{display:grid;place-items:center;text-align:center;border-radius:12px;border:1px solid #36526d;padding:10px;color:var(--cyan);font-weight:650;font-size:15px;text-decoration:none}
+#wakeHelp{margin:12px 0 0}#wakeStatus:empty{display:none}
 .meal{display:flex;flex-direction:column;text-align:left;padding:0 0 10px;overflow:hidden;overflow-wrap:anywhere}
 .meal img{width:100%;aspect-ratio:1.25;object-fit:cover}.meal span,.meal small{margin:9px 11px 0}.meal small{color:var(--sun)}
 #notice:not(:empty){position:sticky;top:8px;border-radius:12px;padding:13px;background:#204557;z-index:1;margin-bottom:12px}
