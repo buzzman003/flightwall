@@ -1,3 +1,22 @@
+FLIGHT WALL 0.4.85 — CAMERA + VOICE
+
+Open your paired Companion browser with Flight Wall awake on the TV.
+Refresh the page once after the update. In Share to TV, pick a duration
+and tap Camera + voice. Allow camera and microphone access. Check your
+private preview and mic switch before tapping Start on TV. Your picture
+appears on TV automatically. The phone waits for the TV before sending
+sound. Keep the browser in front and use the same private connection
+when away. The other person can hear you through the HDMI TV speakers.
+
+For two-way video, select Invite a reply before starting. Someone at
+the TV must press Y on its keyboard to share the room camera and mic.
+N keeps the call one-way. Use one USB webcam with a microphone. If the
+devices aren't available you can still show your phone camera on TV.
+If you hear an echo, lower the TV volume or mute your mic while listening.
+Press Escape on TV or End call on the phone to return to the board.
+Locking the phone or switching apps also ends the call. No call is saved.
+Screen sharing, shared videos and the Windows tray continue to be silent.
+
 FLIGHT WALL 0.4.84 — FAMILY AFTERNOONS
 
 When today shows Mom's House and the current kids schedule agrees, the TV

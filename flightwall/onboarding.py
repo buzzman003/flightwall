@@ -167,7 +167,7 @@ class OnboardingRouter:
         media = " media-src 'self' blob:;" if family_page else ""
         handler.send_header("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:;" + media + " frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
         if family_page:
-            handler.send_header("Permissions-Policy", "display-capture=(self)")
+            handler.send_header("Permissions-Policy", "display-capture=(self), camera=(self), microphone=(self)")
         if cookie:
             handler.send_header("Set-Cookie", cookie)
         handler.end_headers()

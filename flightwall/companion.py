@@ -31,6 +31,7 @@ ASSETS = {"": ("family.html", "text/html"), "family.css": ("family.css", "text/c
           "inspiration-nudge.js": ("inspiration-nudge.js", "text/javascript"),
           "photo-upload.js": ("photo-upload.js", "text/javascript"),
           "share-tv.js": ("share-tv.js", "text/javascript"),
+          "call-audio.js": ("call-audio.js", "text/javascript"),
           "family.js": ("family.js", "text/javascript"), "recorder.js": ("recorder.js", "text/javascript")}
 ASSETS.update({path: (path, "image/png") for path in PHOTOS.values()})
 PEOPLE = ("chris", "lisa")
@@ -542,7 +543,12 @@ class Companion:
             owner = (origin, slot, _hash(SimpleCookie(h["Cookie"])[COOKIE].value))
         if not self._sharing_allowed(owner):
             return denied
-        if endpoint not in {"share-photo", "share-video", "share-frame", "share-live", "share-state", "share-stop"}:
+        if endpoint == "share-audio":
+            call = self.share.call
+            if not call:
+                return 409, {"error": "This call ended."}
+            return call.upload(self.share, owner, handler)
+        if endpoint not in {"share-photo", "share-video", "share-frame", "share-live", "share-state", "share-stop", "share-call"}:
             return 404, {"error": "Unknown sharing action."}
         with self.lock:
             # Stream traffic must never starve the regular Companion controls.
@@ -565,6 +571,8 @@ class Companion:
             return 200, {"ok": True}
         if endpoint == "share-live" and set(body) == {"seconds"}:
             return self.share.start(owner, "live", body["seconds"])
+        if endpoint == "share-call" and set(body) == {"seconds", "talkback"}:
+            return self.share.start_call(owner, BROWSER_OWNERS[slot].title(), body["seconds"], body["talkback"])
         return 400, {"error": "Check the sharing options."}
 
     def handle(self, handler, method, path):
@@ -584,7 +592,7 @@ class Companion:
             if method == "POST" and endpoint.startswith("share-"):
                 code, result = self._share_request(handler, origin, endpoint)
                 # The successful frame handler has consumed exactly Content-Length.
-                return reply(code, result, frame_consumed=endpoint == "share-frame" and code == 200)
+                return reply(code, result, frame_consumed=endpoint in {"share-frame", "share-audio"} and code == 200)
             if (method != "POST" or handler.headers.get("Origin") != origin or
                     handler.headers.get("X-Flight-Wall") != "family" or handler.headers.get("Authorization")):
                 return reply(403, {"error": "Open the companion in this browser."})

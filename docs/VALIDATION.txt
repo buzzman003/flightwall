@@ -1,3 +1,21 @@
+0.4.85 CAMERA + VOICE
+
+Use synthetic devices to exercise the private preview, camera-only retry,
+mic control, delayed TV confirmation, consent and disconnect. Verify a
+second browser cannot fetch reply media. Test a stopped or replaced call,
+held keys, revoked access, lost focus and both TV presentation paths.
+The HP recognized a USB UVC camera, a USB microphone and HDMI output.
+A silent playback check completed. Device detection and simulated calls
+cannot establish audible output, actual USB capture, echo or WAN quality.
+
+For a physical check use a paired phone in another room with Flight Wall
+awake. Confirm phone speech on TV. Invite a reply and press N on TV.
+The room camera should stay off. Start a new invited call, press Y on
+the TV keyboard and verify picture and sound in both directions. Check
+the camera switches off after Escape and on loss of the phone session.
+Repeat over the private connection from outside the home. Mobile browsers
+can interrupt capture when the page is no longer visible.
+
 0.4.84 FAMILY AFTERNOONS
 
 Check both ends of the local 14:30 to 19:00 interval on a fresh Mom's

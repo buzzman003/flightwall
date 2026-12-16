@@ -1,3 +1,20 @@
+## 0.4.85 Companion camera and voice
+
+Only a paired same-origin Companion browser may initiate a call. Bind
+audio and frame uploads to the current browser, a random stream ID and
+a separate per-call secret returned only at creation. Never expose that
+secret in status, URLs or logs. Guest and Demo mode disable calls.
+Require both a live picture and display confirmation before phone audio.
+
+The TV may share one USB webcam and USB mic only after a fresh local Y
+press for the exact caller on the focused display. Never infer acceptance
+from a request, network response or key held over from another screen.
+No outgoing calls, automatic answers, recording, cloud analysis or access
+to security cameras. Enforce foreground, media and capture heartbeats.
+Dismissal, lost focus, stale pictures and lost access end the session.
+Keep all audio and pictures in bounded memory. Keep TV media exchange
+separate from browser routes with native display authentication.
+
 ## 0.4.84 Family afternoons and local events
 
 Recheck the fresh local Mom's House day and current kids interval each

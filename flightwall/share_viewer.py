@@ -8,6 +8,7 @@ import time
 
 from PIL import Image
 
+from .call_session import CallSession
 from .quick_share import MAX_JPEG
 
 
@@ -15,6 +16,8 @@ class ShareViewer:
     def __init__(self, connection):
         self.connection = connection
         self._key = self._dismissed = self._picture = None
+        self._session = self._identity = None
+        self._picture_at = 0.
         self._alive = 0
         self._lock = threading.Condition()
 
@@ -22,7 +25,27 @@ class ShareViewer:
     def active(self):
         return self._key is not None
 
+    @property
+    def return_state(self):
+        session = self._session
+        return session.state if session else "off"
+
+    @property
+    def playback_ok(self):
+        session = self._session
+        return not session or session.media.playback_ok
+
+    def answer(self, accept):
+        with self._lock:
+            if (self._session and self._session.key == self._key
+                    and self._picture is not None and time.monotonic() - self._picture_at < 1):
+                self._session.answer(accept)
+
     def _clear(self):
+        if self._session:
+            self._session.close()
+        self._session = self._identity = None
+        self._picture_at = 0.
         self._key = self._picture = None
         self._lock.notify_all()
 
@@ -73,15 +96,32 @@ class ShareViewer:
         except (TypeError, ValueError, KeyError, OverflowError):
             self.dismiss()
             return None
+        identity = None
+        if info.get("call") is True:
+            if (info["kind"] != "live" or info.get("caller") not in ("Chris", "Lisa")
+                    or type(info.get("talkback")) is not bool):
+                self.dismiss(key)
+                return None
+            identity = (info["caller"], info["talkback"])
         with self._lock:
             if key == self._dismissed:
                 return None
             if key != self._key:
+                self._clear()
+                self._identity = identity
                 self._key, self._picture, self._alive = key, None, now
                 threading.Thread(target=self._get, args=(key,), name="share-screen", daemon=True).start()
-            if now - self._alive > 2:
+            if now - self._alive > 2 or self._identity != identity:
                 self.dismiss()
                 return None
+            if identity and self._picture is not None:
+                tick = time.monotonic()
+                if tick - self._picture_at >= 2 or (self._session and not self._session._active()):
+                    self.dismiss()
+                    return None
+                if not self._session:
+                    self._session = CallSession(self.connection, key, info["talkback"])
+                self._session.seen = tick
             return self._picture
 
     def _get(self, key):
@@ -99,6 +139,10 @@ class ShareViewer:
                     image = None
                     if response.status == 204:
                         response.read()
+                    elif response.status == 410:
+                        # The sender stopped or replaced this stream.
+                        response.read(1024)
+                        return
                     elif (response.status == 200 and response.getheader("Content-Type") == "image/jpeg"
                           and 0 < response.length <= MAX_JPEG):
                         sequence = int(response.getheader("X-Frame"))
@@ -118,6 +162,7 @@ class ShareViewer:
                         return
                     self._alive = time.monotonic()
                     if image is not None:
+                        self._picture_at = self._alive
                         self._picture = image
                         self._lock.notify_all()
         except (OSError, ValueError, TypeError, http.client.HTTPException, Image.DecompressionBombError):

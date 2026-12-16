@@ -1150,6 +1150,8 @@ def _alert_tiles(frame, config, viewport):
     overlays = list(frame.info.get("timer_tiles", [])[:5])
     if "echo_alert" in frame.info:
         overlays.append(frame.info["echo_alert"])
+    if "call_badge" in frame.info:
+        overlays.append(frame.info["call_badge"])
     for value in overlays:
         tile = _project_layer(frame, viewport, value)
         if tile:
@@ -1316,7 +1318,8 @@ class DisplayScreen:
         if moving:
             now = time.monotonic()
             state = (width, height, bool(self.gl), config.get("brightness"), config.get("led_effect"),
-                     config.get("dot_gap"), frame.info.get("timer_tiles"), frame.info.get("echo_alert"))
+                     config.get("dot_gap"), frame.info.get("timer_tiles"), frame.info.get("echo_alert"),
+                     frame.info.get("call_badge"))
             last = self._last_motion
             if last and last[0] is source and last[1] == state and now - last[2] < .5:
                 return
@@ -1450,6 +1453,56 @@ def _echo_alert_tile(alert, timer_height, tz):
     return ((32, timer_height, width, tile.height), tile)
 
 
+@lru_cache(maxsize=32)
+def _call_badge(caller, incoming, state, playback_ok):
+    """A bottom-edge LED tile, separate from the picture and top alert row."""
+    from .render import AMBER, CYAN, GREEN, LINE, WHITE, _width
+
+    waiting = state == "waiting"
+    accent = (255, 102, 103) if state == "connected" else AMBER if waiting or state == "starting" else CYAN
+    label = caller.upper() + (" CALLING" if incoming else " LIVE")
+    if not playback_ok:
+        label += " / NO AUDIO"
+    status = {"connected": "TV CAMERA + MIC LIVE", "starting": "TV CAMERA + MIC STARTING",
+              "unavailable": "TV CAMERA + MIC UNAVAILABLE", "declined": "TV CAMERA + MIC DECLINED"}.get(
+                  state, "TV CAMERA + MIC OFF")
+    width = max(358 if waiting else 0, 110 + _width(label) + _width(status))
+    height = 36 if waiting else 17
+    tile = Image.new("RGB", (width, height), PANEL)
+    draw = ImageDraw.Draw(tile)
+    draw.rounded_rectangle((0, 0, width - 1, height - 1), radius=3, outline=accent)
+    # A pixel camera glyph, then the two independent call directions.
+    draw.rectangle((6, 5, 13, 11), fill=CYAN)
+    draw.polygon([(15, 7), (18, 5), (18, 11), (15, 9)], fill=CYAN)
+    _text(draw, (24, 5), label, WHITE)
+    left = 31 + _width(label)
+    draw.line((left, 4, left, 12), fill=LINE)
+    if state == "connected":
+        draw.ellipse((left + 6, 5, left + 12, 11), fill=accent)
+        left += 10
+    _text(draw, (left + 7, 5), status, accent)
+    _text(draw, (width - 7, 5), "ESC END", WHITE, align="right")
+    if waiting:
+        draw.line((6, 16, width - 7, 16), fill=LINE)
+        _text(draw, (7, 22), f"SHARE TV CAMERA + MIC WITH {caller.upper()}?", AMBER)
+        for key, action, x, color in (("Y", "ALLOW", width - 132, GREEN), ("N", "DECLINE", width - 74, WHITE)):
+            draw.rounded_rectangle((x, 19, x + 12, 31), radius=2, outline=color)
+            _text(draw, (x + 4, 22), key, color)
+            _text(draw, (x + 17, 22), action, color)
+    return (((BASE_SIZE[0] - width) // 2, BASE_SIZE[1] - height - 8, width, height), tile)
+
+
+def _answer_keys_clear(pygame):
+    """Arm only after the question reached the TV and no older press is queued."""
+    try:
+        if pygame.event.peek(pygame.KEYDOWN, pump=True):
+            return False
+        held = pygame.key.get_pressed()
+        return not (held[pygame.K_y] or held[pygame.K_n])
+    except pygame.error:
+        return False
+
+
 def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
             initial_status=None, startup_config=None):
     import pygame
@@ -1509,6 +1562,9 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
     share = ShareViewer(connection)
     live_power = LivePower()
     shared_since = None
+    active_call = False
+    prompt = answered = None
+    held_answers = set()
 
     def window_focused():
         try:
@@ -1570,7 +1626,31 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
             camera_actions = []
             taxi_requested = False
             wake_requested = False
+            reply = None
+            lost_focus = False
             for event in pygame.event.get():
+                if event.type in (pygame.WINDOWFOCUSLOST, pygame.WINDOWHIDDEN, pygame.WINDOWMINIMIZED):
+                    lost_focus = True
+                    held_answers.clear()  # The key-up may go to another window.
+                if active_call and (lost_focus or event.type == pygame.QUIT
+                                    or event.type == pygame.KEYDOWN and event.key in (
+                                        pygame.K_g, pygame.K_s, pygame.K_h, pygame.K_F1)
+                                    or event.type == pygame.JOYBUTTONDOWN and event.button in {1, 2}):
+                    # Release capture before potentially blocking settings or status I/O.
+                    share.dismiss()
+                    active_call = False
+                    prompt = None
+                if event.type in (pygame.KEYDOWN, pygame.KEYUP) and event.key in (pygame.K_y, pygame.K_n):
+                    if event.type == pygame.KEYUP:
+                        held_answers.discard(event.key)
+                    else:
+                        if reply is not None and (event.key == pygame.K_y) != reply:
+                            prompt = reply = None  # Conflicting keys are not consent.
+                        elif (prompt and not held_answers and not getattr(event, "repeat", False)
+                              and not getattr(event, "mod", 0) & (pygame.KMOD_CTRL | pygame.KMOD_ALT | pygame.KMOD_GUI)):
+                            reply = event.key == pygame.K_y
+                        held_answers.add(event.key)
+                    continue
                 if event.type == pygame.QUIT:
                     running = False
                 elif event.type == pygame.JOYDEVICEADDED:
@@ -1675,6 +1755,9 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
                             error = "REFRESH NOT QUEUED / CONNECTION LOST"
             now = time.monotonic()
             if now - last_fetch >= 2:
+                if active_call and not window_focused():
+                    lost_focus = True
+                    share.dismiss()
                 try:
                     status, error = connection.status(), None
                     config = dict(status["config"])
@@ -1703,7 +1786,17 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
             private_display_ready = couple_photos_display_ready(current_status, config)
             share_allowed = private_display_ready and not (sleeping or help_open or settings_open or error
                                                             or current_status.get("demo"))
+            info = current_status.get("quick_share")
+            info = info if isinstance(info, dict) else {}
+            kind = info.get("kind")
+            call = info.get("call") is True
+            if call:
+                share_allowed = (share_allowed and running and not lost_focus and kind == "live"
+                                 and info.get("caller") in ("Chris", "Lisa") and window_focused())
             picture = share.frame(current_status, config, now, wall_now, allowed=share_allowed)
+            active_call = call and share_allowed and share.active
+            if not active_call:
+                prompt = answered = None
             if share_allowed and share.active:
                 # This is an interruption, never a new slot. Skip deck rendering,
                 # decoder activity, agenda receipts and nearby polling entirely.
@@ -1718,15 +1811,37 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
                     if max_frames is None and activity_view != "other":
                         report_display_activity(connection, "other")
                     activity_view = "other"
-                kind = (current_status.get("quick_share") or {}).get("kind")
                 frame = Image.new("RGB", BASE_SIZE)
                 if picture is None:
-                    _text(ImageDraw.Draw(frame), (256, 121), "OPENING QUICK SHARE", CYAN, 2, align="center")
+                    label = "CONNECTING TO " + info["caller"] if call else "OPENING QUICK SHARE"
+                    _text(ImageDraw.Draw(frame), (256, 121), label, CYAN, 2, align="center")
                 else:
                     frame.info.update(quick_share=picture, share_still=kind == "photo")
                 state = {"timers": current_status.get("timers", [])}
                 frame, progress = add_overlays(frame, state, now, wall_now, permitted=True)
+                if active_call:
+                    identity = info["id"], info["caller"]
+                    waiting = (info.get("talkback") is True and picture is not None
+                               and share.return_state == "waiting" and answered != identity)
+                    # A local press belongs only to the prompt actually on-screen
+                    # last frame. Never carry it across a pause or session swap.
+                    if (waiting and reply is not None and prompt and prompt[0] == identity
+                            and 0 <= time.monotonic() - prompt[1] < .75 and window_focused()):
+                        share.answer(reply)
+                        waiting = share.return_state == "waiting"
+                        if not waiting:
+                            answered = identity
+                    mode = share.return_state
+                    if mode == "waiting" and not waiting:
+                        mode = "off"
+                    frame.info["call_badge"] = _call_badge(info["caller"], picture is None, mode, share.playback_ok)
                 screen.draw(frame, config)
+                if active_call:
+                    if (waiting and not held_answers
+                            and (prompt and prompt[0] == identity or _answer_keys_clear(pygame))):
+                        prompt = identity, time.monotonic()
+                    else:
+                        prompt = None
                 live_power.update(running and kind == "live" and picture is not None and window_focused())
                 if frame_complete():
                     break
@@ -1946,6 +2061,8 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
                 clock.tick((30 if screen.gl else 12) if transitioning else
                            (12 if screen.gl or animated_radar or logo_sweep else 8 if weather_motion else 4))
     finally:
+        if active_call:
+            share.dismiss()
         live_power.close()
         if getattr(screen, "_share_texture", None) is not None:
             screen._forget_motion()

@@ -15,6 +15,7 @@ import time
 from PIL import Image, ImageOps
 
 from . import family_media, heic
+from .call_exchange import CallExchange
 
 
 MiB = 1024 ** 2
@@ -106,6 +107,7 @@ class QuickShare:
         self.changed = threading.Condition()
         self.uploading = threading.Lock()
         self.current = self.owner = self.picture = self.process = None
+        self.call = None
         self.sequence = self.generation = 0
         self.watching = False
 
@@ -124,7 +126,9 @@ class QuickShare:
         if self.current is None:
             return False
         try:
-            return time.monotonic() < min(self.deadline, self.fresh_until) and self.allowed(self.owner)
+            now = time.monotonic()
+            return (now < min(self.deadline, self.fresh_until)
+                    and (not self.call or now - self.call.last < 4) and self.allowed(self.owner))
         except Exception:
             return False
 
@@ -135,6 +139,7 @@ class QuickShare:
             self.generation += 1
             process = self.process
             self.current = self.owner = self.picture = self.process = None
+            self.call = None
             self.changed.notify_all()
         _kill(process)
 
@@ -152,6 +157,18 @@ class QuickShare:
                     self.watching = False
                     return
             time.sleep(.4)
+
+    def start_call(self, owner, caller, seconds, talkback):
+        if type(talkback) is not bool or caller not in ("Chris", "Lisa"):
+            return 400, {"error": "Check the call settings."}
+        with self.changed:
+            code, meta = self.start(owner, "live", seconds)
+            if code != 200:
+                return code, meta
+            self.call = CallExchange(talkback)
+            self.current.update(call=True, caller=caller, talkback=talkback)
+            # Only return the capability in the originating tab's start response.
+            return code, dict(self.current, call_token=self.call.token)
 
     def start(self, owner, kind, seconds, picture=None, process=None, generation=None):
         if type(seconds) is not int or seconds not in SECONDS:
@@ -227,7 +244,8 @@ class QuickShare:
             generation = self.generation
             if live:
                 if (not self._valid() or self.current["kind"] != "live"
-                        or self.current["id"] != ids[0] or self.owner != owner):
+                        or self.current["id"] != ids[0] or self.owner != owner
+                        or (self.call and not self.call.matches(headers))):
                     return ended
                 stamp = time.monotonic()
                 self.allowance = min(LIVE_BURST, self.allowance + (stamp - self.last_input) * LIVE_RATE)

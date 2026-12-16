@@ -546,6 +546,17 @@ class RemoteServer:
                 try:
                     if self._setup_dispatch("POST", path):
                         return
+                    if path == "/api/v1/quick-share/call":
+                        if not self._display_peer():
+                            return
+                        from .call_exchange import display_exchange
+                        if owner._onboarding is None:
+                            self.close_connection = True
+                            return self._reply(410, {"ended": True})
+                        code, data = display_exchange(owner._onboarding.companion.share, self)
+                        if code != 200:
+                            self.close_connection = True
+                        return self._reply(code, data)
                     if path == "/api/v1/quick-share/stop":
                         if not self._display_peer():
                             return

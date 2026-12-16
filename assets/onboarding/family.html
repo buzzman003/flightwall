@@ -18,7 +18,7 @@
 <summary>
 <svg viewBox="0 0 32 32" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
 <rect x="2" y="5" width="28" height="19" rx="3"/><path d="M11 28h10M16 28v-4M16 20V10m-5 5 5-5 5 5"/></svg>
-<span>Share to TV<small id="shareSubtitle">Temporary · Separate from the album</small></span></summary>
+<span>Share to TV<small id="shareSubtitle">Camera &amp; voice · Photos · Video</small></span></summary>
 <div id="shareBody">
 <div id="shareActive" hidden>
 <div class="row"><span id="sharePlaying" role="status"></span><span id="shareTime"></span></div>
@@ -32,6 +32,10 @@
 <option value="0">Until dismissed</option>
 </select>
 <p class="hint" id="sharePrivacy">Everyone in the room can see it. Nothing is added to the family album.</p>
+<button type="button" id="shareCamera" aria-haspopup="dialog">
+<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="6" width="13" height="12" rx="3"/><path d="m15 10 7-4v12l-7-4"/></svg>
+<span>Camera + voice<small>Preview before going live</small></span>
+<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></button>
 <input id="shareFile" type="file" accept="image/jpeg,image/png,.heic,.heif,video/mp4,video/quicktime,.mov,.mp4" hidden>
 <div id="shareSources">
 <button type="button" id="shareChoose"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="3"/><circle cx="8" cy="10" r="2"/><path d="m3 17 4-3 3 2 5-6 7 7"/></svg>Photo or video</button>
@@ -47,6 +51,31 @@
 <button type="button" id="shareSend" class="primary" aria-describedby="sharePrivacy">Show on TV</button></div>
 </div></div>
 <p id="shareStatus" role="status" aria-atomic="true"></p></div></details>
+<dialog id="callRoom" aria-labelledby="callTitle" aria-describedby="callState">
+<div class="row callHeading"><h2 id="callTitle">Camera + voice</h2><span id="callTime"></span></div>
+<div id="callStage">
+<img id="callRemote" alt="Live picture from the TV" hidden>
+<video id="callLocal" muted playsinline disablepictureinpicture aria-label="Your camera"></video>
+<span id="callBadge">Preview</span>
+</div>
+<p id="callState" role="status" aria-atomic="true"></p>
+<label id="callInvite"><input type="checkbox" id="callTalkback"><span>Invite a reply
+<small>Someone at the TV must press Y before you can see or hear them.</small></span></label>
+<div class="callControls">
+<button id="callMic" type="button" aria-pressed="true">
+<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v1a7 7 0 0 0 14 0v-1M12 18v4M8 22h8"/><path class="slash" d="M2 2l20 20"/></svg>
+<span>Mic on</span></button>
+<button id="callSound" type="button" aria-pressed="true" hidden>
+<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9h4l5-5v16l-5-5H3ZM16 8q4 4 0 8M19 5q7 7 0 14"/><path class="slash" d="M2 2l20 20"/></svg>
+<span>Sound on</span></button>
+<button id="callResume" type="button" hidden>Resume audio</button>
+</div>
+<p id="callWarning" role="alert"></p>
+<div class="row callActions"><button type="button" id="callEnd">Cancel</button>
+<button type="button" id="callStart" class="primary" disabled>Start on TV</button>
+<button type="button" id="callVideoOnly" class="primary" hidden>Try camera only</button></div>
+<p class="hint">Keep this page visible. Leaving ends the call. Flight Wall doesn’t record it.</p>
+</dialog>
 <section><h2>What do you need?</h2>
 <div class="row request"><textarea rows="2" id="words" maxlength="600" aria-label="Family request" placeholder="Kennedy has gymnastics tomorrow at 4 PM"></textarea>
 <button type="button" id="mic" aria-label="Start microphone"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10v1a7 7 0 0 0 14 0v-1M12 18v4M8 22h8"/></svg></button></div>
