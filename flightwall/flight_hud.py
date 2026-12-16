@@ -1,5 +1,6 @@
 """High-resolution title and data rail for the flight illustration."""
 import math
+import re
 from functools import lru_cache
 from typing import NamedTuple
 from PIL import Image, ImageDraw, ImageFont, ImageOps
@@ -196,6 +197,59 @@ def _replay_panel(draw, scene, right, bottom, u, text):
     text(right-u(18),top+u(79),"T    /    "+replay_hint(scene),15,AQUA,"rm")
 
 
+def _radio_inset(draw, scene, x, y, u, text, *, attributed):
+    """A cockpit-style summary. No free text or inferred sender on the TV."""
+    from .datalink import PROTOCOLS, WINDOW, topic_for
+    from .render import _text, _width
+
+    link = scene["datalink"]
+    count, age = link.get("count"), link.get("age_minutes")
+    protocol, label = link.get("protocol"), link.get("label", "")
+    if (type(count) is not int or not 1 <= count <= 999
+            or type(age) is not int or not 0 <= age < WINDOW//60 or protocol not in PROTOCOLS
+            or not isinstance(label, str) or (label and not re.fullmatch("[A-Z0-9]{2}", label))):
+        return
+
+    def box(x0, y0, x1, y1):
+        return x+u(x0), y+u(y0), x+u(x1), y+u(y1)
+
+    # Recessed glass, gray cast surround, six line-select keys on each side.
+    for inset, radius, color in ((0, 14, "#101725"), (2, 12, "#9CAAB4"), (3, 11, "#445361")):
+        draw.rounded_rectangle(box(inset, inset, 358-inset, 202-inset), u(radius), fill=color)
+    for inset, color in ((0, "#758493"), (1, "#182131"), (5, "#030C13")):
+        draw.rounded_rectangle(box(37+inset, 7+inset, 321-inset, 195-inset), u(10-inset), fill=color)
+    fine, thick = max(1, u(1)), max(1, u(2))
+    for cx in (20, 338):
+        for cy in (13, 189):
+            draw.ellipse(box(cx-4, cy-4, cx+4, cy+4), fill="#8698A8", outline="#121B27")
+            draw.line(box(cx-2, cy+2, cx+2, cy-2), fill="#192739", width=fine)
+        for cy in range(31, 172, 28):
+            draw.rounded_rectangle(box(cx-13, cy-9, cx+13, cy+10), u(4), fill="#10151E")
+            draw.rounded_rectangle(box(cx-11, cy-8, cx+11, cy+6), u(3), fill="#2D3946", outline="#768795")
+            draw.line(box(cx-6, cy, cx+6, cy), fill=ICE, width=thick)
+
+    mid, left, right = x+u(179), x+u(56), x+u(302)
+    heading = "DIGITAL RADIO"
+    start = mid + u(17) - _width(heading, thick)//2
+    _text(draw, (start, y+u(31)-7*thick//2), heading, AQUA, thick)
+    cx, cy = start-u(22), y+u(31)
+    for r in (7, 12):
+        bounds = cx-u(r), cy-u(r), cx+u(r), cy+u(r)
+        for angle in (0, 180):
+            draw.arc(bounds, angle-53, angle+53, fill=AQUA, width=thick)
+    draw.ellipse((cx-thick, cy-thick, cx+thick, cy+thick), fill=AQUA)
+    for cy in (46, 128):
+        draw.line(box(55, cy, 303, cy), fill="#355565", width=fine)
+    text(left, y+u(61), "LAST SEEN", 15, AQUA)
+    text(right, y+u(61), f"{age} MIN AGO" if age else "JUST NOW", 17, GOLD, "rm")
+    text(mid, y+u(87), topic_for(protocol, label), 25, ICE, "mm", True)
+    text(mid, y+u(113), f"{count} MESSAGE{'S' if count != 1 else ''} IN {WINDOW//60} MIN", 16, ICE, "mm")
+    text(left, y+u(144), protocol, 17, AQUA)
+    text(right, y+u(144), "LABEL "+label if label else "UNCLASSIFIED", 15, AQUA, "rm")
+    credit = "SENDER UNKNOWN" if attributed else "ADSB.lol   /   ODbL 1.0"
+    text(mid, y+u(171), credit, 14, (171, 197, 208), "mm")
+
+
 def hud(scene, size, inside, night, *, shot=None):
     # Cache the texture for the duration of the shot, not each frame.
     w = min(3840, max(960, size[0]))
@@ -338,6 +392,15 @@ def hud(scene, size, inside, night, *, shot=None):
                 d.line([(x+u(i),y+u(10*j+4*math.sin(i/6))) for i in range(-22,23)],fill=AQUA,width=max(1,u(2)))
         text(x+u(38),y-u(13),name,23,ICE,bold=True)
         text(x+u(38),y+u(14),_range(scene, place),14,AQUA)
+    if (isinstance(scene.get("datalink"), dict) and not replay
+            and scene["phase"] in ("airborne", "rollout", "taxi_in", "taxi_out")):
+        # Clear the ground journey on the right, the landmark photo on the
+        # left, and the timer or alert above. Never cover a map.
+        top = max(u(107 if grounded else 96), round(h*scene.get("top_reserved_fraction", 0))+u(10))
+        if not grounded and top+u(202) <= h-u(340):
+            _radio_inset(d, scene, right-u(358), top, u, text, attributed="ADSB.lol" in caption)
+        elif shot not in ("landmark", "airport") and top+u(202) <= h-u(218):
+            _radio_inset(d, scene, left, top, u, text, attributed="ADSB.lol" in caption)
     fields = [("ALTITUDE", "altitude_feet", " FT"),("GROUND SPEED","groundspeed_knots"," KT"),
               ("TRACK" if adsb else "HEADING","heading_degrees","°"),("TO "+scene['destination'],"remaining_miles"," MI")]
     metrics = []

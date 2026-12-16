@@ -207,8 +207,8 @@ def _camera(scene, size, elapsed):
     plane_y = rotate(-sr, cr, 0.)
     shot, aim = None, None
     scale = max(.288, .584 / span)
-    if scene.get("taxi_replay"):
-        scale *= 1.12  # Keep the wings clear of the larger replay chart.
+    if scene.get("taxi_replay") or (scene.get("datalink") and not (inside or focus or flypast)):
+        scale *= 1.12  # Keep the wings clear of the chart or radio inset.
     if inside:
         # The glazing stays fixed in the flight deck. The eye, horizon and
         # sight line all follow the same bank, without a head-pan animation.
@@ -239,10 +239,10 @@ def _camera(scene, size, elapsed):
                      -math.cos(orbit)*radius*math.cos(elevation))
         forward = _unit((-eye[0], .6-eye[1], -eye[2]))
         right = _unit(_cross(forward, (0., 1., 0.)))
-        if gear:
+        if gear or scene.get("datalink"):
             # Leave room for the surface map, including the tail on a
             # broadside pass. Shift the entire camera, not the model.
-            shift = (.38 if scene.get("taxi_replay") else .28 if grounded else .205) * scale * span
+            shift = (.38 if scene.get("taxi_replay") else .28 if grounded else .205 if gear else .13) * scale * span
             forward = _unit(tuple(v + shift*r for v,r in zip(forward,right)))
             right = _unit(_cross(forward, (0., 1., 0.)))
     up = _unit(_cross(right, forward))
@@ -540,7 +540,8 @@ class FlightSceneRenderer:
                size, inside, sun[1] < .04, scene.get('preview'), scene.get("top_reserved_fraction"),
                scene["latitude"], scene["longitude"], scene["heading_degrees"], scene["altitude_feet"],
                scene["groundspeed_knots"], scene["origin"], scene["destination"], scene["weather_station"],
-               scene.get("gate_origin"), scene.get("gate_destination"), scene.get("aircraft_type"), camera["shot"])
+               scene.get("gate_origin"), scene.get("gate_destination"), scene.get("aircraft_type"),
+               tuple(sorted((scene.get("datalink") or {}).items())), camera["shot"])
         if self.last_overlay != key:
             _upload(gl, self.overlay, hud(scene, size, inside, sun[1] < .04, shot=camera["shot"]))
             self.last_overlay = key

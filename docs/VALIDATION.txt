@@ -1,3 +1,16 @@
+0.4.96 DIGITAL RADIO
+
+Exercise synthetic matched and mismatched messages, optional label handling,
+the 15-minute boundary, pause, outage, taxi priority, daily caps, shutdown,
+TLS setup, redirects, throttling and disconnected sockets. Check the inset
+on cruise, right-seat, approach and taxi shots. Confirm that screen changes
+do not alter the flight or appear on a public endpoint.
+
+The pre-release live sample confirmed DL/DAL and airframe matches on the
+public stream. It did not establish sender identity or cockpit receipt.
+End-to-end reception and readability on the physical TV during the owner's
+next operating flight still need a matching transmission.
+
 0.4.95 SLEEP CHECKS
 
 Use loopback and synthetic callers to verify the idle field allowlist,

@@ -1,3 +1,19 @@
+## 0.4.96 Digital radio
+
+Require separate local opt-in, a saved ADSB.lol key, all hybrid tracking
+checks and an active Delta operating leg with observed movement clocks.
+Match both a normalized flight number and the current US registration or
+its civil ICAO address. Reject conflicting identifiers, ambiguous legs,
+positions, future events, events before movement and events 15 minutes old.
+Never use a message to set flight status, ETA, clearance or aircraft position.
+
+Consume the global stream ephemerally. Discard bodies and station data.
+Limit the private display to a fixed topic vocabulary, protocol, approved
+label, count and age. Recheck on paused frames. Never expose it in public,
+maintenance or voice status. Keep only start times on disk, charge each
+connection against the shared allowance, protect surface tracking and
+honor rate limits. No new FlightAware or AI requests.
+
 ## 0.4.95 Sleep checks
 
 Only the authenticated native display reporting sleep can request the

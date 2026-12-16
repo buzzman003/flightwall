@@ -32,6 +32,24 @@ the key-present flag, local 24-hour total, limit and airport counts.
 This command makes no network requests. Counts represent received fixes
 out of valid surface checks. A blank airport list is normal at first.
 
+DIGITAL RADIO IN BUZZ IN 3D
+
+After enabling taxi tracking and saving the ADSB.lol key above, run
+
+    $FW config --set datalink_enabled true
+
+To turn just this inset off, replace true with false. It starts off on
+new installations. A fresh, matched Delta operating flight is required.
+The stream opens only during the active leg from gate departure until
+gate arrival. Coverage varies. There is no history download.
+
+ADSB.lol supplies a global stream that Flight Wall filters on the mini PC.
+Eight starts per rolling day at most, up to three hours and 64 MB of
+message data per connection. Allow extra for connection overhead and the
+other ADSB.lol features. Each start counts toward the shared limit shown
+by taxi-coverage and leaves the last 200 requests for the aircraft tracker.
+Data from https://www.adsb.lol/docs/open-data/aircraft-data-links (ODbL 1.0).
+
 PERSONAL FLIGHTS
 
 Separate Gmail consent uses a Google OAuth Desktop client already saved in

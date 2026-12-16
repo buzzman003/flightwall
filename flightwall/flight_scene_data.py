@@ -11,6 +11,7 @@ import math
 from .arrival import FIX_SECONDS, GATE_SECONDS, ILLUSTRATION_SECONDS, MAX_TAXI_SECONDS, arrival_stage
 from .buzz_board import operating_scene_leg
 from .card_preferences import card_enabled
+from .datalink import for_scene as datalink_for_scene
 from .flight_alerts import provider_gate, provider_timeline, scene_aircraft, stamp
 from .flight_surface import GATE_PHASES, TAXI_PHASES, _elevations
 from .household_policy import _operating_map_available
@@ -217,6 +218,8 @@ def flight_scene(state, now, config=None):
                 attach_taxi(scene, track, state, now, endpoints)
     except (TypeError, KeyError, AttributeError, ValueError, OverflowError):
         return None
+    if link := datalink_for_scene(state, config, phase, now):
+        scene["datalink"] = link
     try:
         if not scene.get("taxi_replay"):
             _weather(state, config, now, scene, from_origin)

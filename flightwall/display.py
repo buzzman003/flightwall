@@ -93,6 +93,9 @@ def fresh_household_status(status, config, now=None, *, backend_available=True):
     if (not backend_available or not taxi_enabled(config) or (status.get("snapshot") or {}).get("demo") is not False
             or result["operating_status"].get("status") != "fresh"):
         result.pop("operating_taxi", None)
+        result.pop("operating_datalink", None)
+    if config.get("datalink_enabled") is not True:
+        result.pop("operating_datalink", None)
     if not backend_available:
         weather = status.get("weather")
         if isinstance(weather, dict):
@@ -187,6 +190,7 @@ def entry_render_state(status, config, entry, now=None):
              "operating_flight": status.get("operating_flight"),
              "operating_live": status.get("operating_live"),
              "operating_taxi": status.get("operating_taxi") if view == "flight_scene" else None,
+             "operating_datalink": status.get("operating_datalink") if view == "flight_scene" else None,
              "backend_available": status.get("backend_available", True),
              "trip_weather": status.get("trip_weather", {}),
              "national_radar": status.get("national_radar", {}),

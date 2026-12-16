@@ -90,7 +90,7 @@ class _Window:
         return begin, min(now, self.clocks.get(end, now), begin + MAX_TAXI_SECONDS)
 
 
-def _window(flight, status, live, now):
+def _window(flight, status, live, now, *, include_cruise=False):
     """Recheck the independent roster, provider identity and OOOI on every read."""
     try:
         if (not isinstance(now, datetime) or now.utcoffset() is None
@@ -131,14 +131,14 @@ def _window(flight, status, live, now):
             if at - clocks["gate_in"] >= GATE_SECONDS:
                 return None
             phase = "gate_in"
-        elif phase == "airborne":
+        elif phase == "airborne" and not include_cruise:
             if arrival_stage(flight, status, live, now) == "approach":
                 phase = "approach"
             elif at - clocks["takeoff"] < 120:
                 phase = "takeoff"
             else:
                 return None  # Leave cruise to the normal FlightAware schedule.
-        else:
+        elif phase != "airborne":
             age = at - clocks["gate_out" if phase == "taxi_out" else "landing"]
             if age >= MAX_TAXI_SECONDS:
                 return None
@@ -151,6 +151,13 @@ def _window(flight, status, live, now):
         return _Window(key, phase, endpoints, clocks)
     except (AttributeError, KeyError, TypeError, ValueError, OverflowError, OSError):
         return None
+
+
+def active_link_window(flight, status, now):
+    """Use the same validated leg throughout cruise without widening taxi polling."""
+    window = _window(flight, status, None, now, include_cruise=True)
+    if window and window.phase in {"taxi_out", "airborne", "rollout", "taxi_in"}:
+        return window
 
 
 def _point(window, when, lat, lon, altitude, speed, track, *, gap=False):

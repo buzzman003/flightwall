@@ -1,4 +1,18 @@
-FLIGHT WALL 0.4.95 — QUIETER NIGHTS
+FLIGHT WALL 0.4.96 — DIGITAL RADIO
+
+During an active Delta operating flight, Buzz in 3D can show a small
+cockpit-style display. It shows the latest radio topic, how recently a
+receiver saw it and how many distinct messages matched in the past 15
+minutes. It disappears when the window is empty or the plane reaches
+the gate. Missing coverage is normal.
+
+For example, Weather request describes the kind of message seen. Aircraft
+systems covers several kinds of traffic. Neither confirms who sent it,
+what the crew saw or whether the plan changed. FlightAware still supplies
+the official flight status. The animation is for family viewing only.
+To opt in locally using the same ADSB.lol key as taxi tracking, see docs/CLI.txt.
+
+0.4.95 — QUIETER NIGHTS
 
 The sleeping display checks for calls every two seconds. When nothing is
 being shared it only reads sleep and privacy settings. W and morning wake

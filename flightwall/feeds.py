@@ -19,6 +19,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from .card_preferences import card_enabled
+from .datalink import Datalink
 from .config import DEFAULTS, FLIGHTAWARE_MAX_MONTHLY_LIMIT_USD, FLIGHTAWARE_MAX_NEARBY_MONTHLY_LIMIT_USD, private_json
 from .flight_watches import FlightWatchStore, day_bounds, matches_designator, tracking_available
 from .flight_alerts import (SOURCE as FLIGHT_SOURCE, NEARBY_ROUTE_MAX_AGE, choose_tracking_flight, confirmed_gate_arrival,
@@ -359,6 +360,8 @@ class FlightFeeds:
         self._operating_terminal = None
         self._taxi_match = None
         self._taxi = TaxiTracker(self.data_dir)
+        self._link_reserved_at = None
+        self.datalink = Datalink(self.data_dir)
         self._gate_checkpoints = GateCheckpoints(self.data_dir, "operating")
         self._nearby_route_cache = {}
         self._last_nearby_route = -math.inf
@@ -549,19 +552,28 @@ class FlightFeeds:
         if private:
             return self._taxi.snapshot(flight, private, now)
 
+    def datalink_for_display(self, config, flight, status, now):
+        private = self._taxi_status(config, flight, status)
+        if private and not self._paid_pause_reason(config, now, purpose="household"):
+            return self.datalink.snapshot(config, flight, private, now)
+
     def _poll_taxi(self, config, flight, now, allowed):
+        private = None
         if not allowed or not _taxi_allowed(config, flight):
             self._taxi_match = None
             self._taxi.reset()
-            return
-        status = self.operating_status_for_config(config, flight, now)
-        private = self._taxi_status(config, flight, status)
-        if private:
-            self._taxi.poll(flight, private, self.live, now, self._taxi_request)
-        elif (status.get("status") not in {"fresh", "stale"} or status.get("cancelled")
-              or status.get("diverted") or status.get("phase") in {"blocked", "tracking_ended"}):
-            self._taxi_match = None
-            self._taxi.reset()
+        else:
+            status = self.operating_status_for_config(config, flight, now)
+            private = self._taxi_status(config, flight, status)
+            if private:
+                self._taxi.poll(flight, private, self.live, now, self._taxi_request)
+            elif (status.get("status") not in {"fresh", "stale"} or status.get("cancelled")
+                  or status.get("diverted") or status.get("phase") in {"blocked", "tracking_ended"}):
+                self._taxi_match = None
+                self._taxi.reset()
+        # Surface positions always get first use of the shared allowance.
+        self.datalink.poll(config, flight, private, utcnow(), self._read_adsb_key,
+                           self._reserve_nearby_request, self._save_nearby_retry)
 
     def select_operating_flight(self, snapshot, config, now):
         status = self.operating_status
@@ -775,7 +787,7 @@ class FlightFeeds:
         except (OSError, ValueError, TypeError, AttributeError, OverflowError, RecursionError):
             return None  # A damaged fast allowance still permits the ordinary cadence.
 
-    def _reserve_nearby_request(self, now, *, fast=False, tracking=False, keyed=False, priority=False):
+    def _reserve_nearby_request(self, now, *, fast=False, tracking=False, keyed=False, priority=False, link=False):
         """A restart/config change cannot reset cadence or the daily allowance."""
         with self._nearby_usage_storage._locked():
             usage = self._read_nearby_usage(now)
@@ -792,7 +804,15 @@ class FlightFeeds:
             if max(waits) > 0:
                 return max(waits)
             elapsed = (now - parse_time(stamps[-1])).total_seconds() if stamps else math.inf
-            if tracking:
+            if link:
+                # One authenticated WebSocket upgrade is not a position poll.
+                # It has its own durable start/byte cap plus the common daily
+                # allowance, backoff and protected taxi reserve above.
+                if not keyed or not priority or tracking or elapsed <= 0:
+                    return NEARBY_FAST_POLL_SECONDS
+            elif tracking:
+                if stamps and stamps[-1] == self._link_reserved_at and elapsed > 0:
+                    elapsed = (now - parse_time(stamps[-2])).total_seconds() if len(stamps) >= 2 else math.inf
                 if elapsed < NEARBY_FAST_POLL_SECONDS:
                     return NEARBY_FAST_POLL_SECONDS - elapsed
             elif elapsed < NEARBY_POLL_SECONDS:
@@ -813,6 +833,8 @@ class FlightFeeds:
             # Reserve before the request, including errors/timeouts, just as
             # the provider does. Fail closed if its private journal is corrupt.
             private_json(self._nearby_usage_path, usage)
+            if link:
+                self._link_reserved_at = now.isoformat()
             return 0
 
     def _save_nearby_retry(self, now, seconds):
