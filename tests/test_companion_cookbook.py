@@ -138,26 +138,32 @@ def test_generated_recipes_win_and_displace_stale_preview(board):
     assert result["recipe_status"] == "unavailable"  # No SMTP configuration.
 
 
-def test_five_dollar_allowance_ledger_still_valid_above_three_dollars(board):
+@pytest.mark.parametrize("cap,counts", [
+    (5, {31: "unconfigured", 50: "budget_limited", 51: "budget_limited", 101: "unavailable"}),
+    (10, {51: "unconfigured", 99: "unconfigured", 100: "budget_limited", 101: "unavailable"}),
+])
+def test_recorded_usage_valid_up_to_ten_dollars_even_after_lowering_limit(board, cap, counts):
+    board.config.update({"dinner_options_monthly_limit_usd": cap})
     feed = board.dinner_options
     attempts = {f"photo|{TODAY}|{n:064x}": {"generation": f"{n:024x}",
-                "at": NOW.isoformat(), "month": "2026-12"} for n in range(51)}
-    for count in (31, 50, 51):
+                "at": NOW.isoformat(), "month": "2026-12"} for n in range(101)}
+    for count, expected in counts.items():
         private_json(feed.usage_path, {"schema": 1, "month": "2026-12",
                                       "reserved_cents": count * meals.BATCH_CENTS,
                                       "attempts": dict(list(attempts.items())[:count])})
-        assert feed.status(NOW)["status"] == {31: "unconfigured", 50: "budget_limited", 51: "unavailable"}[count]
+        assert feed.status(NOW)["status"] == expected
         assert feed.companion_dinner_options(NOW, TODAY, preview=True)["source"] == "local"
 
 
 def test_retained_recipe_and_picture_attempts_fit_a_full_year(board):
+    board.config.update({"dinner_options_monthly_limit_usd": 10})
     feed = board.dinner_options
     attempts = {}
     for month in range(1, 13):
         stamp = NOW.replace(month=month)
-        for n in range(50):
+        for n in range(100):
             attempts[f"photo|{stamp.date()}|{n:064x}"] = {
                 "generation": f"{n:024x}", "at": stamp.isoformat(), "month": stamp.strftime("%Y-%m")}
-    private_json(feed.usage_path, {"schema": 1, "month": "2026-12", "reserved_cents": 500,
+    private_json(feed.usage_path, {"schema": 1, "month": "2026-12", "reserved_cents": 1000,
                                   "attempts": attempts})
     assert feed.status(NOW)["status"] == "budget_limited"
