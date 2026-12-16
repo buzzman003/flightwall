@@ -1,3 +1,11 @@
+FLIGHT WALL 0.4.86 — LOGITECH C910 REPLIES
+
+Leave the webcam plugged in. Flight Wall selects the compatible video
+mode automatically. In Share to TV, choose Camera + voice, check Invite
+a reply and tap Start on TV. Wait for the question on the TV and press
+Y on the TV keyboard. The phone should show the room after a brief
+startup. Tap End call or press Escape on TV to turn off the camera.
+
 FLIGHT WALL 0.4.85 — CAMERA + VOICE
 
 Open your paired Companion browser with Flight Wall awake on the TV.

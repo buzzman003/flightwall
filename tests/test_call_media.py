@@ -316,3 +316,38 @@ def test_camera_requires_local_usb_driver_and_prefers_persistent_identity(tmp_pa
     targets[hardware / "driver"] = tmp_path / "v4l2loopback"
     with pytest.raises(ValueError):
         media._camera()
+
+
+@pytest.mark.parametrize("vendor,product,c910", [
+    ("046d", "0821", True), ("046D", "0821", True),
+    ("046d", "082d", False), ("abcd", "0821", False), (None, None, False),
+])
+def test_c910_uses_native_mjpeg_with_mic(tmp_path, monkeypatch, vendor, product, c910):
+    dev, nodes = tmp_path / "dev", tmp_path / "sys"
+    dev.mkdir()
+    camera = dev / "video4"
+    camera.touch()
+    alias = dev / "v4l/by-id/usb-Example-video-index0"
+    interface = tmp_path / "usb" / "interface"
+    interface.mkdir(parents=True)
+    if vendor:
+        (interface.parent / "idVendor").write_text(vendor + "\n")
+        (interface.parent / "idProduct").write_text(product + "\n")
+    targets = {alias: camera, nodes / camera.name / "device": interface}
+    resolve = Path.resolve
+
+    def fake_resolve(self, strict=False):
+        if self in targets:
+            return targets[self]
+        return resolve(self, strict=strict)
+
+    monkeypatch.setattr(media, "_DEVICE", dev)
+    monkeypatch.setattr(media, "_SYS_VIDEO", nodes)
+    monkeypatch.setattr(Path, "resolve", fake_resolve)
+    for name in (str(camera), str(alias)):
+        command = media._video_command(name)
+        options = command[command.index("v4l2") + 1:command.index("-i")]
+        expected = ["-input_format", "mjpeg", "-framerate", "15"] if c910 else []
+        assert options == expected + ["-video_size", "640x480"]
+        assert command[command.index("-i") + 1] == name
+        assert command[-1] == "pipe:1"

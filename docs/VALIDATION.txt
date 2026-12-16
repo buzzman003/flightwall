@@ -1,3 +1,15 @@
+0.4.86 LOGITECH C910
+
+On Batocera with the Logitech 046d:0821 and its stereo microphone, the
+default capture command delivered no frames within the four-second start
+window, though microphone bytes arrived. The camera advertises 640x480
+MJPEG at 15 fps. With that mode the updated capture code returned 29 JPEG
+frames and 129,280 microphone bytes during a five-second local test with
+silent HDMI playback. Both inputs closed. All samples were discarded.
+This checks the device pipeline only. Verify actual sound and the return
+picture on a paired phone after a fresh local Y at the call prompt.
+Other USB models keep their previous input negotiation.
+
 0.4.85 CAMERA + VOICE
 
 Use synthetic devices to exercise the private preview, camera-only retry,

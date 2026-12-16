@@ -101,10 +101,28 @@ def _camera():
     return str(next(iter(choices.values())))
 
 
+def _camera_options(device):
+    # Only inspect the physical USB parent of the selected UVC node. The
+    # C910 advertises raw YUYV first but can deliver no frames in that mode
+    # with its stereo mic running. Its native 15 fps MJPEG stream leaves
+    # enough USB bandwidth for both and still feeds our 8 fps return view.
+    try:
+        node = Path(device).resolve(strict=True)
+        if node.parent != _DEVICE or not re.fullmatch(r"video[0-9]+", node.name):
+            return []
+        usb = (_SYS_VIDEO / node.name / "device").resolve(strict=True).parent
+        if ((usb / "idVendor").read_text().strip().lower() == "046d"
+                and (usb / "idProduct").read_text().strip().lower() == "0821"):
+            return ["-input_format", "mjpeg", "-framerate", "15"]
+    except (OSError, ValueError, RuntimeError):
+        pass
+    return []
+
+
 def _video_command(device):
     return ["/usr/bin/ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error",
             "-max_alloc", "67108864", "-filter_threads", "1", "-threads", "1",
-            "-f", "v4l2", "-video_size", "640x480", "-i", device,
+            "-f", "v4l2", *_camera_options(device), "-video_size", "640x480", "-i", device,
             "-map", "0:v:0", "-an", "-sn", "-dn", "-map_metadata", "-1",
             "-vf", "fps=8,scale=480:270:force_original_aspect_ratio=decrease:flags=bilinear,"
                    "pad=480:270:(ow-iw)/2:(oh-ih)/2,setsar=1",
