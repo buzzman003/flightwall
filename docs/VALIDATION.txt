@@ -1,3 +1,11 @@
+0.4.90 UNPACKING GROCERIES
+
+Use a paired browser and simulate short dictation, including Greek yogurt,
+half and half, multiple foods, one unlisted purchase and two ambiguous
+list matches. Check that nothing changes until confirmation. Verify the
+response for a stale check-off and that skipped items stay unchanged.
+Real microphone quality and Echo behavior require an actual device.
+
 0.4.89 PANTRY PURCHASES
 
 With Flight Wall and Home Assistant connected, check that adding a food

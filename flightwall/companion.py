@@ -690,7 +690,7 @@ class Companion:
                 bucket = (person, "media") if endpoint in {"photo", "video", "note-send"} else person
                 if endpoint in {"note-state", "note-remove"}:
                     bucket = (person, "notes")
-                if endpoint == "groceries":
+                if endpoint in ("groceries", "unpack"):
                     bucket = (person, "groceries")
                 recent = self.recent.setdefault(bucket, deque(maxlen=60))
                 if len(recent) == recent.maxlen and time.monotonic() - recent[0] < 60:
@@ -708,7 +708,7 @@ class Companion:
                     return reply(401, {"error": "Pair again."})
                 return reply(200, self.ai.run("audio", audio, now))
             body = self.parent._body(handler, 4096)
-            if endpoint == "groceries":
+            if endpoint in ("groceries", "unpack"):
                 with self.lock:
                     current = self.parent.config_getter()
                     if (self._browser_slot(handler) != slot or current.get("demo") is not False
@@ -716,6 +716,14 @@ class Companion:
                             or handler.headers.get_all("X-Flight-Wall") != ["family"]
                             or "Authorization" in handler.headers or len(handler.headers.get_all("Cookie", [])) != 1):
                         return reply(403, {"error": "Open your paired family browser."})
+                    if endpoint == "unpack":
+                        if current.get("dinner_options_enabled") is not True:
+                            return reply(400, {"error": "Turn on dinner ideas to use the shared pantry."})
+                        try:
+                            result = self.callbacks["companion_unpack"](body, datetime.now(ZoneInfo(current["timezone"])).date())
+                        except ValueError:
+                            return reply(400, {"error": "Review the current list again. Use up to ten foods at a time."})
+                        return reply(200, result)
                     try:
                         groceries = self.callbacks["companion_groceries"](body)
                     except ValueError:

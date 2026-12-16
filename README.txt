@@ -1,3 +1,14 @@
+FLIGHT WALL 0.4.90 — UNPACK GROCERIES
+
+On your paired phone or tablet, tap Unpack groceries and type or dictate
+up to ten foods. You can also use the Companion microphone and say
+“I bought steak, chicken, grapes and mushrooms” or “Add Greek yogurt to
+the pantry.” Review what was heard. Keep only the groceries you bought.
+Uncheck a shopping match to leave that entry on the list. Tap Save to
+pantry. Newly purchased foods can be recorded without a shopping entry.
+If you leave an item on the list, the list still takes priority for meal
+planning. Check Alexa shopping list for pending confirmations.
+
 FLIGHT WALL 0.4.89 — ALEXA SHOPPING LIST AND PANTRY
 
 Refresh the paired Companion. Tap View on Alexa shopping list at the top.

@@ -155,7 +155,79 @@ class FamilyGroceries:
         private_json(self.exchange / self._files(ident)[0],
                      {"schema": 1, "id": ident, "requested_at": stamp, "token": token})
 
+    def unpack(self, body, today):
+        """Reparse the review and revalidate list identities on confirmation."""
+        from .unpack import parse
+        if (set(body) not in ({"text"}, {"text", "items", "save", "checks"})
+                or not isinstance(body["text"], str) or not 1 <= len(body["text"]) <= 500):
+            raise ValueError
+        if "save" in body:
+            if body["save"] is not True:
+                raise ValueError
+            for field in ("items", "checks"):
+                values = body[field]
+                if (not isinstance(values, list) or len(values) > 10
+                        or not all(isinstance(v, str) and v for v in values)
+                        or len(set(values)) != len(values)):
+                    raise ValueError
+        names, unknown = parse(body["text"], bare=True)
+        if len(names) > 10:
+            raise ValueError
+        return self._view({}, (names, unknown, body, today))
+
+    def _review(self, intake, rows, handles, jobs, now, message):
+        from .family_pantry import Pantry
+        from .unpack import match
+        names, unknown, body, day = intake
+        choices = []
+        ambiguous = False
+        for name in names:
+            matches = [row for row in rows if match(name, row["name"])]
+            selected = matches[0] if len(matches) == 1 and not matches[0]["pending"] else None
+            if matches and (not selected or not selected["id"]):
+                ambiguous = True
+            choices.append({"name": name, "check": selected["id"] if selected else "",
+                            "label": selected["name"] if selected else "",
+                            "source": selected["source"] if selected else ""})
+        if ambiguous:
+            message = "Some matches need review in the shopping list. Only unique matches can be checked off."
+        if not body.get("save"):
+            if not choices:
+                message = "No food matched. Try a short list, like chicken, Greek yogurt and grapes."
+            return {"items": choices, "unknown": unknown, "message": message}
+        accepted, checks = set(body["items"]), set(body["checks"])
+        allowed = {item["check"] for item in choices if item["name"] in accepted and item["check"]}
+        if not accepted or not accepted.issubset(names) or not checks.issubset(allowed):
+            raise ValueError
+        Pantry(self.root).unpack(accepted, day)
+        queued = local = missed = 0
+        for key in checks:
+            token, other = handles[key]
+            try:
+                if token:
+                    self._queue(jobs, token, other, now)
+                    queued += 1
+                elif self.remove({"id": other})["changed"]:
+                    local += 1
+                else:
+                    missed += 1
+            except (ValueError, OSError):
+                missed += 1
+        details = ["Pantry updated."]
+        if queued:
+            details.append(f"Syncing {queued} with Alexa. Check the shopping list for confirmation.")
+        if local:
+            details.append(f"Checked off {local} on Flight Wall.")
+        if missed:
+            details.append(f"Review {missed} in the shopping list.")
+        if accepted - {item["name"] for item in choices if item["check"] in checks} and message:
+            details.append(message)
+        return {"saved": True, "queued": queued, "local": local, "missed": missed, "message": " ".join(details)}
+
     def view(self, body):
+        return self._view(body)
+
+    def _view(self, body, intake=None):
         fields = set(body)
         if (fields not in (set(), {"store"}, {"store", "save"}, {"store", "check"})
                 or "save" in body and body["save"] is not True
@@ -176,6 +248,7 @@ class FamilyGroceries:
             local = {row["name"].casefold(): row for row in self.local.snapshot()["items"]}
             wanted = body.get("check")
             results = []
+            handles = {}
             matched = False
             message = ""
             if not sample:
@@ -191,6 +264,8 @@ class FamilyGroceries:
                     token = None
                 key = _digest(token) if token else ""
                 ident = _digest("alexa:" + key + ":" + other) if key else ""
+                if intake and ident:
+                    handles[ident] = (token, other)
                 if wanted and ident == wanted:
                     self._queue(jobs, token, other, now)
                     matched = True
@@ -203,6 +278,8 @@ class FamilyGroceries:
                                 "pending": state in ("pending", "completed")})
             for item in local.values():
                 ident = _digest("local:" + item["id"])
+                if intake:
+                    handles[ident] = (None, item["id"])
                 if wanted and ident == wanted:
                     if not self.remove({"id": item["id"]})["changed"]:
                         raise ValueError
@@ -211,5 +288,7 @@ class FamilyGroceries:
                 results.append({"name": item["name"], "id": ident, "source": "local", "pending": False})
             if wanted and not matched:
                 raise ValueError
+            if intake:
+                return self._review(intake, results, handles, jobs, now, message)
             return {"store": store, "sections": group_items(results, store), "connected": sample is not None,
                     "complete": bool(sample and sample[2]), "message": message}

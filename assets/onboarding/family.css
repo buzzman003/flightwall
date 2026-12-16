@@ -141,6 +141,26 @@ dialog::backdrop{background:#030810bb}#sub{overflow-wrap:anywhere}#code{font:20p
 #pantryNotice{color:#ffda96;margin:0 0 8px;overflow-wrap:anywhere}
 #pantryNotice:empty{display:none}
 #retryPantry{width:100%;margin-bottom:6px}
+#requests{scroll-margin-top:75px}
+#unpackMode,#unpackFromPantry{color:#a8efd3;border-color:#396963;background:#113738}
+#unpackMode{margin-bottom:12px;width:100%}
+#unpackMode[aria-pressed=true]{color:#08272d;background:#94dfc6}
+#unpackFromPantry{width:calc(100% - 24px);margin:0 12px}
+#unpackPrompt{margin-top:0;color:#c5ebdf}
+#unpackReview{padding:16px;overscroll-behavior:contain;overflow-wrap:anywhere}
+#unpackReview .tag,#unpackReview label+label{color:#94dfc6}
+#unpackReview .hint{font-size:14px;color:#b8cfe1}
+#unpackOriginal{font-style:italic;color:#dcebf9}
+#unpackUnknown,#unpackResult{color:var(--sun);font-size:14px}
+#unpackRows{list-style:none;padding:0;margin:12px 0}
+#unpackRows li{border-top:1px solid var(--line);padding:6px 0}
+#unpackRows label{display:flex;gap:10px;align-items:center;min-height:44px;cursor:pointer;font-size:17px}
+#unpackRows label+label{padding-left:18px;font-size:14px;font-weight:500}
+#unpackRows input{margin:0;width:22px;height:22px;flex:none;accent-color:#94dfc6}
+#unpackRows label:has(:disabled){opacity:.55}
+#unpackReview .row{position:sticky;bottom:-16px;padding:12px 0;background:#102034;border-top:1px solid var(--line)}
+#unpackBack{flex:none}
+#unpackConfirm{flex:1}
 .pantryPick{width:100%;text-align:left;margin:4px 0;background:#173448;border-color:#356775}
 .pantryPick small,.pantryPick span{display:block;color:#94dfc6;font-size:13px}
 .pantryPick span{font-weight:400;color:#bed1e8}

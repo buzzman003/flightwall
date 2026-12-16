@@ -1,3 +1,12 @@
+## 0.4.90 Unpacking
+
+The paired family browser may submit up to ten foods for review. Never
+mutate inventory from transcription alone. Only accept recognized pantry
+terms in the confirmed subset. Recheck the current list, matched name,
+selected opaque ID and version before queueing each requested check-off.
+Keep the transcript and unmatched terms out of persistent storage. Do not
+send shopping-list entries to a language model or expose them to Lambda.
+
 ## 0.4.89 Pantry receipts
 
 Home Assistant adapter 1.3.1 reports short-lived, matched shopping

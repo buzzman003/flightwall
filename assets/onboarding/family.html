@@ -139,11 +139,13 @@
 <button type="button" id="noteSend" class="primary" aria-describedby="notePrivacy" hidden>Send to TV</button>
 </div>
 </dialog>
-<section><h2>What do you need?</h2>
+<section id="requests"><h2>What do you need?</h2>
+<button type="button" id="unpackMode" aria-pressed="false" aria-controls="words">Unpack groceries</button>
+<p id="unpackPrompt" class="hint" hidden>Type or tap the mic and say what you bought. For example, “I bought chicken, grapes and mushrooms.” Review the list before saving.</p>
 <div class="row request"><textarea rows="2" id="words" maxlength="600" aria-label="Family request" placeholder="Kennedy has gymnastics tomorrow at 4 PM"></textarea>
 <button type="button" id="mic" aria-label="Start microphone"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10v1a7 7 0 0 0 14 0v-1M12 18v4M8 22h8"/></svg></button></div>
 <div class="row"><span class="hint" id="record">Tap to speak · 20 s max</span><button id="understand">Preview request</button></div>
-<details><summary>How voice works</summary><p class="hint">Tap the microphone once to record, again to stop and transcribe. OpenAI receives this audio. Preview request sends your text to OpenAI to fill a draft. Nothing is saved to the board until you confirm. Quick controls skip transcription and interpretation. The household shares up to 24 AI requests daily.</p></details>
+<details><summary>How voice works</summary><p class="hint">Tap the microphone once to record, again to stop and transcribe. OpenAI receives this audio. General requests use OpenAI for a draft. Flight Wall previews pantry items separately. Nothing is saved until you confirm. The household shares up to 24 AI requests daily.</p></details>
 <div class="grid quick">
 <button data-act="appointment">＋ Appointment</button><button data-act="timer">◷ Timer</button>
 <button data-act="shopping">＋ Shopping item</button><button data-act="dinner">＋ Custom dinner</button>
@@ -154,6 +156,7 @@
 <button id="todayMenu" aria-pressed="false">Today</button><button id="tomorrowMenu" aria-pressed="false">Tomorrow</button></div>
 <h3 id="menuDate" aria-live="polite"></h3>
 <details id="pantry" hidden><summary><span>What’s on hand?</span><span id="pantryCount"></span></summary>
+<button type="button" id="unpackFromPantry">Unpack groceries</button>
 <div id="pantryItems"></div><button type="button" class="link" id="retryPantry" hidden>Refresh pantry ↻</button></details>
 <p class="hint" id="choices"></p><div class="grid" id="ideas"></div>
 <p class="hint" id="favoriteStatus" role="status"></p>
@@ -202,6 +205,15 @@
 <form id="renew"><label>New pairing code<input id="renewCode" autocapitalize="characters" autocomplete="one-time-code" maxlength="16" required></label><button class="primary">Renew this browser</button></form>
 <p role="status" id="renewStatus"></p></details>
 <footer><span id="zone"></span><button class="link" id="logout">Disconnect browser</button></footer></div>
+<dialog id="unpackReview" aria-labelledby="unpackHeading">
+<p class="tag">Shared pantry</p><h2 id="unpackHeading">What came home?</h2>
+<p id="unpackOriginal"></p>
+<p id="unpackHelp" class="hint">Keep only the food you bought. Uncheck a list match to leave that item on the shopping list.</p>
+<p id="unpackUnknown"></p>
+<ul id="unpackRows"></ul>
+<p id="unpackResult" role="status"></p>
+<div class="row"><button type="button" id="unpackBack">Edit</button><button type="button" id="unpackConfirm" class="primary">Save to pantry</button></div>
+</dialog>
 <dialog id="editor"><form id="confirm">
 <p class="tag" id="preview">Review change</p><h2 id="heading"></h2><p id="sub"></p>
 <div id="recipe" hidden></div>

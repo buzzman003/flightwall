@@ -48,6 +48,12 @@ _ALIASES = {
     "boneless chicken breasts": "chicken breast", "skinless chicken breasts": "chicken breast",
     "green bean": "green beans", "yellow onions": "onions", "yellow onion": "onions",
     "strawberry": "strawberries", "blueberry": "blueberries", "sweet potato": "sweet potatoes",
+    "steaks": "steak", "grape": "grapes", "orange": "oranges", "mushroom": "mushrooms",
+    "boneless skinless chicken breast": "chicken breast", "boneless chicken breast": "chicken breast",
+    "greek yoghurt": "greek yogurt", "yoghurt": "yogurt", "plain yoghurt": "plain yogurt",
+    "macaroni and cheese": "mac and cheese", "mac & cheese": "mac and cheese",
+    "orange bell pepper": "orange bell peppers", "yellow bell pepper": "yellow bell peppers",
+    "red bell pepper": "red bell peppers", "green bell pepper": "green bell peppers",
     "lemon cut into wedges": "lemons", "lime cut into wedges": "limes",
     "limes cut into wedges": "limes", "limes in wedges": "limes", "cracked black pepper": "black pepper",
     "boneless skinless chicken breasts": "chicken breast", "chicken breast halves": "chicken breast",
@@ -57,7 +63,7 @@ _ALIASES = {
 }
 # Order matters. Remove quantities, packaging and preparation, not varieties.
 _QUANTITY = re.compile(r"^(?:[\d./⁄ -]+|(?:ounces?|oz|pounds?|lbs?|tbsp|tsp|teaspoons?|tablespoons?|"
-                       r"cups?|pints?|quarts?|gallons?|packages?|bags?|boxes|blocks?|jars?|cans?|"
+                       r"cups?|pints?|quarts?|gallons?|packages?|packs?|bags?|box(?:es)?|blocks?|jars?|cans?|"
                        r"cartons?|dozen|sheets?|slices?)\b\.?\s*)+")
 _PREP = re.compile(r"^(?:(?:cold|chilled|hot|warm|thinly|finely|roughly|freshly|toasted|beaten|"
                    r"firm|halved|cubed|diced|sliced|grated|torn|drained|trimmed|crushed|chopped|"
@@ -66,6 +72,8 @@ _STAPLES = {"milk", "yogurt", "half and half", "lettuce", "cheese", "ground beef
             "chicken breast", "steak", "fish", "salmon", "pork", "roast turkey", "turkey", "bread",
             "bananas", "lemons", "limes", "flour tortillas", "tortillas", "pasta", "rice", "corn",
             "coffee", "tea", "honey", "oats", "sugar", "olive oil", "butter", "garlic", "eggs",
+            "grapes", "green grapes", "oranges", "broccoli", "celery", "salad", "pepper",
+            "peanut butter", "jelly", "ketchup", "cereal", "beans", "chicken wings", "pork chops",
             "salt", "black pepper", "cumin", "paprika", "ground turkey", "beef", "tomatoes"}
 _DRY = {"salt", "pepper", "black pepper", "cumin", "paprika", "smoked paprika", "cinnamon",
         "flour", "sugar", "brown sugar", "baking powder", "baking soda", "chili powder",
@@ -283,6 +291,18 @@ class Pantry:
             for name in need:
                 items[name] = ["list", str(today)]
             if items != before:
+                self._save(book)
+
+    def unpack(self, names, today):
+        """A reviewed grocery delivery is independent of the weekly quiz."""
+        if not 1 <= len(names) <= 10 or not set(names) <= _FOODS:
+            raise ValueError
+        with _LOCK:
+            book = self._load()
+            value = ["have", str(today)]
+            if any(book["items"].get(name) != value for name in names):
+                for name in names:
+                    book["items"][name] = value
                 self._save(book)
 
     def verify(self, checks, revision, today):

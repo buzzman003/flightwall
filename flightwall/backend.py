@@ -1130,6 +1130,7 @@ class Runtime:
             "companion_recipe": self.recipe_mail.selection_status,
             "companion_checklist": self.recipe_shopping.checklist,
             "companion_groceries": self.groceries.view,
+            "companion_unpack": self.groceries.unpack,
             "update_presence": self.update_presence,
             "receive_notification": self.receive_notification,
             "setup_get": self.setup_get, "setup_save": self.setup_save,

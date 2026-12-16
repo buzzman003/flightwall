@@ -14,6 +14,7 @@ function clearPage() {
   window.familyShare?.reset();
   window.familyNotes?.reset();
   shopping.reset();
+  unpack.reset();
   data=null;menu=undefined;current=null;
   window.showInspirationNudge?.(null);
   $('expiry').hidden=true;$('pairing').open=false;$('renewCode').value='';
@@ -998,19 +999,150 @@ $('confirm').onsubmit=async event=>{
   } catch(e) { $('issue').textContent=e.message; if(e.message.startsWith('Check your')) pending=null; }
   finally { $('apply').disabled=false; }
 };
+const unpack=(()=>{
+  const room=$('unpackReview'), rows=$('unpackRows'), button=$('unpackConfirm');
+  const mode=$('unpackMode'), preview=$('understand'), words=$('words');
+  const back=$('unpackBack'), result=$('unpackResult'), placeholder=words.placeholder;
+  let intake=false, saving=false, draft=null;
+  function activate(value) {
+    intake=value;
+    mode.setAttribute('aria-pressed',String(value));
+    mode.textContent=value?'Unpack groceries · Exit':'Unpack groceries';
+    $('unpackPrompt').hidden=!value;
+    preview.textContent=value?'Review pantry':'Preview request';
+    words.placeholder=value?'Steak, chicken, grapes, mushrooms':placeholder;
+    words.maxLength=value?500:600;
+  }
+  function close() {
+    room.close();
+    draft=null;
+    rows.replaceChildren();
+    for(const el of [result,$('unpackOriginal'),$('unpackUnknown')])el.textContent='';
+    back.disabled=saving=false;
+  }
+  function reset() {
+    close();
+    activate(false);
+  }
+  function focusInput() {
+    $('requests').scrollIntoView({block:'start'});
+    words.focus({preventScroll:true});
+  }
+  function update() {
+    const selected=draft.rows.filter(row=>row.include.checked);
+    button.disabled=saving || !selected.length;
+    button.textContent=saving?'Saving…':'Save '+selected.length+' to pantry';
+    const count=selected.filter(row=>row.remove?.checked).length;
+    result.textContent=count?'Also check off '+count+(count===1?' matching item.':' matching items.'):'No shopping list changes.';
+  }
+  function choice(li,label) {
+    const line=node('label',''), check=node('input','');
+    check.type='checkbox';check.checked=true;
+    line.append(check,node('span',label));li.append(line);
+    return check;
+  }
+  async function review(text) {
+    if(!data||capture||$('mic').disabled||room.open||$('editor').open)return;
+    activate(true);
+    if(text.length>500)return tell('Use up to 500 characters and ten items per batch.');
+    const job=draft={text,rows:[]};
+    tell('');
+    $('unpackOriginal').textContent=text;
+    $('unpackHelp').hidden=button.disabled=true;
+    button.textContent='Save to pantry';
+    result.textContent='Looking for pantry and shopping list matches…';
+    room.showModal();room.scrollTop=0;
+    try {
+      const response=await listRequest('unpack',{text});
+      if(draft!==job)return;
+      if(!Array.isArray(response.items)||response.items.length>10)throw Error('Try up to ten foods at a time.');
+      const unknown=response.unknown||[];
+      $('unpackUnknown').textContent=unknown.length?'Skipped · '+unknown.join(', ')+'. Edit to clarify.':'';
+      if(!response.items.length) {
+        result.textContent=response.message||'No food matched. Edit the list to try again.';
+        return;
+      }
+      const hasCheck=response.items.some(item=>item.check);
+      $('unpackHelp').hidden=false;
+      $('unpackHelp').textContent='Keep only the food you bought. '+(hasCheck?
+        'Uncheck a list match to leave that item on your shopping list.':'Only clear matches can be checked off.')+
+        (response.message?' '+response.message:'');
+      for(const item of response.items) {
+        const li=node('li',''), include=choice(li,item.name);
+        const row={name:item.name,check:item.check,include};
+        if(item.check) {
+          const source={local:'Flight Wall',alexa:'Alexa',both:'both lists'}[item.source]||'the list';
+          row.remove=choice(li,'Check off on '+source+' · '+(item.label||item.name));
+          row.remove.onchange=update;
+        }
+        include.onchange=()=>{
+          if(row.remove)row.remove.disabled=!include.checked;
+          update();
+        };
+        job.rows.push(row);rows.append(li);
+      }
+      update();
+    } catch(e) {if(draft===job)result.textContent=e.message;}
+  }
+  button.onclick=async()=>{
+    const job=draft;
+    if(!job||saving||button.disabled)return;
+    const selected=job.rows.filter(row=>row.include.checked);
+    if(!selected.length)return;
+    const items=selected.map(row=>row.name);
+    const checks=selected.filter(row=>row.remove?.checked).map(row=>row.check);
+    saving=back.disabled=true;
+    for(const input of rows.querySelectorAll('input'))input.disabled=true;
+    update();
+    try {
+      const response=await listRequest('unpack',{text:job.text,save:true,items,checks});
+      if(draft!==job)return;
+      if(!response.saved)throw Error(response.message||'Couldn’t confirm the pantry update.');
+      const summary=response.message||[items.length+' saved to the pantry.',
+        response.queued?response.queued+' sent to Alexa.':'',response.local?response.local+' checked off on Flight Wall.':'',
+        response.missed?response.missed+' list matches changed. Check the list.':''].filter(Boolean).join(' ');
+      // Explicit purchases supersede conflicting draft answers for those foods only.
+      for(const name of items)pantryAnswers.delete(name);
+      checkingPantry=pantryAnswers.size>0;
+      pantryFeedback='';
+      reset();words.value='';tell(summary);
+      shopping.reload();await refresh();
+    } catch(e) {
+      if(draft!==job)return;
+      back.disabled=saving=false;
+      button.textContent='Review again';
+      result.textContent=e.message+' Check your shopping list, then tap Edit to review again.';
+    }
+  };
+  function editDraft(){if(!saving){close();focusInput();}}
+  back.onclick=editDraft;
+  room.oncancel=event=>{event.preventDefault();editDraft();};
+  mode.onclick=()=>{activate(!intake);if(intake)focusInput();};
+  $('unpackFromPantry').onclick=()=>{activate(true);focusInput();};
+  window.addEventListener('pagehide',reset);
+  function matches(question) {
+    return intake || /\b(?:pantry|fridge|freezer|unpack(?:ing)?|bought|purchased|picked up|brought home|stocked up|got)\b/.test(question);
+  }
+  return {matches,review,reset};
+})();
+function questionText(text) {
+  return text.toLowerCase().replace(/[’']/g,'').replace(/[?!.]+$/,'').replace(/^(hey )?flight ?wall[, ]+/, '');
+}
+const pantryQuery=/^(?:(?:show|open)(?: me)? (?:our |the )?pantry|what(?:s| is) (?:on hand|in (?:our |the )?(?:pantry|fridge))|what do we (?:currently )?have(?: available| at home| on hand)?|what can we (?:make|cook)(?: with what we have)?)$/;
 $('understand').onclick=async()=>{
-  const text=$('words').value.trim().replace(/\s+/g,' ');
+  const input=$('words').value.trim(), text=input.replace(/\s+/g,' ');
   if(!text) return tell('Type a request or tap the microphone.');
-  const question=text.toLowerCase().replace(/[’']/g,'').replace(/[?!.]+$/,'').replace(/^(hey )?flight ?wall[, ]+/, '');
+  const question=questionText(text);
   if(/^(?:(?:show|open)(?: me)? )?(?:our |the |my )?(?:shopping|grocery) list$/.test(question)) {
     $('shopping-list').open=true;$('shopping-list').scrollIntoView({block:'start'});tell('');
     return;
   }
-  if(/^(?:(?:show|open)(?: me)? (?:our |the )?pantry|what(?:s| is) (?:on hand|in (?:our |the )?(?:pantry|fridge))|what do we (?:currently )?have(?: available| at home| on hand)?|what can we (?:make|cook)(?: with what we have)?)$/.test(question)) {
+  if(pantryQuery.test(question)) {
     if(!data?.pantry)return tell('Enable dinner ideas to see pantry estimates.');
     $('pantry').open=true;$('pantry').scrollIntoView({block:'start'});tell('');
     return;
   }
+  if(unpack.matches(question))return unpack.review(input);
   $('understand').disabled=true;tell('Preparing an editable preview…');
   try { const {draft}=await api('interpret',{text});tell('');await edit(draft.action,draft); }
   catch(e) {tell(e.message);}
@@ -1062,9 +1194,17 @@ async function endVoice(send) {
     samples[i]=Math.round(Math.max(-1,Math.min(1,sum/(to-from)))*32767);
   }
   $('mic').disabled=true;$('understand').disabled=true;tell('Transcribing…');
-  try { const answer=await api('audio',samples.buffer);$('words').value=answer.text;tell('Check the text, then tap Preview request.'); }
+  let autoReview='';
+  try {
+    const answer=await api('audio',samples.buffer);
+    $('words').value=answer.text;
+    const text=answer.text.trim(), question=questionText(text);
+    if(text && !pantryQuery.test(question) && unpack.matches(question))autoReview=text;
+    tell('Check the text, then tap '+$('understand').textContent+'.');
+  }
   catch(e){tell(e.message);}
   finally {$('mic').disabled=false;$('understand').disabled=false;}
+  if(autoReview && !document.hidden && !document.querySelector('dialog[open]'))await unpack.review(autoReview);
 }
 $('mic').onclick=()=>capture?endVoice(true):beginVoice();
 document.addEventListener('visibilitychange',()=>{
