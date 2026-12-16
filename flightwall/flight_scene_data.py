@@ -27,25 +27,59 @@ def _number(value, low, high):
 
 
 def _sky(report):
-    """Accept only decoded AWC phenomena and explicit cloud observations."""
+    """Pass just surface effects and measured bases to the illustration.
+
+    AWC reports bases in feet above the station. Vertical visibility isn't
+    a cloud base. Keep nearby showers out of the foreground and let mixed
+    precipitation, mist and clouds coexist behind the short HUD label.
+    https://aviationweather.gov/help/data/
+    """
     codes = report.get("weather_codes")
     if report.get("unknown_weather") is not False or not isinstance(codes, list) or len(codes) > 12:
         return None
     if any(not isinstance(token, str) or not _decode_token(token) for token in codes):
         return None
-    for sky, phenomena in (("storm", ("TS",)), ("snow", ("SN", "SG")),
-                           ("rain", ("RA", "DZ")), ("fog", ("FG", "BR"))):
-        if any(code in token for token in codes for code in phenomena):
-            return sky
+    effects = {}
+    nearby = set()
+    for code in codes:
+        token = code.lstrip("+-")
+        if token.startswith("VC"):
+            nearby.add(token[2:4])
+            continue
+        if token == "NSW":
+            continue
+        parts = {token[i:i+2] for i in range(0, len(token), 2)}
+        strength = .45 if code.startswith("-") else 1. if code.startswith("+") else .75
+        for key, matches, value in (("storm", {"TS"}, 1.), ("rain", {"RA", "DZ"}, strength),
+                                    ("snow", {"SN", "SG"}, strength), ("fog", {"FG"}, 1.),
+                                    ("mist", {"BR"}, .37)):
+            if parts & matches:
+                effects[key] = max(effects.get(key, 0.), value)
+    label = next((k for k in ("storm", "snow", "rain", "fog", "mist") if k in effects), None)
+    if "TS" in nearby:
+        effects.setdefault("storm", .6)  # Distant illumination only
+        label = label or "nearby storm"
+    elif "SH" in nearby:
+        label = label or "near showers"
     clouds = report.get("clouds")
-    if not isinstance(clouds, list) or not 1 <= len(clouds) <= 12:
+    layers = []
+    if isinstance(clouds, list) and 1 <= len(clouds) <= 12:
+        covers = set()
+        for row in clouds:
+            cover = row.get("cover") if isinstance(row, dict) else None
+            if not isinstance(cover, str):
+                return None
+            covers.add(cover)
+            if cover in {"FEW", "SCT", "BKN", "OVC"}:
+                label = label or "clouds"
+                base = _number(row.get("base_ft"), 0, 100000)
+                if base is not None:
+                    layers.append((cover, base))
+        if covers <= {"CLR", "SKC", "NSC", "NCD"} and all(code == "NSW" for code in codes):
+            label = "clear"
+    if not label:
         return None
-    covers = {layer.get("cover") for layer in clouds if isinstance(layer, dict)}
-    if covers & {"FEW", "SCT", "BKN", "OVC"}:
-        return "clouds"
-    if covers and covers <= {"CLR", "SKC", "NSC", "NCD"} and all(code == "NSW" for code in codes):
-        return "clear"
-    return None
+    return {"weather": label, "surface_effects": effects, "cloud_layers": layers}
 
 
 def _weather(state, config, now, scene, from_origin):
@@ -72,7 +106,7 @@ def _weather(state, config, now, scene, from_origin):
                 and 0 <= (now - stamp(report.get("checked_at"))).total_seconds() < CACHE_MAX_AGE):
             condition = _sky(report)
             if condition:
-                scene.update(weather=condition, weather_station=station)
+                scene.update(condition, weather_station=station)
         return
 
 

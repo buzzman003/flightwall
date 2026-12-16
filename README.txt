@@ -260,11 +260,25 @@ reference. The reported position, time, altitude,
 groundspeed and direction drive the scene where available. The cabin view,
 lights, clouds and aircraft configuration are artistic. A labeled weather
 station refers to a nearby surface observation. The small map switches to
-runways near an airport. Atlanta, Grand Rapids, Charleston and Nassau
-have more detailed surface maps. A reported gate can be labeled even
+runways near an airport. Detailed taxi diagrams, terminal outlines and
+nearby buildings are included for ATL, CHS, DTW, GRR, IND, LAX, MSP,
+NAS, RDU, RSW, SEA, SFO and SLC. A reported gate can be labeled even
 when its exact stand cannot be mapped. The gold marker follows the fix.
 Only sample previews can trace an example taxi path. The right-seat
 view banks in flight. Use this display for family viewing only.
+
+During a flyby, the little north-up map can zoom in. Gold marks the
+aircraft and aqua marks the place in the file photo. Along the Space
+Coast, a close pass can cycle through the shuttle runway, assembly
+building, launch pads and Cape Canaveral as position reports arrive.
+These views depend on the actual track. They never promise an overflight.
+
+The sky follows local sunlight and twilight. A fresh nearby airport
+observation may add cloud layers, fog, rain or snow. The clouds' shapes,
+depths and movement are illustrative. With no observation, the scenery
+uses a neutral sky and makes no weather claim. The western airport
+panoramas show distant ridgelines from a fixed airport viewpoint.
+All scenery is stored locally. It needs no extra tracking subscription.
 
 If the board is black during its scheduled sleep hours, press W on the
 keyboard to wake it for the rest of that night. Exiting Flight Wall or

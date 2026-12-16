@@ -4,9 +4,14 @@ from pathlib import Path
 
 from PIL import Image
 
+from .space_coast import SPACE_COAST_FILES
+from .flight_landmarks import SIGHTS
+
 
 ROOT = Path(__file__).resolve().parents[1] / "assets" / "maps" / "landmarks"
 FILES = {
+    **{name: filename for name, *_, filename in SIGHTS},
+    **SPACE_COAST_FILES,
     "Centennial Olympic Park": "atlanta.jpg",
     "New Providence": "new-providence.jpg",
     "Blue Bridge": "blue-bridge.jpg",

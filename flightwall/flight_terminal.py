@@ -1,15 +1,19 @@
-"""Mapped terminal and hangar footprints for airport panoramas.
+"""Mapped terminal, hangar and skyline footprints for airport panoramas.
 
-Only the floor plans come from the field tiles. Heights, glazing and lights
-are illustrations. An unpositioned scene uses a separate, generic set.
+Footprints and some heights come from public geography. Other heights,
+glazing and lights are illustrations. Unpositioned scenes use a generic set.
 The GPU holds at most one field's geometry per context.
 """
 from array import array
 from ctypes import c_void_p
+from functools import lru_cache
+import json
 import math
+import re
 
 from .aircraft_mesh import FORWARD_PLUG, _panel, _rod
 from .flight_surface import GATE_PHASES, TAXI_PHASES, airfield, unpositioned
+from .operating_map import ASSETS
 
 
 def _backdrop(gate):
@@ -90,6 +94,7 @@ varying vec3 offset, normal, facade;
 varying float height;
 void main() {
     offset = gl_Vertex.xyz-eye;
+    offset.y -= dot(offset.xz,offset.xz) / 12742000.;
     normal = gl_Normal;
     facade = gl_MultiTexCoord0.xyz;
     height = gl_Vertex.y;
@@ -102,7 +107,7 @@ void main() {
 _FS = """
 #version 120
 uniform vec3 sun;
-uniform float brightness;
+uniform float brightness, obscuration;
 varying vec3 offset, normal, facade;
 varying float height;
 float opening(float coordinate, float pitch, float width, float pixel) {
@@ -119,7 +124,21 @@ void main() {
     float detail = (1.-smoothstep(160.,800.,distanceM))*(1.-smoothstep(.7,2.,dx));
     vec3 paint = vec3(.68,.71,.74);
     vec3 light = vec3(0.);
-    if (normal.y > .5) {
+    if (facade.z > 1.5) {
+        // A stable facade pattern, with lit floors tapering to a single
+        // distant glow before the window grid can shimmer at subpixel sizes.
+        float seed = fract(sin(top*.83+normal.x*3.)*401.3);
+        float glass = smoothstep(11.,53.,top);
+        float windows = opening(along,4.2,.45,dx)*opening(height,3.4,.51,dy);
+        float floorGlow = fract(sin(floor(height/3.4)*7.7+floor(along/8.4)*3.7+seed)*871.);
+        float closeup = 1.-smoothstep(.7,2.2,max(dx,dy));
+        vec3 stone = mix(vec3(.28,.29,.34),vec3(.77,.68,.53),seed);
+        vec3 pane = mix(vec3(.08,.17,.23),vec3(.39,.65,.80),height/top);
+        paint = mix(stone,pane,glass*mix(.72,windows,closeup));
+        light = mix(vec3(1.,.58,.20),vec3(.55,.83,1.),seed)
+                *mix(.14,windows*step(.62,floorGlow),closeup);
+        if (normal.y > .5) { paint = stone*.71; light = vec3(0.); }
+    } else if (normal.y > .5) {
         // Muted seams in the metal roof.
         paint *= .82-.07*detail*(1.-opening(along,4.,.12,dx));
     } else if (height < top-1.) {
@@ -150,7 +169,8 @@ void main() {
     }
     vec3 color = paint*(.16+day*(.51+.46*direct))+light*(1.-day);
     vec3 haze = mix(vec3(.04,.07,.11),vec3(.68,.79,.85),day);
-    float cover = .35*smoothstep(150.,2000.,distanceM)+.65*smoothstep(2400.,15500.,distanceM);
+    float cover = .23*smoothstep(180.,2900.,distanceM)+.77*smoothstep(3500.,24000.,distanceM);
+    cover = 1.-(1.-cover)*exp(-distanceM*obscuration);
     gl_FragColor = vec4(brightness*mix(color,haze,cover),1.);
 }
 """
@@ -197,12 +217,36 @@ def _roof(line):
     return points, triangles
 
 
+@lru_cache(maxsize=2)
+def _skyline(code, origin):
+    """Optional art only. Reject mismatched or malformed files as a unit."""
+    if not re.fullmatch("[A-Z]{3}", code):
+        return ()
+    try:
+        path = ASSETS / "city" / (code + ".json")
+        if path.stat().st_size > 350_000:
+            return ()
+        obj = json.loads(path.read_bytes())
+        rows = obj["buildings"]
+        if tuple(obj["origin"]) != origin or not isinstance(rows, list) or len(rows) > 1000:
+            return ()
+        for height, line in rows:
+            if (type(height) is not int or not 3 <= height <= 650 or not isinstance(line, list)
+                    or not 4 <= len(line) <= 17 or line[0] != line[-1]
+                    or any(type(x) is not int or type(z) is not int or max(abs(x), abs(z)) > 20000
+                           for x, z in line)):
+                return ()
+        return rows
+    except (OSError, KeyError, ValueError, TypeError, RecursionError):
+        return ()
+
+
 def _mesh(ways):
     data = array("f")
-    for kind, name in enumerate(("terminal", "hangar")):
-        for _, line in ways.get(name, ()):
+    for kind, name in enumerate(("terminal", "hangar", "city")):
+        for value, line in ways.get(name, ()):
             points, roof = _roof(line)
-            top = 14. if name == "terminal" else 11.
+            top = value if kind == 2 else (14. if name == "terminal" else 11.)
             for triangle in roof:
                 for x, z in triangle:
                     data.extend((x, top, z, 0., 1., 0., x, top, kind))
@@ -224,13 +268,13 @@ class Terminals:
 
     def _load(self, gl, code, field):
         from .flight_scene import _program
-        mesh = _mesh(field["ways"])
+        mesh = _mesh(dict(field["ways"], city=_skyline(code, tuple(field.get("origin", ())))))
         if mesh:
             if self.program is None:
                 self.program = _program(gl, _VS, _FS)
                 self.buffer = int(gl.glGenBuffers(1))
                 self.locations = {k: gl.glGetUniformLocation(self.program, k)
-                                  for k in ("eye", "rightV", "upV", "lookV", "fov", "sun", "brightness")}
+                                  for k in ("eye", "rightV", "upV", "lookV", "fov", "sun", "brightness", "obscuration")}
             gl.glBindBuffer(gl.GL_ARRAY_BUFFER, self.buffer)
             gl.glBufferData(gl.GL_ARRAY_BUFFER, len(mesh)*4, mesh.tobytes(), gl.GL_STATIC_DRAW)
         self.count, self.site = len(mesh)//9, code
@@ -254,7 +298,7 @@ class Terminals:
             z = (lat-scene["latitude"])*111195.
             dx, dz = camera.get("drift", (0.,0.)) if camera else (0.,0.)
             x, z = x+dx, z+dz
-            if math.hypot(x, z) > field["radius"]+(2100 if phase in (*TAXI_PHASES,"rollout") else 10000):
+            if math.hypot(x, z) > (field["radius"]+2100 if phase in (*TAXI_PHASES,"rollout") else 24000):
                 return
         else:
             return
@@ -282,6 +326,10 @@ class Terminals:
             gl.glUniform2f(loc["fov"], *camera["fov"])
             gl.glUniform3f(loc["sun"], *sun)
             gl.glUniform1f(loc["brightness"], dim)
+            effects = scene.get("surface_effects") or {scene.get("weather"): 1.}
+            haze = (.00185 * effects.get("fog", effects.get("mist", 0.))
+                    + .000061 * effects.get("snow", 0.) + .000039 * effects.get("rain", 0.))
+            gl.glUniform1f(loc["obscuration"], haze)
             gl.glBindBuffer(gl.GL_ARRAY_BUFFER, self.buffer)
             gl.glClientActiveTexture(gl.GL_TEXTURE0)
             for state in (gl.GL_VERTEX_ARRAY, gl.GL_NORMAL_ARRAY, gl.GL_TEXTURE_COORD_ARRAY):

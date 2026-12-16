@@ -8,7 +8,7 @@ from flightwall import flight_surface as chart
 from flightwall.operating_map import _airports
 
 
-@pytest.mark.parametrize("code", ["ATL", "GRR", "CHS", "NAS"])
+@pytest.mark.parametrize("code", "ATL CHS DTW GRR IND LAX MSP NAS RDU RSW SEA SFO SLC".split())
 def test_bundled_charts_and_relief_cover_field(code):
     data = chart.airfield(code)
     assert data and data["ways"]["taxiway"] and data["ways"]["terminal"]

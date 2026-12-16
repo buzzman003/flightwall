@@ -277,18 +277,19 @@ def _night_chart(patch):
     return chart
 
 
-def cruise_disk(scene, diameter: int) -> Image.Image:
-    """Illustrated 185-mile radius. The marked centre is the observed fix."""
+def cruise_disk(scene, diameter: int, *, sight=None) -> Image.Image:
+    """North up. Zoom on the postcard subject without moving the fix."""
     if not 1 <= diameter <= 1024:
         raise ValueError("Cruise inset is limited to 1024 pixels")
-    return _disk(scene["longitude"], scene["latitude"], scene.get("heading_degrees"), diameter).copy()
+    target = (sight.lon, sight.lat, sight.miles) if sight else None
+    return _disk(scene["longitude"], scene["latitude"], scene.get("heading_degrees"), diameter, target).copy()
 
 
-@lru_cache(maxsize=1)
-def _disk(lon, lat, heading, diameter):
-    # The hold countdown redraws once per second. Reuse just the latest
-    # inset in memory between fixes, never a flight history or the scene.
-    dy = 185/69.1
+@lru_cache(maxsize=2)
+def _disk(lon, lat, heading, diameter, target):
+    # Keep the wide view and the postcard zoom in memory between fixes.
+    radius = max(24., target[2]*1.6) if target else 185.
+    dy = radius/69.1
     dx = dy/max(.1, cos(radians(lat)))
     size = min(1024, diameter*2)
     r = (size-1)/2
@@ -325,6 +326,19 @@ def _disk(lon, lat, heading, diameter):
                   fill=aqua if major else (101, 142, 166), width=max(1, round(r*(.014 if major else .006))))
     draw.text(point(0, .815), "N", font=ImageFont.load_default(size=max(8, round(.118*r))),
               anchor="mm", fill=aqua, stroke_width=max(1, round(.012*r)), stroke_fill=ink)
+    if target:
+        # Same north-up projection and dateline wrapping as the chart.
+        x = r*(1+((target[0]-lon+180) % 360-180)/dx)
+        y = r*(1+(lat-target[1])/dy)
+        if target[2] < .23*radius:
+            ring(.195, None, aqua, .025)
+        else:
+            width = max(1, round(.022*r))
+            draw.line((r,r,x,y), fill=ink, width=width*2)
+            draw.line((r,r,x,y), fill=aqua, width=width)
+            for scale, color in ((.094, ink), (.067, aqua), (.039, ink)):
+                d = scale*r
+                draw.ellipse((x-d, y-d, x+d, y+d), fill=color)
     ring(.154, (*ink, 136), (192, 236, 242, 140), .007)
     if heading is None:
         ring(.067, amber, ink, .012)

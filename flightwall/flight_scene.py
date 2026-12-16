@@ -13,8 +13,10 @@ from random import Random
 from PIL import Image
 
 from .aircraft_mesh import FORWARD_PLUG, aircraft_parts
-from .flight_sky import QUAD, SKY, PLANE_VS, PLANE_FS
+from .flight_sky import QUAD, SKY, PLANE_VS, PLANE_FS, sky_uniforms
 from .flight_hud import _place, hud
+from .flight_horizon import ridge_atlas, ridge_band
+from .space_coast import REGION, cape_texture, near_cape
 from .flight_cockpit import relief_image
 from .flight_surface import (GATE_PHASES, GROUND_TITLES, TAXI_PHASES, field_height,
                              field_side, field_texture, nearest_field, unpositioned)
@@ -166,7 +168,7 @@ def _camera(scene, size, elapsed):
         if _in_view(offset, meters):
             focus = offset
     elif not gear and not approach and altitude is not None and "latitude" in scene:
-        place = _place((scene["longitude"], scene["latitude"]))
+        place = _place((scene["longitude"], scene["latitude"]), scene.get("observed_at"))
         if place:
             offset = _offset(scene, (place.lon, place.lat))
             if _in_view(offset, meters):
@@ -325,7 +327,7 @@ def _runway_vectors(scene, scale):
         return []
     def xy(point):
         return tuple((v-start)/step for v, start, step in zip(point, ll, scale))
-    return [(*xy(a), *xy(b)) for a, b, _ in _runways().get(scene[side], ())[:5]]
+    return [(*xy(a), *xy(b)) for a, b, _ in _runways().get(scene[side], ())[:8]]
 
 
 def _noise():
@@ -388,6 +390,8 @@ class FlightSceneRenderer:
         self.ground, self.noise, self.overlay, self.airport = (int(gl.glGenTextures(1)) for _ in range(4))
         _upload(gl, self.noise, _noise(), True)
         _upload(gl, self.airport, Image.new("RGB", (1, 1)))
+        self.ridges = int(gl.glGenTextures(1))
+        _upload(gl, self.ridges, ridge_atlas(), True)
         self.model = int(gl.glGenBuffers(1))
         self.ready = True
 
@@ -410,7 +414,7 @@ class FlightSceneRenderer:
             self.locations[key] = gl.glGetUniformLocation(program, name)
         loc = self.locations[key]
         if loc >= 0:
-            if name in {"grain", "relief", "surface"}:
+            if name in {"grain", "relief", "surface", "ridges"}:
                 gl.glUniform1i(loc, *values)
             else:
                 getattr(gl, "glUniform%df" % len(values))(loc, *values)
@@ -440,42 +444,51 @@ class FlightSceneRenderer:
         # A 20 s loop brings the tug past the wing, resetting out of frame.
         tug = (25. if scene["phase"] == "gate_out" else -25., 37.-4.*(elapsed % 20.))
         site = None if overview else nearest_field(scene)
+        # A single detail texture is shared by regional art and airports.
+        # Actual airport charts always win. A flyby is never a taxi site.
+        detail = site
+        if not site and scene["phase"] == "airborne" and near_cape(lon, lat):
+            detail = REGION
         gl.glActiveTexture(gl.GL_TEXTURE2)
         gl.glBindTexture(gl.GL_TEXTURE_2D, self.airport)
-        if site and self.local_field != site:
-            tile = field_texture(site)
+        if detail and self.local_field != detail:
+            tile = cape_texture() if detail == REGION else field_texture(detail)
             if tile:
                 image, self.bounds = tile
                 _upload(gl, self.airport, image)
-                self.local_field = site
+                self.local_field = detail
+            elif detail == REGION:
+                # Avoid retrying an unreadable optional photo every frame.
+                self.local_field, self.bounds = detail, (0., 0., 0., 0.)
+        gl.glActiveTexture(gl.GL_TEXTURE3)
+        gl.glBindTexture(gl.GL_TEXTURE_2D, self.ridges)
         gl.glActiveTexture(gl.GL_TEXTURE0)
         camera, inside, gear, fade = _camera(scene, size, elapsed)
         sun = _sun(lat, lon, scene["now"])
         dim = max(.05, min(brightness, 1.))
-        weather = scene["weather"]
         scale = (1./(111195*max(.1, math.cos(math.radians(lat)))), -1./111195)
         strips = [] if overview else _runway_vectors(scene, scale)
-        rain = weather in {"rain", "storm"}
-        density = {"clear": 0., "clouds": .68, "rain": .89, "storm": 1., "fog": .8, "snow": .91}.get(weather,.32)
         gl.glUseProgram(self.sky)
         camera.update(sun=sun, brightness=(dim*fade,))
         for name in ("eye", "lookV", "rightV", "upV", "fov", "sun", "brightness"):
             self._uniform(gl, self.sky, name, *camera[name])
         for name, args in dict(center=(lon,lat), degreesM=scale, relief=(0,), grain=(1,), surface=(2,),
-                               bounds=self.bounds if site and self.local_field == site else (0., 0., 0., 0.),
+                               ridges=(3,), ridgeBand=ridge_band(scene),
+                               bounds=self.bounds if detail and self.local_field == detail else (0., 0., 0., 0.),
                                along=tuple(-camera["planeZ"][i] for i in (0,2)),
                                tile=(-130,58,1/70,-1/44) if region else (-180,90,1/360,-1/180),
                                altitude=(camera["altitude"],), second=(elapsed % 3600,),
                                rollout=(float(scene["phase"] == "rollout"),),
                                parked=(float(parked),), paving=(_pavement(scene, elapsed),), tug=tug,
-                               coverage=(density,), rain=(float(rain),), storm=(float(weather == "storm"),),
-                               fog=(float(weather == "fog"),), airfield=(float(bool(strips)),),
+                               airfield=(float(bool(strips)),), **sky_uniforms(scene),
                                drift=camera["drift"]).items():
             self._uniform(gl,self.sky,name,*args)
-        for i in range(5):
+        for i in range(8):
             self._uniform(gl,self.sky,"strip"+str(i),*(strips[i] if i < len(strips) else (0.,)*4))
         _quad(gl)
-        if (site or overview and scene["phase"] in GROUND_TITLES) and gear and self.terminals is not False:
+        # Close enough to see the skyline before the illustrated gear comes down.
+        draw_field = site and (gear or camera["altitude"] <= 1850 and scene.get("altitude_feet") is not None)
+        if (draw_field or overview and gear and scene["phase"] in GROUND_TITLES) and self.terminals is not False:
             if self.terminals is None:
                 from .flight_terminal import Terminals
                 self.terminals = Terminals()

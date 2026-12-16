@@ -1,3 +1,17 @@
+## 0.4.97 Airport scenery and sky
+
+Select public, offline geography from the current fix. Never put a calendar,
+rotation or private route list in an asset, change operating eligibility,
+or infer a clearance from a nearby runway. A regional image cannot supply a
+surface fix. Use the same observed time for the lens, inset and postcard.
+Draw at most one local terrain texture and one site's structures at once.
+Keep the normal board and software path independent of this GL artwork.
+
+Retain existing source, time, distance and altitude checks for surface
+weather. Separate sample conditions from observations. A cloud report
+supplies coverage and optional bases, never actual visibility from the
+aircraft. Use the airport as the visual reference for mountain silhouettes.
+
 ## 0.4.96 Digital radio
 
 Require separate local opt-in, a saved ADSB.lol key, all hybrid tracking

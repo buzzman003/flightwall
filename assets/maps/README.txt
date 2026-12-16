@@ -161,3 +161,27 @@ results before release, particularly islands, shorelines and gate labels.
 Use the normal Flight Wall build environment and an OpenGL display for
 python scripts/preview-airports.py --output artifacts/route-previews/sample --frames ATL-GRR
 Keep personal preview sets local. Only public field art ships with the app.
+
+Additional fields use the same dated Geofabrik sources. Look up the
+north-america/us/ suffix in SOURCES in scripts/fetch-airfield.py for
+DTW, IND, LAX, MSP, RDU, RSW, SEA, SFO and SLC. After build-airfield.py,
+run python scripts/build-skyline.py artifacts/terrain-261213 ATL
+with one or more airport codes. Use --postcards with preview-airports.py
+to include a nearby geographic feature when possible.
+
+The city/ datasets are derived from OpenStreetMap and distributed under
+ODbL 1.0 as above. Building coordinates are metres east and south of the
+matching field origin. The builder simplifies selected public outlines
+and uses mapped heights or a three-metre estimate per level. Near-field
+roofs with no mapped height have a shallow illustrative extrusion.
+The first four airport packs (ATL, CHS, GRR, NAS) also use OSM Overpass
+building outlines retrieved December 16, 2026, at 23:22-23:23 UTC with
+either height or building:levels tags. For these outlines the estimate
+is 3.2 m per level and the height selection is 15 to 500 metres.
+Source https://overpass-api.de/api/interpreter
+Query way[building][height] and way[building]["building:levels"] with
+tags and geometry within a 19.6 km half-width box around the airport.
+The result is an illustrative skyline, not a complete model of a city.
+
+See horizon/CREDITS.txt for the distant mountain terrain and landmarks/
+for individual photo credits, coordinate sources and redistribution terms.

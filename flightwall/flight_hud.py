@@ -7,6 +7,8 @@ from PIL import Image, ImageDraw, ImageFont, ImageOps
 
 from .flight_cockpit import cruise_disk
 from .flight_place_images import picture
+from .flight_landmarks import SIGHTS
+from .space_coast import SPACE_COAST_PLACES, choose_landmark
 from .flight_surface import (GROUND_TITLES, TAXI_PHASES, _airport_clock, field_height, field_side, ground_event,
                              nearest_field, surface_map, touchdown_clock, unpositioned)
 from .operating_map import _runways, distance_miles
@@ -18,6 +20,7 @@ GOLD = (255, 204, 113)
 INK = (5, 18, 34, 219)
 # Broad geographic points of interest, not line-of-sight claims.
 PLACES = (
+    *((name, area, lon, lat, limit) for name, area, lon, lat, limit, _ in SIGHTS),
     ("Gateway Arch", "ST. LOUIS", -90.1848, 38.6247, 52),
     ("Grand Canyon", "MATHER POINT", -112.1078, 36.0595, 70),
     ("Las Vegas", "NEVADA", -115.17, 36.11, 50),
@@ -27,6 +30,7 @@ PLACES = (
     ("Bimini", "THE BAHAMAS", -79.30, 25.73, 38),
     ("Emerald Coast", "DESTIN", -86.49, 30.39, 48),
     ("Cape Canaveral", "SPACE COAST", -80.60, 28.46, 45),
+    *SPACE_COAST_PLACES,
     ("Centennial Olympic Park", "ATLANTA", -84.3932, 33.7600, 48),
     ("Blue Bridge", "GRAND RAPIDS", -85.6762, 42.9654, 48),
     ("Ravenel Bridge", "CHARLESTON", -79.9197, 32.8037, 48),
@@ -46,13 +50,17 @@ class Landmark(NamedTuple):
     lat: float
 
 
-def _place(point):
+def _place(point, observed_at=None):
     candidates = []
     for name, where, lon, lat, limit in PLACES:
+        # An inexpensive latitude bound avoids a spherical-distance
+        # calculation for every distant postcard on every animation frame.
+        if abs(point[1] - lat) * 68 > limit:
+            continue
         miles = distance_miles(point, (lon,lat))
         if miles <= limit:
             candidates.append(Landmark(miles, name, where, lon, lat))
-    return min(candidates, default=None)
+    return choose_landmark(candidates, observed_at)
 
 
 def _relation(scene, place):
@@ -104,7 +112,10 @@ def _postcard(base, scene, place, u, text, *, compact=False):
             x += thumb
     draw.rounded_rectangle(box, u(13), outline=(109, 220, 224), width=max(1, u(1.5)))
     text(x+u(16), y+u(17), place.area+"    /    FILE PHOTO" if art else place.area, 13, AQUA)
-    text(x+u(16), y+u(43), place.name, 23, ICE, bold=True)
+    size = 23
+    while size > 15 and _font(u(size)).getlength(place.name) > u(273):
+        size -= 1
+    text(x+u(16), y+u(43), place.name, size, ICE, bold=True)
     text(x+u(16), y+u(70), _range(scene, place), 16, GOLD)
 
 
@@ -331,6 +342,7 @@ def hud(scene, size, inside, night, *, shot=None):
     _, height = field_height(scene)
     height = scene.get("altitude_feet") if height is None else height
     grounded = rollout or surface
+    place = None if grounded or arriving else _place(here, scene.get("observed_at"))
     local = grounded or arriving or (distance_miles(here,scene[near+"_lonlat"]) < 19
              and height is not None and height <= 5000)
     detail = None
@@ -343,12 +355,11 @@ def hud(scene, size, inside, night, *, shot=None):
     elif local:
         _inset(d,scene,near,right-u(96),h-u(222),u(94),s)
     elif not inside:
-        chart = cruise_disk(scene,u(194))
+        chart = cruise_disk(scene,u(194),sight=place if shot == "landmark" else None)
         base.alpha_composite(chart,(right-u(194),h-u(319)))
     if not detail and nearest_field(scene):
         text(right,h-u(105),"© OpenStreetMap contributors",13,ICE,"rm")
     # Geographical caption with a little drawn silhouette and range.
-    place = None if grounded or arriving else _place(here)
     if replay:
         _replay_panel(d, scene, right, h-u(466), u, text)
     elif surface:
@@ -377,7 +388,7 @@ def hud(scene, size, inside, night, *, shot=None):
             for j,k in ((-1,0),(0,0),(1,0),(-.5,1),(.5,1)):
                 cx,cy = x+u(14*j), y+u(12*k-5)
                 d.ellipse((cx-u(8),cy-u(8),cx+u(8),cy+u(8)),outline=AQUA,width=max(1,u(2)))
-        elif name in ("Ravenel Bridge","Blue Bridge"):
+        elif name.endswith(" Bridge"):
             for j in (-12,12):
                 d.line((x+u(j),y-u(15),x+u(j),y+u(16)),fill=AQUA,width=max(1,u(2)))
                 d.line([(x+u(j-12),y+u(7)),(x+u(j),y-u(15)),(x+u(j+12),y+u(7))],
@@ -419,7 +430,9 @@ def hud(scene, size, inside, night, *, shot=None):
         metrics.append((name, f"{val:,.0f}"+unit if val is not None else "--"))
     if grounded and scene.get("gate_"+near):
         metrics.append(("ARRIVAL GATE" if near=="destination" else "DEPARTURE GATE", scene["gate_"+near]))
-    if scene.get("weather"):
+    if scene.get("preview") and scene.get("weather"):
+        metrics.append(("SAMPLE SKY", scene["weather"].upper()))
+    elif scene.get("weather") and scene.get("weather_station"):
         metrics.append((scene['weather_station']+" METAR",scene['weather'].upper()))
     else:
         metrics.append(("AIRCRAFT TYPE", model) if model else ("ILLUSTRATION", "737-900"))

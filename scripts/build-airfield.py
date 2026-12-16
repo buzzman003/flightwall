@@ -5,6 +5,7 @@ Derived OSM geometry is published under ODbL. No route or calendar inputs.
 """
 from collections import defaultdict
 import argparse
+from itertools import groupby
 import json
 import math
 from pathlib import Path
@@ -22,6 +23,38 @@ PLACES = {"ATL": 6200, "GRR": 5800, "CHS": 7200, "NAS": 6300}
 
 def code_label(value):
     return value if re.fullmatch(r"[0-9A-Z][0-9A-Z /.-]{0,14}", value) else ""
+
+
+def roof_ring(line):
+    """Remove adjacent duplicates from rounded roof outlines, including the closing point."""
+    from shapely.geometry import Polygon
+    points = [p for p, _ in groupby(line)]
+    if len(points) >= 4 and points[0] == points[-1]:
+        polygon = Polygon(points)
+        # A sub-metre notch can collapse onto its other edge when rounded.
+        # Repair only when the footprint remains one ring with the same area.
+        if not polygon.is_valid:
+            clean = polygon.buffer(0)
+            if clean.geom_type == "Polygon" and not clean.is_empty:
+                fixed = [list(map(round, p)) for p in clean.exterior.coords]
+                ring = Polygon(fixed)
+                if ring.is_valid and abs(ring.area - polygon.area) < 1:
+                    return fixed
+    return points
+
+
+def field_ways(ways, name):
+    result = {key: lines for key, lines in ways.items() if key in FIELD}
+    if name == "LAX":
+        # The edge of the 13 km illustration also includes Hawthorne airport.
+        # Keep its pavement on the illustration but off the LAX taxi diagram.
+        result = {key: [[ref, line] for ref, line in lines
+                        if any(max(abs(x), abs(y)) < 4000 for x, y in line)]
+                  for key, lines in result.items()}
+    for kind in ("terminal", "hangar"):
+        if kind in result:
+            result[kind] = [[ref, roof_ring(line)] for ref, line in result[kind]]
+    return result
 
 
 def gate_markers(path, rows):
@@ -49,13 +82,30 @@ def gate_markers(path, rows):
             for x, y in sorted(points)]
 
 
-def extract(path, lon, lat, extent):
+def roof_height(tags):
+    """Approximate metres above ground for the skyline, never an airport elevation."""
+    value = tags.get("height", "").strip().lower()
+    units = re.fullmatch(r"([0-9]{1,3}(?:\.[0-9]+)?) *(m|ft|feet|')?", value)
+    if units:
+        height = float(units[1]) * (.3048 if units[2] in ("ft", "feet", "'") else 1)
+    else:
+        levels = tags.get("building:levels", "")
+        if not re.fullmatch(r"[0-9]{1,3}(?:\.[0-9]+)?", levels):
+            return None
+        height = float(levels) * 3
+    return round(height, 1) if 8 <= height <= 800 else None
+
+
+def extract(path, lon, lat, extent, city=None):
     def xy(x, y):
         return [round((x-lon)*sx), round((lat-y)*111195)]
     sx = 111195*math.cos(math.radians(lat))
     kinds = defaultdict(list)
     gates = []
-    stream = osmium.FileProcessor(path).with_locations("sparse_mem_array")
+    # State extracts can contain tens of millions of nodes. Keep the large
+    # coordinate index in a temporary disk-backed file on the build machine.
+    index = "sparse_file_array" if Path(path).stat().st_size > 384 * 1024**2 else "sparse_mem_array"
+    stream = osmium.FileProcessor(path).with_locations(index)
     stream.with_filter(osmium.filter.KeyFilter("aeroway", "building", "natural", "waterway", "highway", "landuse"))
     for item in stream:
         if item.is_relation():
@@ -73,7 +123,8 @@ def extract(path, lon, lat, extent):
         first = item.nodes[0].location
         if not first.valid():
             continue
-        if abs(first.lon-lon) > .21 or abs(first.lat-lat) > .20:
+        x0, y0 = xy(first.lon, first.lat)
+        if max(abs(x0), abs(y0)) > 24000:
             continue
         tags = item.tags
         name = tags.get("aeroway")
@@ -96,7 +147,15 @@ def extract(path, lon, lat, extent):
             name = "river"
         else:
             continue
+        height = None
+        if (city is not None and name == "roof" and tags.get("building") not in {"no", "hangar", "terminal"}
+                and x0*x0+y0*y0 <= 20000**2):
+            height = roof_height(tags)
+        if name == "roof" and not height and max(abs(x0), abs(y0)) > extent+1500:
+            continue
         p = [xy(n.location.lon,n.location.lat) for n in item.nodes if n.location.valid()]
+        if height and len(p) >= 4 and p[0] == p[-1] and len(p) == len(item.nodes):
+            city.append([height, p])
         if len(p) < 2:
             continue
         x,y=zip(*p)
@@ -137,33 +196,46 @@ def terrain(directory, lon, lat, radius):
 
 
 def paint(rows, source, name):
-    from PIL import ImageChops
+    from PIL import ImageChops, ImageStat
     radius=rows["radius"]
     light,ocean=terrain(source,*rows["origin"],radius)
     unit=SIZE/(2*radius)
     def project(point):
         return tuple(round(q*unit+SIZE/2) for q in point)
     raster=Image.new("RGB",(SIZE,SIZE),(83,109,71))
-    if name in ("NAS","CHS"):
+    shore = rows["ways"].get("shore", [])
+    if shore:
         # Fill the sea from coastline geometry. Zero elevations on their
         # own produce false islands on tidal flats and in shallow water.
         from shapely.geometry import box, LineString, Point
         from shapely.ops import unary_union, polygonize
-        shore = rows["ways"].get("shore", [])
         bounds = box(-radius,-radius,radius,radius)
-        if shore:
-            cut = unary_union([bounds.boundary, *(LineString(p).intersection(bounds) for _,p in shore)])
-            bodies = Image.new("L",(SIZE,SIZE))
-            pen = ImageDraw.Draw(bodies)
-            for poly in polygonize(cut):
-                if poly.contains(Point(0,0)):
-                    continue
-                point = project(poly.representative_point().coords[0])
-                if max(point)<SIZE and ocean.getpixel(point)>128:
-                    pen.polygon([project(p) for p in poly.exterior.coords], fill=255)
-                    for hole in poly.interiors:
-                        pen.polygon([project(p) for p in hole.coords], fill=0)
-            raster.paste((24,140,161) if name=="NAS" else (36,88,109),mask=bodies)
+        cut = unary_union([bounds.boundary, *(LineString(p).intersection(bounds) for _,p in shore)])
+        bodies = Image.new("L",(SIZE,SIZE))
+        pen = ImageDraw.Draw(bodies)
+        # A single DEM sample can hit a data gap offshore. Evaluate the
+        # coverage of large closed bodies using the coast polygon itself.
+        water = ocean.resize((128,128), Image.Resampling.BOX)
+        def small(ring):
+            return [(round(x*64/radius+64),round(y*64/radius+64)) for x,y in ring.coords]
+        for poly in polygonize(cut):
+            if poly.contains(Point(0,0)):
+                continue
+            point = project(poly.representative_point().coords[0])
+            wet = min(point)>=0 and max(point)<SIZE and ocean.getpixel(point)>128
+            if not wet and poly.area > 1_000_000:
+                mask = Image.new("L", water.size)
+                mask_draw = ImageDraw.Draw(mask)
+                mask_draw.polygon(small(poly.exterior), fill=255)
+                for hole in poly.interiors:
+                    mask_draw.polygon(small(hole), fill=0)
+                if mask.getbbox():
+                    wet = ImageStat.Stat(water, mask).mean[0] > 96
+            if wet:
+                pen.polygon([project(p) for p in poly.exterior.coords], fill=255)
+                for hole in poly.interiors:
+                    pen.polygon([project(p) for p in hole.coords], fill=0)
+        raster.paste((24,140,161) if name=="NAS" else (36,88,109),mask=bodies)
     ink=ImageDraw.Draw(raster)
     def lines(kind, width=0, color=None, offset=0):
         for label,shape in rows["ways"].get(kind,[]):
@@ -208,17 +280,20 @@ def main():
         raise ValueError("Use an IATA code")
     airport=json.loads((ROOT/"airports.json").read_text("utf-8"))[name]
     temp=args.folder/(name+".vectors")
+    skyline=args.folder/(name+".city.json")
     if temp.exists():
         rows=json.loads(temp.read_text("utf-8"))
     else:
-        rows=extract(args.folder/(name+".osm.pbf"),airport["lon"],airport["lat"],PLACES.get(name,6500))
+        city=[]
+        rows=extract(args.folder/(name+".osm.pbf"),airport["lon"],airport["lat"],PLACES.get(name,6500),city)
+        skyline.write_text(json.dumps(city,separators=(",",":"))+"\n","utf-8")
         temp.write_text(json.dumps(rows,separators=(",",":")),"utf-8")
     dest=ROOT/"field"
     dest.mkdir(exist_ok=True)
     rows["gates"] = gate_markers(args.folder/(name+".osm.pbf"), rows)
     raster=paint(rows,args.folder,name)
     raster.save(dest/(name+".jpg"),quality=91,subsampling=0)
-    rows["ways"]={k:v for k,v in rows["ways"].items() if k in FIELD}
+    rows["ways"] = field_ways(rows["ways"], name)
     rows["attribution"]="© OpenStreetMap contributors · ODbL 1.0"
     (dest/(name+".json")).write_text(json.dumps(rows,separators=(",",":"))+"\n",encoding="utf-8",newline="\n")
     print(name,len(rows["gates"]),"gate or stand markers",{k:len(v) for k,v in rows["ways"].items()})

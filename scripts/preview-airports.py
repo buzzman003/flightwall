@@ -25,6 +25,7 @@ if __name__ == "__main__":
     sys.path.insert(0, str(ROOT))
 
 from flightwall.flight_cockpit import _night_chart, _relief_patch
+from flightwall.flight_hud import PLACES, _place
 from flightwall.flight_scene import FlightSceneRenderer
 from flightwall.flight_surface import airfield, _elevations, _sample_path
 from flightwall.operating_map import ASSETS, _airports, _along, _world, _wrap, distance_miles
@@ -60,7 +61,38 @@ def bearing(a, b):
                                   math.sin(lat)*math.cos(dest)*math.cos(lon))) % 360
 
 
-def scenes(origin, destination):
+def landmarks_on_arc(a, b):
+    """Nearby reference sights in along-track order, for offline previews only.
+
+    Use the same ranges as the live postcard. Do not predict a clearance,
+    visibility, equipment, an actual overflight or the flight's weather.
+    """
+    steps = max(48, min(480, math.ceil(distance_miles(a, b) / 7.)))
+    nearest = {}
+    for i in range(1, steps):
+        fraction = i / steps
+        point = _along(a, b, fraction)
+        for name, _, x, y, radius in PLACES:
+            if abs(y-point[1]) > radius/68:
+                continue
+            miles = distance_miles(point, (x, y))
+            if miles <= radius and (name not in nearest or nearest[name][0] > miles):
+                nearest[name] = (miles, fraction)
+    return sorted((f, name, miles) for name, (miles, f) in nearest.items())
+
+
+def postcard_fraction(a, b):
+    """Find a reproducible mid-flight view with a useful off-wing angle."""
+    candidates = []
+    for i in range(10, 91):
+        f = i / 100
+        place = _place(_along(a, b, f))
+        if place and 5 <= place.miles <= 65:
+            candidates.append((abs(.5-f)*60 + abs(26-place.miles), f))
+    return min(candidates)[1] if candidates else None
+
+
+def scenes(origin, destination, postcards=False):
     """Distinct synthetic samples along a direct arc, with ample daylight."""
     a, b = _airports()[origin], _airports()[destination]
     length = distance_miles(a, b)
@@ -71,6 +103,10 @@ def scenes(origin, destination):
         ("Approach", max(.78, 1-4.2/length), 14.6, _elevations().get(destination, 0) + 1450, 149, 2.0),
         ("Right seat", .58, 11.2, min(35000, max(3000, round(length/6)*1000)), 443, 10.3),
     ):
+        if postcards and label == "Cruise":
+            focus = postcard_fraction(a, b)
+            if focus is not None:
+                fraction, second, local_hour = focus, 5.8, 12.8
         lon, lat = _along(a, b, fraction)
         moment = (march + timedelta(hours=local_hour-lon/15)).isoformat()
         yield label, second, {
@@ -215,7 +251,7 @@ def save(image, destination):
         path.unlink(missing_ok=True)
 
 
-def sheet(origin, destination, cities, draw_scene, folder, frames):
+def sheet(origin, destination, cities, draw_scene, folder, frames, postcards=False):
     a, b = _airports()[origin], _airports()[destination]
     distance = distance_miles(a, b)
     board = Image.new("RGB", UHD, NAVY)
@@ -238,7 +274,7 @@ def sheet(origin, destination, cities, draw_scene, folder, frames):
         board.paste(image, (x, y))
 
     pane(0, chart(origin, destination))
-    for index, (name, elapsed, state) in enumerate(scenes(origin, destination), 1):
+    for index, (name, elapsed, state) in enumerate(scenes(origin, destination, postcards), 1):
         if index > 3 and not frames:
             break
         image = draw_scene(state, elapsed, UHD if frames else PANE)
@@ -259,6 +295,8 @@ def main(argv=None):
     parser.add_argument("routes", nargs="+", type=pair, metavar="ORG-DST")
     parser.add_argument("--output", type=Path, default=ROOT / "artifacts" / "route-previews")
     parser.add_argument("--frames", action="store_true", help="Also export each shot and right-seat view at 4K.")
+    parser.add_argument("--postcards", action="store_true",
+                        help="Look for nearby sights and frame one in the cruise preview where available.")
     args = parser.parse_args(argv)
     folder = args.output.expanduser()
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -280,7 +318,7 @@ def main(argv=None):
 
         routes = list(dict.fromkeys(args.routes))
         for origin, destination in routes:
-            sheet(origin, destination, cities, draw_scene, folder, args.frames)
+            sheet(origin, destination, cities, draw_scene, folder, args.frames, args.postcards)
         print(f"Rendered {len(routes)} private 4K route previews.")
     finally:
         pygame.display.quit()

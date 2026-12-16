@@ -4,6 +4,49 @@ Local space in metres is east/up/south. Ray directions and the physical
 model share the same camera. The sky, sun, cloud banks and street lights
 are illustrations, never interpolated aircraft telemetry.
 """
+
+# Cloud tops are not in a METAR. These are drawing parameters only, in
+# metres relative to the field like the scene camera. Never put generated
+# values into a scene or its HUD.
+_COVER = {"FEW": .19, "SCT": .43, "BKN": .76, "OVC": 1.}
+_EMPTY = (0., 0., 0., 0.)
+
+
+def sky_uniforms(scene):
+    """Bound the cost of several decks to one bank of 15 ray samples."""
+    weather = scene.get("weather")
+    effects = scene.get("surface_effects")
+    if effects is None:  # Older illustrated previews use only a condition.
+        effects = {weather: 1.}
+    storm = effects.get("storm", 0.)
+    result = dict(rain=(effects.get("rain", 0.),), snow=(effects.get("snow", 0.),),
+                  fog=(effects.get("fog", effects.get("mist", 0.)),), storm=(storm,),
+                  deck0=_EMPTY, deck1=_EMPTY, deck2=_EMPTY)
+    if weather == "clear":
+        return result
+    bases = {}
+    for cover, feet in scene.get("cloud_layers", ()):
+        meters = feet * .3048
+        bases[meters] = max(bases.get(meters, 0.), _COVER[cover])
+    if not bases:
+        # Atmospheric backdrop when telemetry is absent. Neither a weather
+        # report nor a forecast. Never invent precipitation for it.
+        amount = {"clouds": .68, "rain": .89, "storm": 1., "fog": .8,
+                  "mist": .45, "snow": .91}.get(weather, .32)
+        result["deck0"] = (540., 7360., amount, 15.) if storm else (1800., 3050., amount, 15.)
+        return result
+    layers = sorted(bases.items())
+    if len(layers) > 3:
+        # Keep low detail on descent and the dominant layer overhead.
+        layers = layers[:2] + [max(layers[2:], key=lambda pair: pair[1])]
+    for i, (base, amount) in enumerate(layers):
+        depth = 320. + amount * 1260. + storm * 4200.
+        if i + 1 < len(layers):
+            depth = min(depth, .87 * (layers[i+1][0] - base))
+        result["deck" + str(i)] = (base, depth, amount, float(15 // len(layers)))
+    return result
+
+
 QUAD = """
 #version 120
 varying vec2 uv;
@@ -19,14 +62,16 @@ varying vec2 uv;
 uniform vec3 eye, rightV, upV, lookV, sun;
 uniform vec2 fov, center, degreesM;
 uniform vec4 tile;
-uniform sampler2D relief, grain, surface;
+uniform sampler2D relief, grain, surface, ridges;
+uniform vec3 ridgeBand;
 uniform vec4 bounds;
 uniform vec2 along;
 uniform float parked, paving;
 uniform vec2 tug;
-uniform float altitude, second, brightness, coverage, rain, storm, fog, airfield, rollout;
+uniform float altitude, second, brightness, rain, snow, storm, fog, airfield, rollout;
+uniform vec4 deck0, deck1, deck2;
 uniform vec2 drift;
-uniform vec4 strip0, strip1, strip2, strip3, strip4;
+uniform vec4 strip0, strip1, strip2, strip3, strip4, strip5, strip6, strip7;
 float n(vec2 p) {
     return texture2D(grain,(p+.5)/256.).x;
 }
@@ -54,13 +99,23 @@ vec3 skyColor(vec3 rd, float day, float gold) {
     vec2 st=rd.xz/max(.12,h+.1)*300.;
     night+=.74*smoothstep(.995,1.,hash(floor(st)))*(1.-smoothstep(.0,.33,length(fract(st)-.5)))*smoothstep(.08,.28,h);
     vec3 noon=mix(vec3(.68,.843,.963),vec3(.044,.29,.61),pow(h,.45));
-    vec3 dusk=mix(vec3(1.,.486,.243),vec3(.137,.175,.399),smoothstep(0.,.38,h));
+    // Solar altitude anchors the civil interval at -6 to about -.83
+    // degrees (aa.usno.navy.mil/faq/RST_defs). East is +X. Give dawn
+    // a cooler rose palette and dusk a deeper amber facing the sun.
+    float civil=smoothstep(-.104528,-.01454,sun.y);
+    float east=smoothstep(-.38,.38,sun.x);
+    float toward=smoothstep(-.28,.92,dot(rd.xz,sun.xz));
+    vec3 ember=mix(vec3(1.,.45,.184),vec3(1.,.634,.52),east);
+    vec3 horizon=mix(vec3(.653,.427,.583),ember,toward);
+    vec3 dusk=mix(horizon,vec3(.137,.175,.399),smoothstep(0.,.38,h));
     dusk=mix(dusk,vec3(.06,.087,.23),smoothstep(.32,.88,h));
+    float blueHour=smoothstep(-.19,-.104528,sun.y)*(1.-civil);
     vec3 col=mix(night,mix(noon,dusk,gold),day);
+    col+=blueHour*(vec3(.052,.106,.248)*(1.-h)+ember*toward*exp(-h*18.)*.38);
     col+=vec3(1.,.73,.41)*(.24*a+.4*pow(s,75.)+.54*pow(s,720.))*day;
-    col+=vec3(1.,.96,.79)*smoothstep(.99993,.99998,s);
+    col+=vec3(1.,.96,.79)*smoothstep(.99993,.99998,s)*civil;
     float wisps=n(rd.xz/max(.045,h)*vec2(3.,8.))*.65+.35*n(rd.xz/max(.045,h)*vec2(8.,26.));
-    col+=smoothstep(.57,.92,wisps)*.105*smoothstep(0.,.17,h)*day;
+    col+=smoothstep(.57,.92,wisps)*.105*smoothstep(0.,.17,h)*day*step(.01,deck0.z);
     return col;
 }
 vec3 runway(vec3 base, vec2 p, vec4 ends, float width, float night) {
@@ -183,6 +238,9 @@ vec3 ground(vec3 ray, float dist, float day, float gold, float shine) {
         base=runway(base,p,strip2,width,night);
         base=runway(base,p,strip3,width,night);
         base=runway(base,p,strip4,width,night);
+        base=runway(base,p,strip5,width,night);
+        base=runway(base,p,strip6,width,night);
+        base=runway(base,p,strip7,width,night);
     }
     if(altitude<6.){
         vec2 q=vec2(dot(p,vec2(-along.y,along.x)),dot(p,along));
@@ -196,40 +254,82 @@ vec3 ground(vec3 ray, float dist, float day, float gold, float shine) {
     }
     return base;
 }
-vec4 clouds(vec3 rd, vec3 start, float day, float gold, float groundDist) {
-    float bottom=mix(1800.,540.,storm);
-    float top=mix(4850.,7900.,storm);
-    float dy=abs(rd.y)<.0001?.0001:rd.y;
+void clouds(inout vec4 sum, vec4 deck, vec3 rd, vec3 start, float day, float gold, float groundDist) {
+    if(deck.w<1. || sum.a>.987)return;
+    float bottom=deck.x, top=bottom+deck.y;
+    float dy=rd.y<0.?min(rd.y,-.0001):max(rd.y,.0001);
     float a=(bottom-start.y)/dy, b=(top-start.y)/dy;
     float d0=max(0.,min(a,b)), d1=min(min(max(a,b),groundDist),78000.);
-    if(d1<=d0 || coverage<.01)return vec4(0.);
-    float dt=min(930.,(d1-d0)/14.);
+    if(d1<=d0)return;
+    float dt=(min(d1,d0+14600.)-d0)/deck.w;
     float d=d0+dt*(.32+.07*hash(floor(gl_FragCoord.xy)));
     float sunlit=pow(max(0.,dot(sun,rd)),7.);
     vec3 shadow=mix(vec3(.036,.064,.13),mix(vec3(.352,.482,.661),vec3(.405,.289,.396),gold),day);
     vec3 rim=mix(vec3(.16,.224,.327),mix(vec3(.99,1.,1.),vec3(1.,.766,.506),gold),day);
     rim+=day*sunlit*vec3(.24,.16,.08);
-    vec4 sum=vec4(0.);
     for(int i=0;i<15;i++){
+        if(float(i)>=deck.w)break;
         vec3 q=start+rd*d;
-        float h=clamp((q.y-bottom)/(top-bottom),0.,1.);
-        vec3 m=q*.00046;
-        m.x+=second*.007;
+        float h=clamp((q.y-bottom)/max(.1,deck.y),0.,1.);
+        vec3 m=q*(.00046+max(.0,1.-deck.y/1900.)*.00067);
+        m.x+=second*.007+bottom*.0011;
         m.y*=1.62;
         float shape=smoothstep(0.,.18,h)*(1.-smoothstep(.38,1.,h));
         float value=.61*bank(m)+.39*vnoise(m*.34);
-        float den=clamp((value-.815+coverage*.38+shape*.19)*4.,0.,1.)*shape;
+        float den=clamp((value-.815+deck.z*.38+shape*.19)*4.,0.,1.)*shape;
+        den=max(den,step(.995,deck.z)*shape*.67);
         if(den>.003){
             float shade=clamp(.39+.64*h+(value-vnoise(m+sun*.18))*1.5-den*.27,.0,1.);
             vec3 cc=mix(shadow,rim,shade)*(1.-storm*.31);
             cc+=vec3(1.,.795,.555)*day*pow(shade,3.)*.19;
-            float amount=min(.90,den*dt*.00176)*(1.-smoothstep(44000.,78000.,d));
+            float amount=min(.90,den*dt*max(.00176,5.7/max(1.,deck.y)))*(1.-smoothstep(44000.,78000.,d));
             sum+=vec4(cc,1.)*amount*(1.-sum.a);
         }
         if(sum.a>.987)break;
         d+=dt;
     }
-    return sum;
+}
+float flurries(vec2 p, float speed) {
+    // Per-column drift, two depths. No per-particle CPU updates.
+    p.y+=second*speed;
+    vec2 id=floor(p);
+    float seed=n(id);
+    vec2 flake=vec2(.5+.29*sin(second*1.8+seed*68.),.2+.6*fract(seed*23.));
+    return smoothstep(.58,.93,seed)*(1.-smoothstep(.012,.106,distance(fract(p),flake)));
+}
+vec3 mountains(vec3 sky, vec3 ray, float height, float day, float gold, inout float dist) {
+    // Only sample the narrow sky strip above the curved ground. Bearing
+    // starts at north (-Z) and wraps through east (+X). Texture channels
+    // carry slopes for four successively more distant terrain bands.
+    if(ridgeBand.z<=0. || height>=1500. || ray.y>.154)return sky;
+    vec2 at=vec2(atan(ray.x,-ray.z)/6.2831853,ridgeBand.x+height*ridgeBand.y);
+    vec4 slope=texture2D(ridges,at)*.153;
+    float rise=ray.y/length(ray.xz);
+    if(max(max(slope.r,slope.g),max(slope.b,slope.a))<=max(0.,rise-.00065))return sky;
+    vec4 masks=smoothstep(vec4(rise-.00065),vec4(rise+.00065),slope)
+              *smoothstep(vec4(0.),vec4(.002),slope);
+    float strength=ridgeBand.z*(1.-smoothstep(800.,1500.,height));
+    float heat=gold*(.25+.75*max(0.,dot(ray,sun)));
+    vec3 crest=mix(vec3(.225,.331,.423),vec3(.39,.23,.29),heat);
+    vec3 hills=mix(vec3(.023,.044,.079),crest,day);
+    // Adjacent bearings give each band a lit and a shaded side. Keep
+    // the detail periodic at the wrap as the camera turns through north.
+    vec2 dx=vec2(1./1024.,0.);
+    vec4 grade=(texture2D(ridges,at-dx)-texture2D(ridges,at+dx))*12.47;
+    vec4 facets=1.+clamp(grade,-1.,1.)*dot(sun.xz,vec2(-ray.z,ray.x))*day*.34;
+    float detail=n(vec2(at.x*4608.,rise*320.))-.5;
+    hills*=1.+.14*detail;
+    vec3 col=mix(sky,hills*facets.a,.53*masks.a);
+    col=mix(col,hills*facets.b,.60*masks.b);
+    col=mix(col,hills*.80*facets.g,.78*masks.g);
+    col=mix(col,hills*.54*facets.r,.88*masks.r);
+    // Keep the clouds beyond the ridgeline behind it. Fog and falling
+    // precipitation are still composited in front of the mountains.
+    dist=mix(dist,82000.,masks.a*strength);
+    dist=mix(dist,49000.,masks.b*strength);
+    dist=mix(dist,24000.,masks.g*strength);
+    dist=mix(dist,8500.,masks.r*strength);
+    return mix(sky,col,strength);
 }
 void main(){
     vec2 q=(uv*2.-1.)*fov;
@@ -244,17 +344,43 @@ void main(){
         dist=2.*start.y/(-ray.y+sqrt(earth));
         float shine=pow(max(dot(reflect(ray,vec3(0.,1.,0.)),sun),0.),34.);
         vec3 land=ground(ray,dist,day,gold,shine);
-        float haze=1.-exp(-dist*(.000011+.000039*rain+.00024*fog));
+        float haze=1.-exp(-dist*(.000011+.000039*rain+.000061*snow));
         col=mix(land,col,haze);
+    }else{
+        col=mountains(col,ray,start.y,day,gold,dist);
     }
-    col=mix(col,vec3(.36,.43,.52)*(.13+.86*day),.56*rain+.7*fog);
-    vec4 cl=clouds(ray,start,day,gold,dist);
+    vec3 grey=vec3(.52,.58,.66)*(.14+.86*day);
+    col=mix(col,grey,clamp(.56*rain+.44*snow,0.,.76));
+    vec4 cl=vec4(0.);
+    // March front to back both above and below the cloud bases. Empty
+    // or occluded decks cost no noise samples.
+    clouds(cl,ray.y<0.?deck2:deck0,ray,start,day,gold,dist);
+    clouds(cl,deck1,ray,start,day,gold,dist);
+    clouds(cl,ray.y<0.?deck0:deck2,ray,start,day,gold,dist);
     col=col*(1.-cl.a)+cl.rgb;
+    if(fog>0.){
+        // Integrate a thin bank hugging the field. Looking down through
+        // fog is different from looking along it or up out of it.
+        float path=min(dist,14000.);
+        float endHeight=max(.0,start.y+path*ray.y);
+        float delta=endHeight-start.y;
+        float layer=exp(-start.y/109.);
+        if(abs(delta)>.01)layer=109.*(layer-exp(-endHeight/109.))/delta;
+        float veil=1.-exp(-fog*.00185*path*layer);
+        col=mix(col,grey*(1.04+.11*n(ray.xz*7.+second*.018)),veil);
+    }
+    // Keep falling precipitation vertical in world space as the
+    // camera rolls. The weather belongs to the field, never cruise.
+    vec2 fall=mat2(upV.y,rightV.y,-rightV.y,upV.y)*q;
     if(rain>.0){
-        vec2 rainUV=uv*vec2(620.,18.);
-        rainUV.x+=44.*uv.y;
-        rainUV.y+=second*13.;
-        col+=.26*rain*step(.968,n(floor(rainUV)))*smoothstep(.0,.88,fract(rainUV.y));
+        vec2 rainUV=fall*vec2(450.,32.);
+        rainUV.x+=59.*fall.y;
+        rainUV.y+=second*17.;
+        col+=.20*rain*step(.964,n(floor(rainUV)))*smoothstep(.0,.88,fract(rainUV.y));
+    }
+    if(snow>.0){
+        float flakes=.52*flurries(fall*77.,4.8)+flurries(fall*34.+31.,6.2);
+        col=mix(col,vec3(.91,.96,1.),min(.92,snow*flakes));
     }
     col*=1.02-.21*dot(uv-.5,uv-.5);
     // A single soft, distant illumination in a reported thunderstorm.

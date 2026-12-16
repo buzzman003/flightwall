@@ -1,0 +1,24 @@
+FLORIDA SPACE COAST  /  KENNEDY REGIONAL LANDSCAPE
+
+kennedy-region.jpg  ·  4096 × 4096  ·  north up  ·  WGS 84 (EPSG:4326)
+West -81.28, South 27.92, East -79.92, North 29.28 degrees
+Ground coverage at the centre is approximately 133 × 151 km.
+
+Map services and data available from U.S. Geological Survey, National Geospatial Program.
+Source credit: USDA, USGS The National Map, Orthoimagery.
+USGSImageryOnly v1.2, June 2024 service refresh, retrieved 16 December 2026.
+https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer
+USGS makes The National Map services and data available in the public domain.
+https://www.usgs.gov/faqs/what-are-terms-uselicensing-map-services-and-data-national-map
+
+This is a historical background for an illustration. The Atlantic beyond the
+shoreline uses a drawn blue gradient where the aerial imagery ends. Water
+colours convey neither current conditions nor water depth.
+
+Rebuild from the project root on Windows with PowerShell and system curl.
+Supply a new temporary PNG path outside the assets folder for the USGS export.
+
+  ./scripts/build-kennedy-region.ps1 -Download -SourcePng "$env:TEMP/kennedy-ortho.png"
+
+Omit -Download to rebuild using the saved PNG. If the map service changes,
+review the replacement image and its coverage before updating the source hash.

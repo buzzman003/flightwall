@@ -25,8 +25,13 @@ from PIL import Image
 AIRPORTS = Path(__file__).resolve().parents[1]/"assets"/"maps"/"airports.json"
 PBF = "https://download.geofabrik.de/"
 DEM = "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/12/"
-SOURCES = {"ATL": "north-america/us/georgia", "CHS": "north-america/us/south-carolina",
-           "GRR": "north-america/us/michigan", "NAS": "central-america/bahamas"}
+SOURCES = {code: "north-america/us/" + region for code, region in {
+    "ATL": "georgia", "CHS": "south-carolina", "GRR": "michigan", "DTW": "michigan",
+    "IND": "indiana", "MSP": "minnesota", "LAX": "california/socal",
+    "SFO": "california/norcal", "SLC": "utah", "RDU": "north-carolina",
+    "SEA": "washington", "RSW": "florida",
+}.items()}
+SOURCES["NAS"] = "central-america/bahamas"
 
 
 class _SameSite(HTTPRedirectHandler):

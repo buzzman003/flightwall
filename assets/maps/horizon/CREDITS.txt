@@ -1,0 +1,29 @@
+FLIGHT WALL AIRPORT PANORAMAS
+
+The silhouettes in ridges.png are illustrations of distant terrain as seen
+from the airports at Los Angeles, Seattle, San Francisco and Salt Lake City.
+They are unsuitable for navigation or estimates of terrain clearance.
+
+Mapzen Terrain Tiles on AWS, retrieved December 16, 2026
+https://registry.opendata.aws/terrain-tiles/
+https://s3.amazonaws.com/elevation-tiles-prod/terrarium/9/{x}/{y}.png
+https://github.com/tilezen/joerd/blob/master/docs/attribution.md
+
+United States 3DEP (formerly NED) and global GMTED2010 and SRTM terrain
+data courtesy of the U.S. Geological Survey. The global ETOPO1 terrain
+data come from the U.S. National Oceanic and Atmospheric Administration.
+The airport centres and elevations are from the public OurAirports data
+described in the maps README. The artwork and modifications are Flight
+Wall's own, with no government review or endorsement.
+
+To rebuild from the repository root with Python, Pillow and curl, run
+python scripts/build-horizon.py --download
+Omit --download to use only the cached source tiles in artifacts/horizon-tiles.
+The TV uses the single bundled texture offline.
+
+The builder samples zoom 9 elevation data along 1,024 bearings clockwise
+from north, in 200 m steps and four range bands from 3 to 100 km. It
+accounts for Earth curvature and keeps the highest positive apparent
+slope per band for 16 observer heights from field level to 1,500 m.
+The four PNG channels store those slopes. Colour, lighting and haze
+are artistic. No schedules or aircraft positions are included.

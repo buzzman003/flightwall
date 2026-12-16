@@ -1,3 +1,19 @@
+0.4.97 AIRPORT SCENERY
+
+Use synthetic flights to check the surface chart and sample taxi path for
+each detailed airport. Check all six Detroit runways, the Space Coast photo
+and its pin at multiple observation times, a coast crossing, both aircraft
+variants and a switch to an airport without a local texture. Confirm that
+missing optional terrain or skyline art does not supply substitute data.
+Run the sky tests with layered cloud bases, mixed weather, expired reports
+and civil twilight. Confirm preview weather is identified as a sample.
+
+The desktop preview used a hidden Windows OpenGL context on an RTX 2070
+SUPER because SDL could not enumerate a monitor in the remote session.
+Synthetic images do not demonstrate an actual taxi track, future flight
+path, weather, cockpit visibility or frame rate on the physical TV.
+On the next eligible live leg, check readability and smoothness at the TV.
+
 0.4.96 DIGITAL RADIO
 
 Exercise synthetic matched and mismatched messages, optional label handling,

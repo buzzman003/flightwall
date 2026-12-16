@@ -22,7 +22,7 @@ def test_preview_selection_only_accepts_distinct_public_airports():
 
 
 def test_preview_scenes_are_synthetic_direct_references():
-    for codes in (("SEA", "SFO"), ("NRT", "HNL")):
+    for codes in (("PDX", "SFO"), ("NRT", "HNL")):
         shots = list(PREVIEW["scenes"](*codes))
         assert [n for n, _, _ in shots] == ["Departure", "Cruise", "Approach", "Right seat"]
         for name, _, state in shots:
@@ -43,7 +43,21 @@ def test_preview_arrival_uses_field_height_at_high_airports():
     assert 0 < elapsed < 8.25
 
 
-@pytest.mark.parametrize("field", ["ATL", "GRR", "CHS", "NAS"])
+def test_postcards_come_from_the_illustrated_arc_without_changing_the_approach():
+    a, b = (PREVIEW["_airports"]()[x] for x in ("NAS", "ATL"))
+    arc = PREVIEW["landmarks_on_arc"](a, b)
+    assert arc == sorted(arc)
+    assert {"Vehicle Assembly Building", "Launch Pad 39A", "Shuttle Landing Facility"} <= {
+        name for _, name, _ in arc}
+    normal = list(PREVIEW["scenes"]("NAS", "ATL"))
+    postcards = list(PREVIEW["scenes"]("NAS", "ATL", True))
+    assert normal[0] == postcards[0] and normal[2:] == postcards[2:]
+    name, t, example = postcards[1]
+    assert name == "Cruise" and t == 5.8 and example["preview"]
+    assert PREVIEW["_place"]((example["longitude"], example["latitude"]), example["observed_at"])
+
+
+@pytest.mark.parametrize("field", "ATL CHS DTW GRR IND LAX MSP NAS RDU RSW SEA SFO SLC".split())
 def test_mapped_taxi_example_is_explicitly_a_preview(field):
     taxi = PREVIEW["example_taxi"](field, "VPS")
     assert taxi["preview"] is True and taxi["phase"] == "taxi_out"
@@ -59,8 +73,8 @@ def test_preview_sheet_and_opt_in_frames_are_separate(tmp_path):
         calls.append((scene["number"], size))
         return Image.new("RGB", size, "#287B93")
 
-    PREVIEW["sheet"]("SFO", "JFK", {"SFO": {}, "JFK": {}}, render, tmp_path, False)
-    assert [p.name for p in tmp_path.iterdir()] == ["SFO-JFK.jpg"]
-    with Image.open(tmp_path / "SFO-JFK.jpg") as preview:
+    PREVIEW["sheet"]("PDX", "JFK", {"PDX": {}, "JFK": {}}, render, tmp_path, False)
+    assert [p.name for p in tmp_path.iterdir()] == ["PDX-JFK.jpg"]
+    with Image.open(tmp_path / "PDX-JFK.jpg") as preview:
         assert preview.size == (3840, 2160) and preview.mode == "RGB"
     assert calls == [(view, PREVIEW["PANE"]) for view in ("Departure", "Cruise", "Approach")]

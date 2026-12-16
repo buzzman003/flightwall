@@ -242,7 +242,7 @@ def surface_map(scene, side, width, height):
     if not data and not paths:
         return None
     # Runway-only reference geometry is available for many more airports
-    # than the four fully detailed terminal and taxiway charts.
+    # than the detailed terminal and taxiway charts.
     if data:
         ways = data["ways"]
     else:
