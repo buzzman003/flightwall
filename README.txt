@@ -1,3 +1,20 @@
+FLIGHT WALL 0.4.93 — NIGHT CALLS
+
+On a paired phone, open Share to TV. Above Camera + voice, check whether
+Flight Wall is awake or sleeping. Preview stays on your phone. Start on TV
+can wake the sleeping board for just the call. End call or Escape on the
+TV returns to black if sleep hours still apply. The regular schedule and W
+shortcut stay the same. A call already running when sleep begins ends as
+before. Start another call to reach the sleeping board.
+
+Keep Flight Wall running in front on the mini PC. Turn on the TV separately
+for the picture and sound. Invite a reply still requires someone there to
+press Y on the TV keyboard to turn on the room camera and microphone.
+
+The monthly allowance for new meal ideas, illustrations and pantry picks
+can now be set up to $10 in Setup. A change keeps the month's prior usage.
+It applies only to Flight Wall's dinner requests.
+
 FLIGHT WALL 0.4.92 — PANTRY PICK
 
 After ten new foods are confirmed on hand, look for a fresh option 3 in
@@ -78,7 +95,7 @@ startup. Tap End call or press Escape on TV to turn off the camera.
 
 FLIGHT WALL 0.4.85 — CAMERA + VOICE
 
-Open your paired Companion browser with Flight Wall awake on the TV.
+Open your paired Companion browser with Flight Wall running on the TV.
 Refresh the page once after the update. In Share to TV, pick a duration
 and tap Camera + voice. Allow camera and microphone access. Check your
 private preview and mic switch before tapping Start on TV. Your picture
@@ -388,7 +405,7 @@ Settings → Timing → Guest and calendar hours can hide routine hosting and
 family calendar cards after an adjustable number of hours from launch. The
 evening Host Brief can still show tomorrow’s actual arrivals and departures.
 Home Today can use OpenAI to prioritize verified action categories. Flight
-Brief can show confirmed operating changes. The dinner budget supports $5.
+Brief can show confirmed operating changes. The dinner budget supports up to $10.
 
 FLIGHT WALL 0.4.63 — RECENT CAMERA EVENTS AND HOME TODAY
 

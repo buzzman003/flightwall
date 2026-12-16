@@ -211,7 +211,7 @@ def test_invalid_media_headers(phone, patches):
     join(phone)
     assert send(phone, **patches).status == 400
     assert send(phone, raw=b"not a picture").status == 400
-    assert phone("share-state").value() == {"share": None}
+    assert phone("share-state").value() == {"share": None, "boardState": "unavailable"}
 
 
 def test_stop_while_photo_is_decoding_does_not_resume(phone):

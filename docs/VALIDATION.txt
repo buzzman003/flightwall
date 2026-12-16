@@ -1,3 +1,19 @@
+0.4.93 NIGHT CALLS
+
+With synthetic phones and a simulated clock, verify the first status,
+expiry, W override and rejection of browser-supplied reports. Verify that
+only a new live camera call can interrupt sleep. Check Escape, hangup,
+loss of focus, unapproved reply, crossing morning wake time and a daytime
+session ending at the start of quiet hours. Check that sleep displays no
+timer, shopping or alert content during calls. Simulations do not test a
+real handset, USB equipment or the TV power switch. For a household test,
+check the paired status before preview, start the call with the TV on and
+end it without pressing W. The screen should return to black during sleep.
+
+Start with $5 already reserved in a synthetic dinner ledger. Raise the
+allowance to $10, keep the earlier reservations and check that the last
+ten cents can be used exactly once. Reject $10.01 in Setup.
+
 0.4.92 PANTRY PICK
 
 Check nine positive answers, the tenth, duplicate checkoffs, outstanding

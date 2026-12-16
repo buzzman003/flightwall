@@ -52,7 +52,8 @@
 <option value="0">Until dismissed</option>
 </select>
 <p class="hint" id="sharePrivacy">Everyone in the room can see it. Nothing is added to the family album.</p>
-<button type="button" id="shareCamera" aria-haspopup="dialog">
+<p id="shareBoard" class="boardStatus" role="status" aria-atomic="true" hidden></p>
+<button type="button" id="shareCamera" aria-haspopup="dialog" aria-describedby="shareBoard">
 <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="6" width="13" height="12" rx="3"/><path d="m15 10 7-4v12l-7-4"/></svg>
 <span>Camera + voice<small>Preview before going live</small></span>
 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></button>
@@ -79,6 +80,7 @@
 <span id="callBadge">Preview</span>
 </div>
 <p id="callState" role="status" aria-atomic="true"></p>
+<p id="callBoard" class="boardStatus" role="status" aria-atomic="true" hidden></p>
 <label id="callInvite"><input type="checkbox" id="callTalkback"><span>Invite a reply
 <small>Someone at the TV must press Y before you can see or hear them.</small></span></label>
 <div class="callControls">
@@ -92,7 +94,7 @@
 </div>
 <p id="callWarning" role="alert"></p>
 <div class="row callActions"><button type="button" id="callEnd">Cancel</button>
-<button type="button" id="callStart" class="primary" disabled>Start on TV</button>
+<button type="button" id="callStart" class="primary" aria-describedby="callBoard" disabled>Start on TV</button>
 <button type="button" id="callVideoOnly" class="primary" hidden>Try camera only</button></div>
 <p class="hint">Keep this page visible. Leaving ends the call. Flight Wall doesn’t record it.</p>
 </dialog>

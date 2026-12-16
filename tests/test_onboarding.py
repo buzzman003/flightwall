@@ -147,11 +147,12 @@ class OnboardingTests(unittest.TestCase):
         self.assertTrue(actual['dinner_options_enabled'])
         for name in ('openai_enabled', 'inspiration_enabled', 'lisa_private_enabled', 'lisa_gmail_enabled'):
             self.assertFalse(actual[name])
-        expanded = self.call('/setup/settings', {"settings": {"dinner_options_monthly_limit_usd": 5}})
+        expanded = self.call('/setup/settings', {"settings": {"dinner_options_monthly_limit_usd": 10}})
         self.assertEqual(expanded.status, 200)
-        self.assertEqual(self.config.get()['dinner_options_monthly_limit_usd'], 5)
-        rejected = self.call('/setup/settings', {"settings": {"dinner_options_monthly_limit_usd": 5.01}})
+        self.assertEqual(self.config.get()['dinner_options_monthly_limit_usd'], 10)
+        rejected = self.call('/setup/settings', {"settings": {"dinner_options_monthly_limit_usd": 10.01}})
         self.assertEqual(rejected.status, 400)
+        self.assertEqual(self.config.get()['dinner_options_monthly_limit_usd'], 10)
 
     def test_phone_recipe_read_requires_an_authenticated_setup_session(self):
         self.callbacks['get_dinner_options'] = lambda: {"status": "ready", "date": "2026-11-01", "options": [

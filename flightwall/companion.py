@@ -647,7 +647,7 @@ class Companion:
         if not self._sharing_allowed(owner):
             return denied
         if endpoint == "share-state" and not body:
-            return 200, {"share": self.share.state()}
+            return 200, self.share.family_state()
         if endpoint == "share-stop" and (not body or (set(body) == {"id"} and isinstance(body["id"], str)
                                                      and re.fullmatch("[a-f0-9]{32}", body["id"]))):
             self.share.stop(body.get("id"))
@@ -756,7 +756,7 @@ class Companion:
                 # Reissue the cookie with the remaining absolute lifetime, including
                 # when the first response after a legacy migration was interrupted.
                 token = SimpleCookie(handler.headers["Cookie"])[COOKIE].value
-                return reply(200, state | {"session": session, "share": self.share.state()},
+                return reply(200, state | {"session": session} | self.share.family_state(),
                              cookie=COOKIE + "=" + token + cookie + str(session["remaining"]))
             if endpoint == "recipe":
                 row, checklist = self._resolve_recipe(body, now)

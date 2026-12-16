@@ -351,7 +351,7 @@ def test_concurrent_custom_picture_workers_share_the_persisted_attempt_reservati
 @pytest.mark.parametrize("changed,status", [({"demo": True}, "demo"), ({"demo": 0}, "demo"),
     ({"dinner_options_enabled": False}, "off"), ({"personal_enabled": False}, "off"),
     ({"dinner_options_monthly_limit_usd": 0}, "budget_limited"),
-    ({"dinner_options_monthly_limit_usd": 5.01}, "unavailable"),
+    ({"dinner_options_monthly_limit_usd": 10.01}, "unavailable"),
     ({"dinner_options_max_minutes": 44}, "unavailable"),
     ({"dinner_options_servings": True}, "unavailable")])
 def test_disabled_or_invalid_never_calls_provider(setup, changed, status):
@@ -359,6 +359,30 @@ def test_disabled_or_invalid_never_calls_provider(setup, changed, status):
     config.update(changed)
     assert feed.poll(kids(), NOW)["status"] == status
     assert not feed.usage_path.exists()
+    calls.assert_not_called()
+
+
+def test_dinner_allowance_increase_preserves_usage_and_stops_at_ten_dollars(setup):
+    feed, config, calls, _ = setup
+    config["dinner_options_monthly_limit_usd"] = 5
+    usage = feed._usage(NOW)
+    def reserve(start, end):
+        for n in range(start, end):
+            usage["attempts"][f"2026-11-01|pantry|{n:064x}"] = {
+                "generation": f"{n:024x}", "at": NOW.isoformat(), "month": usage["month"]}
+        usage["reserved_cents"] = end * meals.BATCH_CENTS
+        private_json(feed.usage_path, usage)
+    reserve(0, 50)
+    assert feed.poll(kids(), NOW)["status"] == "budget_limited"
+    calls.assert_not_called()
+    config["dinner_options_monthly_limit_usd"] = 10
+    assert feed._usage(NOW) == usage
+    reserve(50, 99)
+    assert feed.poll(kids(), NOW)["status"] == "ready"
+    assert feed._usage(NOW)["reserved_cents"] == 1000
+    tomorrow = NOW + timedelta(days=1)
+    calls.reset_mock()
+    assert feed.poll(kids(tomorrow), tomorrow)["status"] == "budget_limited"
     calls.assert_not_called()
 
 

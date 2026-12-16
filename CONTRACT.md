@@ -1,3 +1,18 @@
+## 0.4.93 Night calls
+
+Use the effective native sleep state, including the local W override, for
+the paired Companion indicator. Expire it after 15 seconds without a fresh
+authenticated native display report. It cannot indicate HDMI power or
+grant permission to use a microphone or camera. Only a new, valid call
+on a focused private board can interrupt scheduled sleep. Do not show the
+normal deck or overlays, modify the sleep schedule or queue other shares.
+Keep the local Y requirement for replies. Return to the current sleep state
+after hangup, timeout, lost focus, loss of access or dismissal.
+
+Allow a dinner budget up to $10 per UTC month. Retain all earlier
+reservations when changing the limit. Defaults remain disabled with zero
+spend. Only the authenticated owner may change the limit in Setup.
+
 ## 0.4.92 Pantry pick
 
 Count new, distinct positive pantry confirmations across both phones and

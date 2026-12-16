@@ -13,7 +13,7 @@
   const liveCapable=!!navigator.mediaDevices?.getDisplayMedia;
   const MiB=1024*1024;
   let active=null, live=null, pending=null, preview=null, previewURL=null;
-  let changed=0, checking=false, first=true;
+  let changed=0, checking=false, first=true, lastBoardCheck=0;
   const retry='Can’t check TV status. Retrying…';
 
   screen.hidden=!liveCapable;
@@ -25,6 +25,23 @@
   function note(text,problem=false) {
     status.classList.toggle('problem',problem);
     status.textContent=text;
+  }
+  // This reports the Flight Wall app, which cannot tell whether the TV has power.
+  function boardStatus(state,start) {
+    if(start<lastBoardCheck)return;
+    lastBoardCheck=start;
+    const asleep=state==='sleeping', awake=state==='awake';
+    for(const el of [$('shareBoard'),$('callBoard')]) {
+      const hide=(!asleep && !awake && state!=='unavailable') || (awake && el.id==='callBoard');
+      if(hide){el.hidden=true;el.replaceChildren();continue;}
+      if(!el.hidden && el.dataset.state===state)continue;
+      const title=document.createElement('strong');
+      title.textContent=asleep?'Flight Wall is sleeping':awake?'Flight Wall is awake':'Flight Wall status unavailable';
+      el.replaceChildren(title,asleep?'Start on TV wakes Flight Wall for the call. It sleeps again afterward. Turn the TV on separately.':
+        awake?'Check that the TV is on.':'Check that Flight Wall is open and the TV is on.');
+      el.dataset.state=state;
+      el.hidden=false;
+    }
   }
   function controls() {
     for(const el of [camera,choose,paste,screen,send,clear,duration])el.disabled=!!pending;
@@ -101,8 +118,16 @@
     if(!data || checking || pending || document.hidden)return;
     const start=performance.now();
     checking=true;
-    try { sync((await post('state',{})).share,start); }
-    catch(e) { if(data && active && start>=changed)note(retry,true); }
+    try {
+      const board=await post('state',{});
+      boardStatus(board.boardState,start);
+      sync(board.share,start);
+    } catch(e) {
+      if(data && start>=changed) {
+        boardStatus('unavailable',start);
+        if(active)note(retry,true);
+      }
+    }
     finally {checking=false;}
   }
   function available() {
@@ -438,7 +463,7 @@
     $('shareSubtitle').textContent='Connecting';
     callState('Waiting for the TV to confirm your picture. Audio is off until then.');
     source.readyTimer=setTimeout(()=>finishCall(source,
-      'No reply from the TV. Make sure Flight Wall is open and awake, then try again.'),10000);
+      'No reply from Flight Wall. Check that the TV is on and Flight Wall is open in front, then try again.'),10000);
   }
   function receive(source,reply) {
     if(reply.display_ready!==true) {
@@ -553,6 +578,7 @@
     if(capture || $('mic').disabled)return note('Finish your voice request first.',true);
     if(!navigator.mediaDevices?.getUserMedia || !window.AudioContext || !window.AudioWorkletNode)
       return note('Open Companion directly in an updated browser with camera and microphone support.',true);
+    check();
     const video=$('callLocal'), canvas=document.createElement('canvas');
     const source=live=pending={call:true,video,canvas,context:canvas.getContext('2d',{alpha:false}),
       abort:new AbortController(),generation:0,voice:false,listen:true,interrupted:false,playbackFailed:false,
@@ -685,6 +711,7 @@
     pending?.abort?.();pending=null;
     clearPreview();bind(null);note('');
     duration.value='120';panel.open=false;first=true;
+    boardStatus(null,performance.now());
   }
   function draw(board,start) {
     if(first) {
@@ -692,6 +719,7 @@
       if(location.hash==='#share-tv')panel.scrollIntoView({block:'start'});
       first=false;
     }
+    boardStatus(board.boardState,start);
     sync(board.share,start);
   }
   window.familyShare={draw,reset};
@@ -704,6 +732,6 @@
     if(panel.open && !active)check();
   });
   setInterval(countdown,1000);
-  setInterval(()=>{if(active && !live)check();},5000);
+  setInterval(()=>{if((active || panel.open) && !live)check();},5000);
   if(data)draw(data,performance.now());
 })();

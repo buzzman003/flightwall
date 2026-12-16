@@ -23,6 +23,9 @@ LIMIT = {"share-photo": 20 * MiB, "share-frame": MiB, "share-video": 512 * MiB}
 SECONDS = (0, 30, 120, 300)
 MAX_JPEG = 12 * MiB
 LIVE_TIMEOUT = 6
+# The native board polls every two seconds. Never infer a live board
+# from the service still running or from the saved sleep schedule.
+BOARD_TIMEOUT = 15
 LIVE_LONG_EDGE = 1920
 LIVE_SHORT_EDGE = 1080
 LIVE_RATE = 34  # 30 Hz capture, with allowance for clock and network jitter.
@@ -110,6 +113,20 @@ class QuickShare:
         self.call = None
         self.sequence = self.generation = 0
         self.watching = False
+        self._board = None
+
+    def observe_board(self, state):
+        """Native display only. This is an indicator, never a wake or consent command."""
+        if state not in ("sleeping", "awake"):
+            raise ValueError("Invalid board state")
+        with self.changed:
+            self._board = (state, time.monotonic() + BOARD_TIMEOUT)
+
+    def family_state(self):
+        with self.changed:
+            state = self._board
+            return {"share": self.state(),
+                    "boardState": state[0] if state and time.monotonic() < state[1] else "unavailable"}
 
     def tray_matches(self, digest):
         path = self.directory / "desktop-share.sha256"

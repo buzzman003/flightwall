@@ -262,6 +262,15 @@ dialog::backdrop{background:#030810bb}#sub{overflow-wrap:anywhere}#code{font:20p
 #shareCamera svg:first-child{width:28px;height:28px;color:#94efd3}
 #shareCamera svg:last-child{margin-left:auto}
 #shareCamera small{display:block;color:#bde5ec;font-size:13px;font-weight:500}
+.boardStatus{font-size:14px;line-height:1.4;border-radius:12px;padding:10px 12px;margin:0 0 10px;
+  background:#0a1b2d;color:#cee2f1}
+.boardStatus strong{display:block;color:#ffd08d}
+.boardStatus strong:before{content:"";display:inline-block;width:8px;height:8px;background:currentColor;
+  border-radius:50%;margin-right:7px;vertical-align:2px}
+.boardStatus[data-state=awake] strong{color:#94efd3}
+.boardStatus[data-state=sleeping] strong{color:#ccc3ff}
+#callRoom.onAir #callBoard{display:none}
+#callRoom:has(#callBoard:not([hidden])):not(.onAir) #callStage{height:min(29dvh,300px)}
 #callRoom{width:min(94vw,520px);padding:16px;border-color:#32637c;
   background:radial-gradient(ellipse at 0 0,#16455b,#102034 70%)}
 #callRoom::backdrop{background:#010913e8}
@@ -304,6 +313,7 @@ dialog::backdrop{background:#030810bb}#sub{overflow-wrap:anywhere}#code{font:20p
 @media(orientation:landscape) and (max-height:540px) and (min-width:580px){
   #callRoom[open]{width:96vw;max-height:96dvh;display:grid;grid-template-columns:minmax(0,1fr) minmax(270px,1fr);column-gap:14px}
   #callStage{grid-column:1;grid-row:1/9;height:calc(88dvh - 24px)}
+  #callRoom:has(#callBoard:not([hidden])):not(.onAir) #callStage{height:calc(88dvh - 24px)}
   #callRoom>:not(#callStage){grid-column:2}
   .callHeading{margin:0}
   #callInvite{padding:6px}

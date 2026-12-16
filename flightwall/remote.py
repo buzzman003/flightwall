@@ -185,16 +185,19 @@ class RemoteServer:
     def _save(self):
         _private_json(self._state_path, self._state)
 
-    def _onboarding_dispatch(self, handler, method, path):
-        if path.casefold() != "/setup" and path != "/companion" and not path.startswith(("/setup/", "/companion/")):
-            return False
+    def _family_router(self):
         with self._lock:
             if self._onboarding is None:
                 from .onboarding import OnboardingRouter
                 self._onboarding = OnboardingRouter(self.data_dir, self.config_getter, self.callbacks)
+            return self._onboarding
+
+    def _onboarding_dispatch(self, handler, method, path):
+        if path.casefold() != "/setup" and path != "/companion" and not path.startswith(("/setup/", "/companion/")):
+            return False
         # Preserve OAuth state/code and let scoped pages reject secret-bearing
         # query strings. Route selection above intentionally uses only the path.
-        return self._onboarding.handle(handler, method, handler.path)
+        return self._family_router().handle(handler, method, handler.path)
 
     def _authenticate_notification(self, person, token):
         with self._lock:
@@ -498,17 +501,28 @@ class RemoteServer:
                     self.wfile.write(raw)
                     return
                 if path == "/api/v1/display":
-                    if self._auth(static=True):
+                    board = self.headers.get_all("X-Flight-Wall-Board", [])
+                    authorized = self._display_peer() if board else self._auth(static=True)
+                    if authorized:
+                        if board and board not in (["sleeping"], ["awake"]):
+                            return self._reply(400, {"error": "Invalid board state"})
                         callback = owner.callbacks.get("get_display_status")
                         if callback is None:
                             return self._reply(503, {"error": "Display status is not available"})
                         try:
                             result = owner._redact(callback())
-                            if owner._onboarding is not None:
-                                share = owner._onboarding.companion.share.state()
-                                if share:
-                                    result["quick_share"] = share
-                            self._reply(200, result)
+                            # Retain the last native report even before the first phone opens.
+                            router = owner._family_router() if board and owner.public_url else owner._onboarding
+                            headers = {}
+                            if router is not None:
+                                manager = router.companion.share
+                                if board:
+                                    manager.observe_board(board[0])
+                                current = manager.family_state()
+                                if current["share"]:
+                                    result["quick_share"] = current["share"]
+                                headers["X-Flight-Wall-Board"] = current["boardState"]
+                            self._reply(200, result, headers)
                         except Exception:
                             self._reply(500, {"error": "Display status failed; inspect the local application"})
                     return

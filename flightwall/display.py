@@ -672,6 +672,7 @@ class BackendConnection:
         self.data_dir = Path(data_dir)
         self.port = config["control_port"]
         self.base = f"http://127.0.0.1:{self.port}"
+        self.board_sleeping = None  # No heartbeat until the native board has drawn a frame.
 
     def uninitialized_without_backend(self, error):
         """A fresh install has no owner token until its first Runtime starts.
@@ -700,6 +701,8 @@ class BackendConnection:
         req = urllib.request.Request(self.base + "/api/v1/" + path,
                                      data=None if patch is None else json.dumps(patch).encode(),
                                      headers={"Authorization": "Bearer " + token, "Content-Type": "application/json"})
+        if path == "display" and patch is None and type(self.board_sleeping) is bool:
+            req.add_header("X-Flight-Wall-Board", "sleeping" if self.board_sleeping else "awake")
         # Never send a local control token to a proxy or a redirect.
         class NoRedirect(urllib.request.HTTPRedirectHandler):
             def redirect_request(self, *args, **kwargs):
@@ -1567,6 +1570,7 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
     live_power = LivePower()
     shared_since = None
     active_call = False
+    awake_call_id = None
     prompt = answered = None
     held_answers = set()
 
@@ -1620,6 +1624,10 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
 
     def frame_complete():
         nonlocal frames
+        if hasattr(connection, "board_sleeping"):
+            # Report the board underneath a call, including the local W override.
+            # The next ordinary status poll carries this value without extra I/O.
+            connection.board_sleeping = sleeping
         if frames == 0 and on_healthy:
             on_healthy()
         frames += 1
@@ -1806,17 +1814,25 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
                     wake_window = sleep_window if wake_requested else None
                 sleeping = wake_window is None
             private_display_ready = couple_photos_display_ready(current_status, config)
-            share_allowed = private_display_ready and not (sleeping or help_open or settings_open or error
-                                                            or current_status.get("demo"))
+            share_allowed = private_display_ready and not (help_open or settings_open or error
+                                                           or current_status.get("demo"))
             info = current_status.get("quick_share")
             info = info if isinstance(info, dict) else {}
             kind = info.get("kind")
             call = info.get("call") is True
             if call:
+                # A new foreground call may interrupt a black screen. Never
+                # carry a daytime call (or its consent) into scheduled sleep.
                 share_allowed = (share_allowed and running and not lost_focus and kind == "live"
-                                 and info.get("caller") in ("Chris", "Lisa") and window_focused())
+                                 and info.get("caller") in ("Chris", "Lisa") and type(info.get("talkback")) is bool
+                                 and not info.get("preview") and (not sleeping or info.get("id") != awake_call_id)
+                                 and window_focused())
+            elif sleeping:
+                share_allowed = False
             picture = share.frame(current_status, config, now, wall_now, allowed=share_allowed)
             active_call = call and share_allowed and share.active
+            if active_call and not sleeping:
+                awake_call_id = info["id"]
             if not active_call:
                 prompt = answered = None
             if share_allowed and share.active:
@@ -1841,8 +1857,12 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
                     _text(ImageDraw.Draw(frame), (256, 121), label, CYAN, 2, align="center")
                 else:
                     frame.info.update(quick_share=picture, share_still=kind == "photo")
-                state = {"timers": current_status.get("timers", [])}
-                frame, progress = add_overlays(frame, state, now, wall_now, permitted=True)
+                if sleeping:
+                    # A temporary call displays only its own media and badge.
+                    displayed_alert, progress = None, 0
+                else:
+                    state = {"timers": current_status.get("timers", [])}
+                    frame, progress = add_overlays(frame, state, now, wall_now, permitted=True)
                 if active_call:
                     identity = info["id"], info["caller"]
                     waiting = (info.get("talkback") is True and picture is not None
@@ -1893,7 +1913,7 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
                 ticker_started_at += elapsed
                 shared_since = None
             static_hours = config.get("static_card_hours", 0)
-            note_allowed = share_allowed and running and not lost_focus and window_focused()
+            note_allowed = share_allowed and not sleeping and running and not lost_focus and window_focused()
             if note_allowed and dismiss_note and dismiss_note == notes.key == cursor.key:
                 if automatic and cursor.stopped_at is None:
                     cursor.select(entries, cursor._automatic_index(entries, cursor.index + 1), now)
@@ -2119,6 +2139,8 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
                 clock.tick((30 if screen.gl else 12) if transitioning else
                            (12 if screen.gl or animated_radar or logo_sweep or notes.job else 8 if weather_motion else 4))
     finally:
+        if hasattr(connection, "board_sleeping"):
+            connection.board_sleeping = None
         notes.stop()
         if active_call:
             share.dismiss()
