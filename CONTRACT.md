@@ -1,3 +1,15 @@
+## 0.4.87 Family messages
+
+Paired family browsers can send voice and video messages for the shared
+TV with an explicit send after recording. The server rechecks access
+before publishing and keeps at most eight messages per sender. Only the
+sender can list or withdraw their messages in Companion. The TV can
+dismiss the visible message with D. Keep media local to private storage
+and outside ordinary family albums and releases. Guest and demo boards
+cannot play messages. Two-hour expiry survives restarts. Until-dismissed
+messages stay in rotation until removed. Never open room capture for
+message playback.
+
 ## 0.4.85 Companion camera and voice
 
 Only a paired same-origin Companion browser may initiate a call. Bind

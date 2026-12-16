@@ -1,3 +1,13 @@
+FLIGHT WALL 0.4.87 — LEAVE A MESSAGE
+
+In your paired Companion, open Leave a message. Choose Voice message or
+Video message and allow the microphone and, for video, the camera. Record
+up to two minutes, review it, choose how long it should stay and send it.
+Everyone near the TV can hear it when its card comes up each rotation.
+Choose two hours or leave it up until someone presses D while it plays.
+You can also remove a message you sent from Your messages. Use a separate
+call in Share to TV if you want a live reply.
+
 FLIGHT WALL 0.4.86 — LOGITECH C910 REPLIES
 
 Leave the webcam plugged in. Flight Wall selects the compatible video

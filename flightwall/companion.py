@@ -13,7 +13,7 @@ import time
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
-from . import family_media
+from . import family_media, family_notes
 from .buzz_board import buzz_summary
 from .companion_voice import PhoneAI, MAX_PCM, PCM_RATE
 from .config import private_json
@@ -32,6 +32,7 @@ ASSETS = {"": ("family.html", "text/html"), "family.css": ("family.css", "text/c
           "photo-upload.js": ("photo-upload.js", "text/javascript"),
           "share-tv.js": ("share-tv.js", "text/javascript"),
           "call-audio.js": ("call-audio.js", "text/javascript"),
+          "family-notes.js": ("family-notes.js", "text/javascript"),
           "family.js": ("family.js", "text/javascript"), "recorder.js": ("recorder.js", "text/javascript")}
 ASSETS.update({path: (path, "image/png") for path in PHOTOS.values()})
 PEOPLE = ("chris", "lisa")
@@ -519,6 +520,63 @@ class Companion:
         except OSError:
             return 503, {"error": "Couldn’t save this video. Check the connection and available disk space."}
 
+    def _note_request(self, handler, slot, origin, endpoint):
+        headers = handler.headers
+        denied = 403, {"error": "Use your paired family browser with Guest and Demo mode off."}
+        if (not origin.startswith("https://") or headers.get_all("Origin") != [origin]
+                or headers.get_all("X-Flight-Wall") != ["family"] or "Authorization" in headers
+                or len(headers.get_all("Host", [])) != 1 or len(headers.get_all("Cookie", [])) != 1):
+            return denied
+        lengths = headers.get_all("Content-Length", [])
+        if ("Transfer-Encoding" in headers or "Content-Encoding" in headers
+                or len(headers.get_all("Content-Type", [])) != 1 or len(lengths) != 1
+                or not re.fullmatch("[1-9][0-9]{0,7}", lengths[0])):
+            return 400, {"error": "Check the note request."}
+        caller = BROWSER_OWNERS[slot].title()
+        folder = self.parent.data_dir
+
+        def check_access():
+            config = self.parent.config_getter()
+            if (self._browser_slot(handler) != slot or self.parent._origin(handler) != (origin, True)
+                    or config.get("guest_mode") is not False or config.get("demo") is not False):
+                raise family_media.Unavailable
+
+        try:
+            if endpoint != "note-send":
+                body = self.parent._body(handler, 256)
+                with self.lock:
+                    check_access()
+                    if endpoint == "note-state" and not body:
+                        return 200, {"notes": [
+                            {k: row[k] for k in ("id", "kind", "created", "until")}
+                            for row in family_notes.list_notes(folder) if row["caller"] == caller]}
+                    if (endpoint == "note-remove" and set(body) == {"id"} and isinstance(body["id"], str)
+                            and re.fullmatch(r"[a-f0-9]{32}", body["id"])):
+                        # Idempotent. Never disclose another sender's inventory.
+                        family_notes.acknowledge(folder, body["id"], caller=caller)
+                        return 200, {"ok": True}
+                return 400, {"error": "Choose a message from your sent list."}
+            kinds, expiry = headers.get_all("X-Note-Kind"), headers.get_all("X-Note-Expiry")
+            if (headers["Content-Type"] != "application/octet-stream" or int(lengths[0]) > family_notes.MAX_UPLOAD
+                    or kinds not in (["voice"], ["video"]) or expiry not in (["2h"], ["ack"])):
+                return 400, {"error": "Choose voice or video, up to two minutes and 64 MiB."}
+            check_access()
+            with family_notes.prepare(folder, caller, kinds[0], expiry[0], handler.rfile,
+                                      int(lengths[0]), check_access) as save:
+                with self.lock:
+                    save()
+            return 200, {"ok": True}
+        except family_media.Busy:
+            return 409, {"error": "Another message is being prepared. Try again shortly."}
+        except family_media.Unavailable:
+            return denied
+        except family_media.LibraryFull:
+            return 409, {"error": "Your sent list is full. Remove a message before sending another."}
+        except (OSError, subprocess.TimeoutExpired):
+            return 503, {"error": "Flight Wall couldn’t save the message. Check TV storage or try a shorter recording."}
+        except (KeyError, TypeError, ValueError, subprocess.SubprocessError):
+            return 400, {"error": "Record a WebM or MP4 with sound, up to two minutes."}
+
     def _share_request(self, handler, origin, endpoint):
         h = handler.headers
         denied = 403, {"error": "Use a paired device with Guest and Demo mode off."}
@@ -617,11 +675,15 @@ class Companion:
                     private_json(self.path, devices)
                     return reply(200, {"paired": False}, cookie=COOKIE + "=" + cookie + "0")
                 # A large album queue must not throttle dinner or TV controls.
-                bucket = (person, "media") if endpoint in {"photo", "video"} else person
+                bucket = (person, "media") if endpoint in {"photo", "video", "note-send"} else person
+                if endpoint in {"note-state", "note-remove"}:
+                    bucket = (person, "notes")
                 recent = self.recent.setdefault(bucket, deque(maxlen=60))
                 if len(recent) == recent.maxlen and time.monotonic() - recent[0] < 60:
                     return reply(429, {"error": "Wait a minute and try again."})
                 recent.append(time.monotonic())
+            if endpoint in {"note-send", "note-state", "note-remove"}:
+                return reply(*self._note_request(handler, slot, origin, endpoint))
             if endpoint == "video":
                 return reply(*self._video(handler, slot, origin))
             if endpoint == "photo":

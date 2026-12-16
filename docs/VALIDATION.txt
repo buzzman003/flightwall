@@ -1,3 +1,13 @@
+0.4.87 FAMILY MESSAGES
+
+Offline Companion browser testing used synthetic recordings. On the target
+Batocera machine, one-second MP4 and WebM voice and video inputs passed
+the new normalization and playback commands. Each video decoded to 24
+frames with audio. The test directed sound to a temporary file. It did
+not turn on a camera or confirm speaker volume. Confirm with a real paired
+phone by sending a short greeting, letting its card play and pressing D.
+Check that it leaves the rotation and disappears from Your messages.
+
 0.4.86 LOGITECH C910
 
 On Batocera with the Logitech 046d:0821 and its stereo microphone, the

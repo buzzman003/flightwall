@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#08121f"><meta name="apple-mobile-web-app-capable" content="yes">
-<title>Flight Wall · Family</title><link rel="stylesheet" href="/companion/family.css"><script defer src="/companion/inspiration-nudge.js"></script><script defer src="/companion/family.js"></script><script defer src="/companion/photo-upload.js"></script><script defer src="/companion/share-tv.js"></script></head>
+<title>Flight Wall · Family</title><link rel="stylesheet" href="/companion/family.css"><script defer src="/companion/inspiration-nudge.js"></script><script defer src="/companion/family.js"></script><script defer src="/companion/photo-upload.js"></script><script defer src="/companion/share-tv.js"></script><script defer src="/companion/family-notes.js"></script></head>
 <body><main>
 <header><span class="brand"><svg viewBox="0 0 48 48" fill="currentColor" aria-hidden="true"><path d="M22 4q2-6 4 0l1 14 17 12v4l-17-5-1 10 6 5v2l-8-2-8 2v-2l6-5-1-10-17 5v-4l17-12z"/></svg>Flight Wall</span><div class="identity"><span id="who">Family</span><button class="link" id="expiry" hidden></button></div></header>
 <div id="notice" role="status" aria-live="polite"></div>
@@ -75,6 +75,49 @@
 <button type="button" id="callStart" class="primary" disabled>Start on TV</button>
 <button type="button" id="callVideoOnly" class="primary" hidden>Try camera only</button></div>
 <p class="hint">Keep this page visible. Leaving ends the call. Flight Wall doesn’t record it.</p>
+</dialog>
+<details id="family-notes">
+<summary>
+<svg viewBox="0 0 32 32" aria-hidden="true"><path d="M4 8a4 4 0 0 1 4-4h16a4 4 0 0 1 4 4v12a4 4 0 0 1-4 4H13l-7 5v-6a4 4 0 0 1-2-3z"/><path d="M10 13v2m4-6v10m4-8v6m4-4v2"/></svg>
+<span>Leave a message<small>Voice or video · Up to 2 minutes</small></span>
+</summary>
+<div id="notesBody">
+<p>Your message joins the regular cards and plays with sound each time it appears on the shared TV.</p>
+<div id="noteKinds">
+<button id="noteVoice" type="button" aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v1a7 7 0 0 0 14 0v-1M12 18v4M8 22h8"/></svg>Voice message</button>
+<button id="noteVideo" type="button" aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="6" width="13" height="12" rx="3"/><path d="m15 10 7-4v12l-7-4"/></svg>Video message</button>
+</div>
+<p class="hint">Only this device records. Preview here before sending. Messages stay on Flight Wall and never go to a cloud service.</p>
+<div class="row"><h3>Your messages</h3><button class="link" id="notesRefresh" type="button">Refresh ↻</button></div>
+<p id="noteStatus" role="status" aria-atomic="true"></p>
+<ul id="notesList" aria-label="Messages you sent"></ul>
+<p id="notesEmpty" class="hint">Checking for messages…</p>
+</div>
+</details>
+<dialog id="noteRoom" aria-labelledby="noteTitle" aria-describedby="noteInfo notePrivacy">
+<div class="row"><h2 id="noteTitle">Voice message</h2><span id="noteClock" role="timer">0:00 / 2:00</span></div>
+<div id="noteStage">
+<video id="noteCamera" playsinline muted disablepictureinpicture aria-label="Your camera" hidden></video>
+<canvas id="noteWave" width="720" height="200" aria-hidden="true"></canvas>
+<span id="noteBadge">Preview</span>
+</div>
+<div id="notePlayback" hidden></div>
+<p id="noteInfo" role="status"></p>
+<div id="noteDelivery" hidden>
+<label for="noteExpiry">Keep in rotation</label>
+<select id="noteExpiry">
+<option value="2h" selected>2 hours</option>
+<option value="ack">Until acknowledged</option>
+</select>
+<p id="notePrivacy">Everyone near the TV can see or hear this. It plays with sound on every rotation until it expires, you remove it or someone presses <strong>D</strong> on the TV keyboard.</p>
+</div>
+<div id="noteActions">
+<button type="button" id="noteCancel">Cancel</button>
+<button type="button" id="noteRecord" disabled>Record</button>
+<button type="button" id="noteStop" hidden>Stop</button>
+<button type="button" id="noteAgain" hidden>Record again</button>
+<button type="button" id="noteSend" class="primary" aria-describedby="notePrivacy" hidden>Send to TV</button>
+</div>
 </dialog>
 <section><h2>What do you need?</h2>
 <div class="row request"><textarea rows="2" id="words" maxlength="600" aria-label="Family request" placeholder="Kennedy has gymnastics tomorrow at 4 PM"></textarea>

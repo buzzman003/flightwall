@@ -11,6 +11,7 @@ function clearPage() {
   session++;
   window.familyMedia?.reset?.();
   window.familyShare?.reset();
+  window.familyNotes?.reset();
   data=null;menu=undefined;current=null;
   window.showInspirationNudge?.(null);
   $('expiry').hidden=true;$('pairing').open=false;$('renewCode').value='';
@@ -344,6 +345,7 @@ async function refresh(images=false, day=menu) {
     menu=day;
     draw(s);
     window.familyShare?.draw(s,started);
+    window.familyNotes?.draw();
   } catch(e) {
     if(data && data.session.remaining*1000<=performance.now()-receivedAt)clearPage();
     tell(e.message);

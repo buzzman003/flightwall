@@ -33,6 +33,7 @@ from .card_preferences import card_enabled
 from .couple_photos import (LocalPhotoDeck, VIEW as COUPLE_PHOTOS,
                             display_ready as couple_photos_display_ready, eligible as couple_photos_eligible)
 from .family_playback import FamilyVideos
+from .note_player import NotePlayer, VIEW as FAMILY_NOTE
 from .echo_timers import EchoTimers
 from .echo_alerts import EchoAlerts
 from .echo_shopping import EchoShopping
@@ -1538,6 +1539,9 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
     analog_navigation = AnalogNavigation()
     couple_photos = LocalPhotoDeck(getattr(connection, "data_dir", None))
     movies = FamilyVideos(getattr(connection, "data_dir", None))
+    notes = NotePlayer(getattr(connection, "data_dir", None))
+    dismiss_held = False
+    dismiss_ready = None
     highlights = CameraHighlights(getattr(connection, "data_dir", None))
     echo_timers = EchoTimers(getattr(connection, "data_dir", None))
     echo_alerts = EchoAlerts(getattr(connection, "data_dir", None))
@@ -1627,11 +1631,27 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
             taxi_requested = False
             wake_requested = False
             reply = None
+            dismiss_note = None
             lost_focus = False
             for event in pygame.event.get():
                 if event.type in (pygame.WINDOWFOCUSLOST, pygame.WINDOWHIDDEN, pygame.WINDOWMINIMIZED):
                     lost_focus = True
                     held_answers.clear()  # The key-up may go to another window.
+                    dismiss_held = False
+                    dismiss_ready = None
+                if notes.key and (lost_focus or event.type == pygame.QUIT
+                                  or event.type == pygame.KEYDOWN and event.key in (
+                                      pygame.K_ESCAPE, pygame.K_g, pygame.K_s, pygame.K_h, pygame.K_F1)
+                                  or event.type == pygame.JOYBUTTONDOWN and event.button in {1, 2, 6, 8}):
+                    notes.stop()
+                if event.type in (pygame.KEYDOWN, pygame.KEYUP) and event.key == pygame.K_d:
+                    # Delete only the exact note shown on the previous frame.
+                    if (event.type == pygame.KEYDOWN and not dismiss_held and not getattr(event, "repeat", False)
+                            and not getattr(event, "mod", 0) & (pygame.KMOD_CTRL | pygame.KMOD_ALT | pygame.KMOD_GUI)
+                            and notes.key and notes.key == dismiss_ready == cursor.key and window_focused()):
+                        dismiss_note = notes.key
+                    dismiss_held = event.type == pygame.KEYDOWN
+                    continue
                 if active_call and (lost_focus or event.type == pygame.QUIT
                                     or event.type == pygame.KEYDOWN and event.key in (
                                         pygame.K_g, pygame.K_s, pygame.K_h, pygame.K_F1)
@@ -1754,6 +1774,8 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
                         except Exception:
                             error = "REFRESH NOT QUEUED / CONNECTION LOST"
             now = time.monotonic()
+            if notes.key and (cursor.key != notes.key or not window_focused()):
+                notes.stop()  # Stop before a potentially blocking status request.
             if now - last_fetch >= 2:
                 if active_call and not window_focused():
                     lost_focus = True
@@ -1801,6 +1823,8 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
                 # This is an interruption, never a new slot. Skip deck rendering,
                 # decoder activity, agenda receipts and nearby polling entirely.
                 if shared_since is None:
+                    notes.slots(now, wall_now, False)
+                    dismiss_ready = None
                     shared_since = now
                     card_transition.cancel()
                     highlights.stop()
@@ -1869,8 +1893,22 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
                 ticker_started_at += elapsed
                 shared_since = None
             static_hours = config.get("static_card_hours", 0)
+            note_allowed = share_allowed and running and not lost_focus and window_focused()
+            if note_allowed and dismiss_note and dismiss_note == notes.key == cursor.key:
+                if automatic and cursor.stopped_at is None:
+                    cursor.select(entries, cursor._automatic_index(entries, cursor.index + 1), now)
+                else:
+                    cursor.advance(entries, now)
+                notes.dismiss()
             entries = build_rotation(current_status, config, wall_now,
                                      static_cards_open=not static_hours or now - display_started_at < static_hours * 3600)
+            note_slots = notes.slots(now, wall_now, note_allowed)
+            if note_slots:
+                # Leave priority aircraft, paired scenes and the home summary together.
+                leading = {"setup", "details", "map", "operating_map", "schedule", "home", "buzz_board",
+                           "flight_scene"}
+                insert = next((i for i, slot in enumerate(entries) if slot["view"] not in leading), len(entries))
+                entries = entries[:insert] + note_slots + entries[insert:]
             photos_permitted = not (settings_open or help_open or sleeping) and private_display_ready
             zone = ZoneInfo(config.get("timezone", "UTC"))
             photo_day = wall_now.astimezone(zone).date() if photos_permitted else None
@@ -1917,9 +1955,17 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
                             cursor.hold_until = now + 45
             else:
                 highlights.stop()
+            if notes.job and cursor.key == notes.key and cursor.stopped_at is None:
+                # Decoder completion, not a slow process start, ends this turn.
+                # Keep automatic arrival priority and manual controls intact.
+                cursor.started_at = now
             entries, entry = _select_rotation_entry(entries, cursor, couple_photos, now,
                                                     automatic and not highlights.active, fallback=original_entries,
                                                     movies=movies)
+            notes.update(entry, cursor.stopped_at is not None)
+            if notes.key and notes.status in ("failed", "finished") and cursor.stopped_at is None:
+                hold = 3 if notes.status == "failed" else .8
+                cursor.started_at = min(cursor.started_at, now - entry["duration_seconds"] + hold)
             showing_movie = entry.get("family_video", False)
             show_couple_photo = entry["view"] == COUPLE_PHOTOS and not showing_movie
             camera_card_active = entry["view"] == CAMERA_HIGHLIGHTS
@@ -1962,7 +2008,7 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
             if (state["view"] == "flight_scene" and screen.gl and backend_available
                     and not (settings_open or help_open or sleeping or error or config.get("guest_mode"))):
                 state["scene_elapsed"] = max(0., now - logo_started) if animations_allowed else 0.
-            frame = render_frame(state, config)
+            frame = notes.render(state, wall_now, zone) if entry["view"] == FAMILY_NOTE else render_frame(state, config)
             if showing_movie and movies.picture is not None:
                 # Same aspect-preserving full-resolution presentation in GL and software.
                 frame.info["camera_highlight_video"] = ((14, 54, 484, 170), movies.picture)
@@ -2038,6 +2084,16 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
             if sleeping and not (settings_open or help_open):
                 frame = Image.new("RGB", frame.size)
             screen.draw(frame, config)
+            if not notes.key or dismiss_held:
+                dismiss_ready = None
+            elif dismiss_ready != notes.key:
+                # A queued key from the preceding card must not delete a note.
+                dismiss_ready = None
+                try:
+                    if not pygame.event.peek(pygame.KEYDOWN, pump=True) and not pygame.key.get_pressed()[pygame.K_d]:
+                        dismiss_ready = notes.key
+                except pygame.error:
+                    pass
             if (agenda_shown_ids and focused and backend_available and not (settings_open or help_open or sleeping or error)
                     and (last_agenda_ids != agenda_shown_ids or now - last_agenda_report >= 2)):
                 last_agenda_ids, last_agenda_report = agenda_shown_ids, now
@@ -2052,15 +2108,18 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
             animated_radar = (state.get("view") == "national_radar"
                               and card_enabled("national_radar", config)
                               and isinstance(state.get("national_radar", {}).get("animation"), dict))
-            if (showing_movie and movies.job is not None) or video is not None or ("flight_scene" in frame.info and animations_allowed
+            if notes.job and notes.rows[notes.key]["kind"] == "video":
+                clock.tick(30)
+            elif (showing_movie and movies.job is not None) or video is not None or ("flight_scene" in frame.info and animations_allowed
                                      and not getattr(screen, "scene_unavailable", False)):
                 clock.tick(30)
             elif current_names and not state["shopping_ticker_paged"]:
                 clock.tick(30 if screen.gl else 24)
             else:
                 clock.tick((30 if screen.gl else 12) if transitioning else
-                           (12 if screen.gl or animated_radar or logo_sweep else 8 if weather_motion else 4))
+                           (12 if screen.gl or animated_radar or logo_sweep or notes.job else 8 if weather_motion else 4))
     finally:
+        notes.stop()
         if active_call:
             share.dismiss()
         live_power.close()
