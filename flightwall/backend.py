@@ -207,7 +207,7 @@ class Runtime:
         with self.lock:
             if config["demo"]:
                 return copy.deepcopy(self._demo_snapshot)
-            household = self.household.status().get("flight_snapshot", {})
+            household = self.household.flight_snapshot()
             if self.household.path.exists() and household.get("last_sync") is not None:
                 selection = self._calendar_selection(config)
                 if selection != self._snapshot_selection:

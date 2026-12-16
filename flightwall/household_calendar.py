@@ -836,23 +836,17 @@ class HouseholdCalendars:
     def _family_binding(config):
         return _binding(config.get("family_calendar_profile", "chris"), config.get("family_calendar_id", ""))
 
-    def status(self, now=None):
+    def _status_inputs(self, now):
         config, now = dict(self.config_getter()), now or _now()
         with self.lock:
             state = self._read()
-        profiles = {}
-        stale_after = config.get("kids_stale_minutes", 30) * 60
-        for profile in PROFILES:
-            client = self.client_for(profile)
-            authorized = client.client_path.exists() and client.token_path.exists()
-            record = state["profiles"].get(profile, {})
-            try:
-                age = (now - _stamp(record.get("verified_at"))).total_seconds()
-                verified = authorized and not record.get("error") and -300 <= age <= stale_after
-            except (ValueError, TypeError, OverflowError):
-                verified = False
-            profiles[profile] = {"credentials_present": authorized, "authorized": bool(verified), "connected": bool(verified), "verified": bool(verified),
-                                 "verified_at": record.get("verified_at"), "error": record.get("error")}
+        return config, state, now
+
+    def flight_snapshot(self, now=None):
+        """Read the current roster without probing accounts or computing the family agenda."""
+        return self._prepare_flights(*self._status_inputs(now))
+
+    def _prepare_flights(self, config, state, now):
         matching, brief_notes, brief_warnings = [], [], []
         bindings = []
         for role, calendar_id, name in self._roles(config):
@@ -899,6 +893,24 @@ class HouseholdCalendars:
                     if key not in seen_layovers:
                         flights["layovers"].append(copy.deepcopy(layover))
                         seen_layovers.add(key)
+        return flights
+
+    def status(self, now=None):
+        config, state, now = self._status_inputs(now)
+        profiles = {}
+        stale_after = config.get("kids_stale_minutes", 30) * 60
+        for profile in PROFILES:
+            client = self.client_for(profile)
+            authorized = client.client_path.exists() and client.token_path.exists()
+            record = state["profiles"].get(profile, {})
+            try:
+                age = (now - _stamp(record.get("verified_at"))).total_seconds()
+                verified = authorized and not record.get("error") and -300 <= age <= stale_after
+            except (ValueError, TypeError, OverflowError):
+                verified = False
+            profiles[profile] = {"credentials_present": authorized, "authorized": bool(verified), "connected": bool(verified), "verified": bool(verified),
+                                 "verified_at": record.get("verified_at"), "error": record.get("error")}
+        flights = self._prepare_flights(config, state, now)
         family = state["family"]
         if family.get("binding") != self._family_binding(config):
             family = {}

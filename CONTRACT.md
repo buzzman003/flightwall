@@ -1,3 +1,12 @@
+## 0.4.95 Sleep checks
+
+Only the authenticated native display reporting sleep can request the
+compact response. Omit all cards when idle. A new share and all active
+calls take the full status path. Never paint an idle response. A failed
+wake refresh keeps the screen black and retries on the usual cadence.
+Flight-only reads use the same validated roster and current configuration
+as the full calendar view. Never reuse a cached household access decision.
+
 ## 0.4.94 Idle display
 
 Enter sleep with no active card, transition, camera player or family media.

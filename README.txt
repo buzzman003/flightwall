@@ -1,4 +1,10 @@
-FLIGHT WALL 0.4.94 — QUIETER NIGHTS
+FLIGHT WALL 0.4.95 — QUIETER NIGHTS
+
+The sleeping display checks for calls every two seconds. When nothing is
+being shared it only reads sleep and privacy settings. W and morning wake
+load fresh cards. Flight background checks skip the family agenda.
+
+0.4.94 — IDLE DISPLAY
 
 During scheduled sleep, Flight Wall clears the TV once and pauses drawing
 the cards. W still wakes the board for the night. New family calls can

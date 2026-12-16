@@ -1,3 +1,11 @@
+0.4.95 SLEEP CHECKS
+
+Use loopback and synthetic callers to verify the idle field allowlist,
+native-only access, full reads on calls and hangup. Verify that W and
+scheduled wake wait for current data after an outage. Compare roster-only
+and full status after changing time, calendar selection and stored data.
+These checks do not exercise a physical camera or microphone.
+
 0.4.94 IDLE DISPLAY
 
 Simulate a minute of uninterrupted sleep and check one clear, no deck

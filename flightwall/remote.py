@@ -502,26 +502,38 @@ class RemoteServer:
                     return
                 if path == "/api/v1/display":
                     board = self.headers.get_all("X-Flight-Wall-Board", [])
+                    idle = self.headers.get_all("X-Flight-Wall-Idle", [])
                     authorized = self._display_peer() if board else self._auth(static=True)
                     if authorized:
                         if board and board not in (["sleeping"], ["awake"]):
                             return self._reply(400, {"error": "Invalid board state"})
+                        if idle and (idle != ["1"] or board != ["sleeping"]):
+                            return self._reply(400, {"error": "Invalid idle report"})
                         callback = owner.callbacks.get("get_display_status")
                         if callback is None:
                             return self._reply(503, {"error": "Display status is not available"})
                         try:
-                            result = owner._redact(callback())
                             # Retain the last native report even before the first phone opens.
                             router = owner._family_router() if board and owner.public_url else owner._onboarding
                             headers = {}
+                            share = None
                             if router is not None:
                                 manager = router.companion.share
                                 if board:
                                     manager.observe_board(board[0])
                                 current = manager.family_state()
-                                if current["share"]:
-                                    result["quick_share"] = current["share"]
+                                share = current["share"]
                                 headers["X-Flight-Wall-Board"] = current["boardState"]
+                            if idle and not share:
+                                # A black screen needs the current sleep and privacy
+                                # switches only. A call always takes the full path.
+                                cfg = owner.config_getter()
+                                keys = ("sleep_enabled", "sleep_start", "sleep_end", "timezone", "guest_mode", "demo")
+                                return self._reply(200, {"idle_only": True,
+                                                        "config": {k: cfg[k] for k in keys}}, headers)
+                            result = owner._redact(callback())
+                            if share:
+                                result["quick_share"] = share
                             self._reply(200, result, headers)
                         except Exception:
                             self._reply(500, {"error": "Display status failed; inspect the local application"})

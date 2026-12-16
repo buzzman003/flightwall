@@ -41,7 +41,7 @@ def household_status(*, shared=False, expires=.15):
 
 
 def gui(monkeypatch, events, *, times=None, status=None, slots=SLOTS, fail_fetch=False, wall_start=NOW,
-        gl=False, data_dir=None):
+        gl=False, data_dir=None, idle_read=None):
     pygame = pytest.importorskip("pygame")
     monkeypatch.setenv("SDL_VIDEODRIVER", "dummy")
     data = deepcopy(status or status_for())
@@ -50,6 +50,7 @@ def gui(monkeypatch, events, *, times=None, status=None, slots=SLOTS, fail_fetch
 
     class Connection:
         count = 0
+        idle_status = staticmethod(idle_read) if idle_read else None
         def __init__(self):
             self.data_dir = data_dir
         def status(self):

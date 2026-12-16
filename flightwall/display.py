@@ -696,13 +696,15 @@ class BackendConnection:
         except OSError:
             return False
 
-    def request(self, path, patch=None):
+    def request(self, path, patch=None, *, idle=False):
         token = (self.data_dir / "control-token.txt").read_text().strip()
         req = urllib.request.Request(self.base + "/api/v1/" + path,
                                      data=None if patch is None else json.dumps(patch).encode(),
                                      headers={"Authorization": "Bearer " + token, "Content-Type": "application/json"})
         if path == "display" and patch is None and type(self.board_sleeping) is bool:
             req.add_header("X-Flight-Wall-Board", "sleeping" if self.board_sleeping else "awake")
+            if idle and self.board_sleeping:
+                req.add_header("X-Flight-Wall-Idle", "1")
         # Never send a local control token to a proxy or a redirect.
         class NoRedirect(urllib.request.HTTPRedirectHandler):
             def redirect_request(self, *args, **kwargs):
@@ -713,6 +715,9 @@ class BackendConnection:
 
     def status(self):
         return self.request("display")
+
+    def idle_status(self):
+        return self.request("display", idle=True)
 
     def settings(self, patch):
         return self.request("settings", patch)
@@ -1830,13 +1835,25 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
             now = time.monotonic()
             if notes.key and (cursor.key != notes.key or not window_focused()):
                 notes.stop()  # Stop before a potentially blocking status request.
-            if now - last_fetch >= 2:
+            idle_poll = (parked and not (active_call or wake_requested or wake_window or help_open or settings_open)
+                         and is_sleeping(config, datetime.now(timezone.utc)))
+            # A quiet heartbeat contains no cards. Never paint it or reuse a
+            # pre-sleep snapshot on a local or scheduled wake.
+            waking = status.get("idle_only") and not idle_poll
+            if now - last_fetch >= 2 or (waking and backend_available):
                 if active_call and not window_focused():
                     lost_focus = True
                     share.dismiss()
                 try:
-                    status, error = connection.status(), None
-                    config = dict(status["config"])
+                    check = getattr(connection, "idle_status", None) if idle_poll else None
+                    updated = (check or connection.status)()
+                    if updated.get("idle_only"):
+                        config.update(updated["config"])
+                        if not is_sleeping(config, datetime.now(timezone.utc)):
+                            updated = connection.status()
+                    if not updated.get("idle_only"):
+                        config = dict(updated["config"])
+                    status, error = updated, None
                     backend_available = True
                     if guest_hide_latch:
                         if config.get("guest_mode") is True:
@@ -1858,6 +1875,10 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
                 if wake_requested or wake_window != sleep_window:
                     wake_window = sleep_window if wake_requested else None
                 sleeping = wake_window is None
+            if not sleeping and status.get("idle_only"):
+                # A failed wake read retries at normal cadence and stays
+                # black. A clock boundary during a poll is retried next tick.
+                sleeping = True
             if sleeping:
                 if not parked:
                     # Release all media, including paused decoders, before a
