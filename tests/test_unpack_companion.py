@@ -79,3 +79,31 @@ def test_unpack_ambiguous_matches_ignored(phone, bridge, unpack):
     assert not rows["mushrooms"]["check"]
     assert not unpack("Don't add grapes to the pantry")
     assert not list(bridge.glob("shopping-complete-*.json"))
+
+
+def test_skip_full_page_then_unpack_lettuce(phone, bridge, unpack):
+    from test_family_companion import change
+    def current():
+        return phone("state").value()["pantry"]
+    initial = current()
+    skipped = ["lettuce"] + [key for key in initial["due"] if key != "lettuce"][:4]
+    untouched = phone("groceries").value()
+    request = change("pantry", checks=[], skipped=skipped, revision=initial["revision"])
+    assert phone("apply", request).value()["saved"]
+    after = current()
+    assert all(after["items"][key] == "unknown" and key not in after["due"] for key in skipped)
+    assert after["checked"] == initial["checked"]
+    assert phone("apply", request).status == 400
+    page = after["due"][:10]
+    assert phone("apply", change("pantry", checks=[[page[0], False], [page[1], True]],
+                                 skipped=page[2:], revision=after["revision"])).status == 200
+    assert not set(page).intersection(current()["due"])
+    assert phone("groceries").value() == untouched
+    text = "add lettuce to the pantry"
+    assert list(unpack(text)) == ["lettuce"]
+    assert current()["items"]["lettuce"] == "unknown"
+    assert phone("unpack", {"text": text, "save": True, "items": ["lettuce"], "checks": []}).value()["saved"]
+    assert current()["items"]["lettuce"] == "have"
+    assert phone("groceries").value() == untouched
+    assert not list(bridge.glob("shopping-complete-*.json"))
+    assert not list(bridge.glob("recipe-add-*.json"))

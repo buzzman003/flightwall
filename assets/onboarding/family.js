@@ -6,8 +6,8 @@ const newId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)),x=>x.t
 const labels = {queued:'Recipe email queued for Lisa.',accepted:'Gmail accepted Lisa’s recipe email.',
   unconfirmed:'Recipe email status unknown.',expired:'Recipe email expired.',unavailable:'Could not queue the recipe email.'};
 let data, current, requestId, pending, capture, busy=false, session=0, menu, receivedAt;
-let pantryDirty=false, checkingPantry=false, pantryPage=[], pantryFeedback='';
-const pantryAnswers=new Map();
+let pantryDirty=false, checkingPantry=false, pantryPage=[], pantryFeedback='', pantryBatch=0;
+const pantryAnswers=new Map(), weeklyAnswers=new Set();
 function clearPage() {
   session++;
   window.familyMedia?.reset?.();
@@ -25,7 +25,7 @@ function clearPage() {
   for(const id of ['route','flightDetails','ideas','meals','focus','zone','weekRows','favoriteRows','favoriteCount','planCount','favoriteStatus']) $(id).replaceChildren();
   $('favorites').open=$('planner').open=false;
   $('pantry').open=false;$('pantry').hidden=true;pantryDirty=checkingPantry=false;
-  pantryAnswers.clear();pantryPage=[];pantryFeedback='';
+  pantryAnswers.clear();weeklyAnswers.clear();pantryPage=[];pantryFeedback='';pantryBatch=0;
   for(const id of ['menuDate','pantryCount','pantryItems']) $(id).replaceChildren();
   $('heading').textContent=$('sub').textContent=$('preview').textContent='';
   $('words').value='';
@@ -466,7 +466,9 @@ function draw(next) {
   }
   $('favoriteStatus').textContent='';
   $('menuDate').textContent=menuDate(next.menuDate);
-  if(next.pantry && next.pantry.week!==previous?.pantry?.week && !checkingPantry)pantryPage=[];
+  if(next.pantry && next.pantry.week!==previous?.pantry?.week && !checkingPantry) {
+    pantryPage=[];pantryBatch=0;pantryFeedback='';
+  }
   drawPantry();
   drawIdeas();
   $('focus').textContent=next.photos ? (next.photos.mode==='only'?'Album only':'Extra album time')+' until '+at(next.photos.until):'Usual rotation';
@@ -702,12 +704,12 @@ function drawPantry() {
   else root.append(node('p','Check a few staples to find matches among the day’s mains and saved favorites.'));
   const inventory=node('details',''), editList=node('div','');
   inventory.id='estimates';inventory.open=!!$('estimates')?.open;
-  const labels={have:'Have',need:'Don’t have',skip:'Likely',list:'On list · check',removed:'Off list · bought?',used:'Used · check',recheck:'Check again'};
+  const labels={have:'Have',need:'Don’t have',unknown:'Unknown',skip:'Likely',list:'On list · check',removed:'Off list · bought?',used:'Used · check',recheck:'Check again'};
   inventory.append(node('summary','Review all estimates ('+stock.length+')'),editList);
   if(stock.length)root.append(inventory);
   const heading=node('h4','Weekly check · '+pantry.checked+(left?' of 10':' checked'));
   heading.id='weeklyCheck';
-  const hint=node('p','Choose Have or Don’t have, then save. Neither choice adds anything to your shopping list.');
+  const hint=node('p','Next or Save checks marks unanswered foods on this page Unknown. They return at the end after two days. Your shopping list stays unchanged.');
   hint.className='hint';
   const list=node('div',''), note=node('p',pantryFeedback), bar=node('div',''), pager=node('div','');
   note.id='pantryNotice';note.setAttribute('role','status');bar.className='pantryActions';
@@ -716,41 +718,63 @@ function drawPantry() {
     pantryFeedback=text;
     note.textContent=text;
   }
-  const save=control('Save checks',async()=>{
-    if(!pantryAnswers.size || !data || !host.contains(save))return;
+  const save=control('Save checks',()=>submitPage(0),'primary');
+  const inventoryOnly=()=>pantryAnswers.size>0 && !weeklyAnswers.size;
+  async function submitPage(next) {
+    if(!data || !host.contains(save))return;
     if(busy)return report('Flight Wall is refreshing. Try Save checks again in a moment.');
+    // Saving edits from Review all estimates alone leaves the weekly page untouched.
+    const advance=!inventoryOnly();
+    if(!advance && next)return report('Save your estimate edits first. This page will stay here.');
+    const skipped=advance?pantryPage.filter(name=>!pantryAnswers.has(name)):[];
+    if(!skipped.length && !pantryAnswers.size) {
+      if(!next)return;
+      pantryBatch=next;
+      report('');drawPantry();
+      $('weeklyCheck').scrollIntoView({block:'start'});
+      return;
+    }
     busy=true;
     const checked=[...pantryAnswers], paired=session;
+    let saved=false;
     for(const el of host.querySelectorAll('button'))el.disabled=true;
     report('Saving…');
     try {
-      const result=await listRequest('apply',{action:'pantry',revision:pantry.revision,checks:checked,id:newId(),confirm:true});
+      const result=await listRequest('apply',{action:'pantry',revision:pantry.revision,checks:checked,skipped,id:newId(),confirm:true});
       if(session!==paired)return;
       if(!result.saved)throw Error('Flight Wall did not confirm the update.');
-      pantryAnswers.clear();checkingPantry=false;
-      pantryPage=pantryPage.filter(name=>!checked.some(([key])=>key===name));
-      report(checked.length+' '+(checked.length===1?'check':'checks')+' saved. Shopping list unchanged.');
+      saved=true;
+      pantryAnswers.clear();weeklyAnswers.clear();checkingPantry=false;
+      if(advance) {
+        pantryPage=[];
+        pantryBatch=next || pantryBatch || 5;
+      }
+      report([checked.length?checked.length+' '+(checked.length===1?'check':'checks')+' saved.':'',
+        skipped.length?skipped.length+' marked Unknown.':''].filter(Boolean).join(' '));
     } catch(e) {
-      if(session===paired)report(e.message+' Your choices are kept. Review and save again.');
+      if(session===paired)report(e.message+' Review this page before trying again.');
     } finally {busy=false;}
     if(session!==paired || !data)return;
     const updated=await refresh();
+    if(saved && advance && updated && session===paired && $('pantry').open)
+      $('weeklyCheck')?.scrollIntoView({block:'start'});
     if(!updated && session===paired && data && host.contains(save)) {
       $('retryPantry').hidden=false;
-      if(checkingPantry)for(const el of host.querySelectorAll('button'))el.disabled=false;
+      if(!saved)for(const el of host.querySelectorAll('button'))el.disabled=false;
       else {
         // Do not let a confirmed write be repeated against the old revision.
         for(const el of host.querySelectorAll('[aria-pressed=true]'))el.setAttribute('aria-pressed','false');
-        updateControls();
+        save.disabled=true;
         note.textContent=pantryFeedback+' Refresh for the latest estimates.';
       }
     }
-  },'primary');
+  }
   function updateControls() {
     const count=pantryAnswers.size;
     checkingPantry=count>0;
-    save.disabled=!count;
-    save.textContent=count?'Save checks ('+count+')':'Save checks';
+    save.hidden=!count && !pantryPage.length;
+    save.textContent=inventoryOnly()?'Save estimate edits ('+count+')':
+      count?'Save checks ('+count+')':'Save checks · Skip page';
   }
   function checkRow(name,parent) {
     const row=node('div',''),label=node('span',name);
@@ -762,6 +786,8 @@ function drawPantry() {
         if(pantryAnswers.get(name)===present)pantryAnswers.delete(name);
         else if(pantryAnswers.has(name)||pantryAnswers.size<10)pantryAnswers.set(name,present);
         else return report('Save these ten checks before adding more.');
+        if(parent===list && pantryAnswers.has(name))weeklyAnswers.add(name);
+        else weeklyAnswers.delete(name);
         report('');
         for(const [key,btn] of controls.get(name))btn.setAttribute('aria-pressed',String(pantryAnswers.get(name)===key));
         updateControls();
@@ -777,27 +803,12 @@ function drawPantry() {
   for(const [name] of stock)checkRow(name,editList);
   // Keep pending rows visible if another phone verified them between refreshes.
   pantryPage=pantryPage.filter(name=>pantry.due.includes(name)||pantryAnswers.has(name));
-  if(!pantryPage.length)pantryPage=pantry.due.slice(0,left);
-  for(const name of pantryAnswers.keys())if(!pantryPage.includes(name)&&!controls.has(name))pantryPage.push(name);
+  if(!pantryPage.length)pantryPage=pantry.due.slice(0,pantryBatch||left);
+  for(const name of pantryAnswers.keys())if(!pantryPage.includes(name)&&!controls.has(name))checkRow(name,editList);
   for(const name of pantryPage)checkRow(name,list);
-  if(!pantryPage.length)list.append(node('p',pantry.due.length?'Weekly goal reached. Check a few more if you like.':'All caught up this week.'));
-  const offset=pantry.due.indexOf(pantryPage.at(-1))+1;
-  const remaining=pantry.due.slice(offset);
-  if(remaining.length)for(const n of [5,10]) {
-    pager.append(control('Next '+n,()=>{
-      if(checkingPantry)return report('Save your checks first or tap a choice again to undo it.');
-      pantryPage=remaining.slice(0,n);
-      report('');
-      drawPantry();
-      $('weeklyCheck').scrollIntoView({block:'start'});
-    }));
-  }
-  if(offset>pantryPage.length) pager.append(control('Start over',()=>{
-    if(checkingPantry)return report('Save your checks first or tap a choice again to undo it.');
-    pantryPage=pantry.due.slice(0,10);
-    report('');drawPantry();
-    $('weeklyCheck').scrollIntoView({block:'start'});
-  }));
+  if(!pantryPage.length)list.append(node('p',pantry.due.length?'Weekly goal reached. Check a few more if you like.':'No more items to check right now.'));
+  if(pantry.due.some(name=>!pantryPage.includes(name)))for(const n of [5,10])
+    pager.append(control('Next '+n,()=>submitPage(n)));
   updateControls();
   bar.append(note,save);
   root.append(heading,hint,list,pager,bar);
@@ -1102,7 +1113,7 @@ const unpack=(()=>{
         response.queued?response.queued+' sent to Alexa.':'',response.local?response.local+' checked off on Flight Wall.':'',
         response.missed?response.missed+' list matches changed. Check the list.':''].filter(Boolean).join(' ');
       // Explicit purchases supersede conflicting draft answers for those foods only.
-      for(const name of items)pantryAnswers.delete(name);
+      for(const name of items){pantryAnswers.delete(name);weeklyAnswers.delete(name);}
       checkingPantry=pantryAnswers.size>0;
       pantryFeedback='';
       reset();words.value='';tell(summary);

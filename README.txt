@@ -1,3 +1,11 @@
+FLIGHT WALL 0.4.91 — PANTRY CHECKS
+
+Next 5, Next 10 and Save checks record your answers and mark any unanswered
+food on that page Unknown. Those questions return at the bottom after two
+local calendar days. Just opening or closing the pantry changes nothing.
+Use Review all estimates to correct a food sooner. For purchases tap the
+Companion mic and say “Add lettuce to the pantry.” Confirm the review.
+
 FLIGHT WALL 0.4.90 — UNPACK GROCERIES
 
 On your paired phone or tablet, tap Unpack groceries and type or dictate

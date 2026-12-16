@@ -80,7 +80,7 @@ _DRY = {"salt", "pepper", "black pepper", "cumin", "paprika", "smoked paprika", 
         "garlic powder", "onion powder", "italian seasoning", "rice", "oats", "cornstarch",
         "red pepper flakes", "olive oil", "vegetable oil", "cider vinegar", "white vinegar",
         "soy sauce", "vanilla extract", "sesame oil", "honey", "dried oregano", "cayenne"}
-_SOURCES = {"have", "need", "skip", "list", "removed", "used"}
+_SOURCES = {"have", "need", "skip", "list", "removed", "used", "unknown"}
 _IDEAS = {
     "steak": "Slice extra steak for fajita quesadillas with peppers and cheese.",
     "beef": "Try the extra beef in rice bowls with cucumber and a splash of soy sauce.",
@@ -125,6 +125,8 @@ def _names(line):
 # can ever pass from a recipe or Alexa into the pantry.
 _FREQUENCY = Counter(k for meal in (*_MAINS, *DESSERTS) for line in meal.ingredients for k in _names(line))
 _FOODS = frozenset(_FREQUENCY) | _STAPLES | set(_ALIASES.values())
+_OLD_ICE_CREAM = "quart vanilla ice cream"
+_STORED_FOODS = _FOODS | {_OLD_ICE_CREAM}
 
 
 def foods(lines, *, shopping=False):
@@ -192,7 +194,7 @@ class Pantry:
                 book.setdefault("receipts", [])
             if (not isinstance(book, dict) or book.keys() != _empty().keys() or book["schema"] != 1
                     or type(book["revision"]) is not int or book["revision"] < 0
-                    or any(not isinstance(book[k], list) or not set(book[k]) <= _FOODS
+                    or any(not isinstance(book[k], list) or not set(book[k]) <= _STORED_FOODS
                            for k in ("listed", "local"))
                     or not isinstance(book["receipts"], list) or len(book["receipts"]) > _MAX_RECEIPTS
                     or any(not re.fullmatch("[a-f0-9]{32}", key) for key in book["receipts"])
@@ -200,10 +202,10 @@ class Pantry:
                     or not isinstance(book["made"], dict) or len(book["made"]) > 128):
                 raise ValueError
             for name, (source, stamp) in book["items"].items():
-                if name not in _FOODS or source not in _SOURCES or str(date.fromisoformat(stamp)) != stamp:
+                if name not in _STORED_FOODS or source not in _SOURCES or str(date.fromisoformat(stamp)) != stamp:
                     raise ValueError
             for name, stamp in book["verified"].items():
-                if name not in _FOODS or str(date.fromisoformat(stamp)) != stamp:
+                if name not in _STORED_FOODS or str(date.fromisoformat(stamp)) != stamp:
                     raise ValueError
             for key, stamp in book["made"].items():
                 if not re.fullmatch(r"[a-f0-9]{24,64}", key) or str(date.fromisoformat(stamp)) != stamp:
@@ -212,6 +214,18 @@ class Pantry:
                 kind, stamp = book["leftovers"]
                 if kind not in _IDEAS or str(date.fromisoformat(stamp)) != stamp:
                     raise ValueError
+            # Older builds counted "quart" as part of the ingredient. Migrate
+            # only validated data, and leave browsing strictly read-only.
+            new = "vanilla ice cream"
+            for field in ("listed", "local"):
+                if _OLD_ICE_CREAM in book[field]:
+                    book[field] = sorted((set(book[field]) - {_OLD_ICE_CREAM}) | {new})
+            old = book["items"].pop(_OLD_ICE_CREAM, None)
+            if old and (new not in book["items"] or old[1] > book["items"][new][1]):
+                book["items"][new] = old
+            stamp = book["verified"].pop(_OLD_ICE_CREAM, None)
+            if stamp:
+                book["verified"][new] = max(stamp, book["verified"].get(new, ""))
             return book
         except (TypeError, KeyError, RecursionError) as exc:
             raise ValueError from exc
@@ -286,7 +300,7 @@ class Pantry:
             for name in skip - need - _listed(book):
                 if result.get("gathered"):
                     items[name] = ["have", str(today)]
-                elif items.get(name, [None])[0] not in ("need", "list") and name not in available:
+                elif items.get(name, [None])[0] not in ("need", "list", "unknown") and name not in available:
                     items[name] = ["skip", str(today)]
             for name in need:
                 items[name] = ["list", str(today)]
@@ -305,11 +319,14 @@ class Pantry:
                     book["items"][name] = value
                 self._save(book)
 
-    def verify(self, checks, revision, today):
-        if (not isinstance(checks, list) or not 1 <= len(checks) <= 10
+    def verify(self, checks, revision, today, *, skipped=()):
+        if (not isinstance(checks, list) or len(checks) > 10
+                or not isinstance(skipped, (list, tuple)) or len(skipped) > 10
+                or not (checks or skipped)
+                or any(not isinstance(name, str) or name not in _FOODS for name in skipped)
                 or any(not isinstance(pair, list) or len(pair) != 2 or not isinstance(pair[0], str) or pair[0] not in _FOODS
                        or type(pair[1]) is not bool for pair in checks)
-                or len(set(pair[0] for pair in checks)) != len(checks)):
+                or len(set(skipped) | {pair[0] for pair in checks}) != len(skipped) + len(checks)):
             raise ValueError
         with _LOCK:
             book = self._load()
@@ -318,6 +335,9 @@ class Pantry:
             for name, present in checks:
                 book["items"][name] = ["have" if present else "need", str(today)]
                 book["verified"][name] = str(today)
+            for name in skipped:
+                book["items"][name] = ["unknown", str(today)]
+                book["verified"].pop(name, None)
             self._save(book)
 
     def made(self, key, lines, today, leftovers):
@@ -384,7 +404,11 @@ class Pantry:
                 matches.append({"key": key, "hits": len(matched), "total": total,
                                 "check": sorted(names - for_meal), "unknown": unmapped})
         matches.sort(key=lambda m: (-m["hits"]/m["total"], -m["hits"]))
-        due = sorted(_FOODS - seen, key=lambda k: (
+        # A weekly rollover must not shorten the two local-calendar-day delay.
+        skipped = {name: stamp for name, (source, stamp) in items.items() if source == "unknown"}
+        deferred = {name for name, stamp in skipped.items() if (today - date.fromisoformat(stamp)).days < 2}
+        due = sorted(_FOODS - seen - deferred, key=lambda k: (
+            k in skipped, skipped.get(k, ""),
             0 if items.get(k, [None])[0] in {"removed", "used"} else 1,
             k in available, -demand[k], -_FREQUENCY[k], k))
         reminder = book["leftovers"]

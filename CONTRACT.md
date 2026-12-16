@@ -1,3 +1,11 @@
+## 0.4.91 Unanswered inventory questions
+
+The shared pantry accepts answer pairs and an optional, disjoint set of
+skipped food names under the same revision check. Unknown removes an old
+estimate, never implies purchase or shortage, and defers review for two
+local dates. Explicit pantry updates can supersede that delay. Keep recipe
+ingredient skips and unanswered pantry questions separate.
+
 ## 0.4.90 Unpacking
 
 The paired family browser may submit up to ten foods for review. Never

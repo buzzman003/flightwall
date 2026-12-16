@@ -325,9 +325,10 @@ class Companion:
             # Inventory is shared across menus, including after today's dinner closes.
             if self.parent.config_getter().get("dinner_options_enabled") is not True:
                 raise SetupError("Enable dinner ideas to save your pantry checks.")
-            if action == "pantry" and set(fields) == {"checks", "revision"}:
+            if action == "pantry" and set(fields) in ({"checks", "revision"}, {"checks", "revision", "skipped"}):
                 try:
-                    self.pantry.verify(fields["checks"], fields["revision"], now.date())
+                    self.pantry.verify(fields["checks"], fields["revision"], now.date(),
+                                       skipped=fields.get("skipped", ()))
                 except ValueError as exc:
                     if str(exc) == "Pantry changed":
                         raise SetupError("The shared pantry changed. Review your answers and save again.") from exc

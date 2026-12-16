@@ -1,3 +1,12 @@
+0.4.91 WEEKLY PANTRY AND DICTATION
+
+Check mixed answers, an unanswered page, shared revision conflicts, a
+Sunday skip returning at the end on Tuesday and manual estimate edits.
+Confirm the exact transcript “add lettuce to the pantry” opens a grocery
+review without invoking the general command handler. Saving requires a tap.
+The earlier live transcription test used a short synthetic phrase. No
+household recording, real item completion or live email was needed.
+
 0.4.90 UNPACKING GROCERIES
 
 Use a paired browser and simulate short dictation, including Greek yogurt,

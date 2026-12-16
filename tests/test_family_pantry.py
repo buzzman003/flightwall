@@ -224,6 +224,74 @@ def test_mark_made_once_and_only_offer_leftovers_with_confirmation(tmp_path):
     assert store.summary(DAY, [])["idea"] is None
 
 
+def test_skipped_question_is_unknown_even_after_prior_have(tmp_path):
+    store = Pantry(tmp_path)
+    store.verify([["milk", True]], 0, DAY)
+    store.verify([["eggs", True], ["sugar", False]], 1, DAY, skipped=["milk"])
+    state = Pantry(tmp_path).summary(DAY, [])
+    assert state["items"] == {"milk": "unknown", "eggs": "have", "sugar": "need"}
+    assert state["checked"] == 2 and "milk" not in state["due"]
+    assert not store.line_estimates(["milk"], DAY)[0]
+    store.shopping(["milk"], {"items": [None]}, DAY, reviewed=True)
+    assert store.on_hand(DAY) == ("eggs",)
+    with pytest.raises(ValueError, match="Pantry changed"):
+        store.verify([], 1, DAY, skipped=["garlic"])
+    later = DAY + timedelta(days=2)
+    assert store.summary(later, [])["due"][-1] == "milk"
+    store.verify([["milk", True]], state["revision"], later)
+    assert store.on_hand(later) == ("eggs", "milk")
+
+
+def test_skip_whole_page_returns_last_two_dates_later_across_week_boundary(tmp_path):
+    store = Pantry(tmp_path)
+    sunday = DAY - timedelta(days=1)
+    page = store.summary(sunday, [])["due"][:10]
+    store.verify([], 0, sunday, skipped=page)
+    for day in (sunday, DAY):
+        state = Pantry(tmp_path).summary(day, [])
+        assert state["checked"] == 0 and not set(page).intersection(state["due"])
+        assert state["items"] == dict.fromkeys(page, "unknown")
+        assert not store.on_hand(day)
+    assert set(store.summary(DAY + timedelta(days=1), [])["due"][-10:]) == set(page)
+
+
+def test_skip_never_checks_off_or_adds_to_shopping_list(tmp_path):
+    store = Pantry(tmp_path)
+    store.observe(["milk"], DAY)
+    store.verify([], 1, DAY, skipped=["milk", "eggs"])
+    assert store.summary(DAY, [])["items"] == {"milk": "list", "eggs": "unknown"}
+    store.observe([], DAY)
+    assert store.summary(DAY, [])["items"] == {"milk": "unknown", "eggs": "unknown"}
+    assert not store.on_hand(DAY)
+    assert list(tmp_path.iterdir()) == [store.path]
+
+
+@pytest.mark.parametrize("skipped", [None, "milk", ["eggs", "eggs"], ["garlic"],
+                                      ["unknown food"], [{}], ["milk"] * 11])
+def test_bad_skips_cannot_partially_commit(tmp_path, skipped):
+    store = Pantry(tmp_path)
+    with pytest.raises(ValueError):
+        store.verify([["garlic", True]], 0, DAY, skipped=skipped)
+    assert not store.path.exists()
+
+
+def test_legacy_ice_cream_spelling_migrates_only_on_next_write(tmp_path):
+    store = Pantry(tmp_path)
+    old, new = "quart vanilla ice cream", "vanilla ice cream"
+    store.verify([[new, True], ["garlic", True]], 0, DAY)
+    legacy = json.loads(store.path.read_text().replace(new, old))
+    legacy["local"] = legacy["listed"] = [old]
+    store.path.write_text(json.dumps(legacy))
+    assert store.summary(DAY, [])["items"] == {new: "list", "garlic": "have"}
+    assert store.summary(DAY, [])["checked"] == 2
+    assert old in store.path.read_text()
+    store.observe([], DAY, local=True)
+    assert store.on_hand(DAY) == ("garlic",)
+    store.observe([], DAY)
+    assert store.on_hand(DAY) == ("garlic", new)
+    assert old not in store.path.read_text()
+
+
 @pytest.mark.parametrize("checks", [[], [["garlic", 1]], [["milk", False], ["milk", True]],
                                     [["not a food", True]], ["milk"], [["rice", True]] * 11])
 def test_unknown_names_and_invalid_or_stale_checks_cannot_write(phone, checks):
