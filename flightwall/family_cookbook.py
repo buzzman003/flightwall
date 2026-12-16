@@ -191,12 +191,27 @@ _REUSE = (
 _BY_TITLE = {meal.title: meal for meal in _MAINS}
 
 
-def leftover_recipe(day, kind, shown):
-    """Prefer a reported ingredient, otherwise rotate conditional suggestions."""
+def leftover_recipe(day, kind, shown, on_hand=()):
+    """Prefer declared leftovers, then pantry matches, with rotating ties."""
     start = day.toordinal() % len(_REUSE)
     choices = _REUSE[start:] + _REUSE[:start]
     choices = [row for row in choices if row[1].casefold() not in shown]
-    _, title, food, slot, amount = next((row for row in choices if row[0] == kind), choices[0])
+    choices = [row for row in choices if row[0] == kind] or choices
+    if on_hand and len(choices) > 1:
+        from .family_pantry import foods
+
+        def score(row):
+            # A purchase of the main ingredient says nothing about leftovers.
+            # One common staple alone should not override the daily rotation.
+            ingredients = _BY_TITLE[row[1]].ingredients
+            support = foods(line for i, line in enumerate(ingredients) if i != row[3])
+            hits = len(support.intersection(on_hand))
+            return (hits / len(support), hits) if hits >= 2 else (0, 0)
+
+        chosen = max(choices, key=score)
+    else:
+        chosen = choices[0]
+    _, title, food, slot, amount = chosen
     meal = _BY_TITLE[title]
     ingredients, steps = list(meal.ingredients), list(meal.steps)
     ingredients[slot] = amount

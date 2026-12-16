@@ -44,6 +44,38 @@ def test_only_recent_confirmed_leftovers_guide_the_option(tmp_path):
     assert pantry.leftover_kind(DAY - timedelta(days=1), DAY) is None
 
 
+def test_pantry_prefers_supporting_ingredients_without_inventing_leftovers():
+    base = leftover_recipe(DAY, None, set())
+    assert leftover_recipe(DAY, None, set(), ("salmon", "shrimp", "steak", "rice")) == base
+    pantry = ("brie", "country bread", "apples")
+    pick = leftover_recipe(DAY, None, set(), pantry)
+    assert pick["title"] == "Turkey apple and brie panini"
+    assert pick["sides"].startswith("If you have roast turkey")
+    assert leftover_recipe(DAY, None, {pick["title"].casefold()}, pantry)["title"] != pick["title"]
+    assert "shrimp" in leftover_recipe(DAY, "shrimp", set(), pantry)["title"].lower()
+    assert leftover_recipe(DAY, "chicken", set(), ("parmesan", "basil pesto"))["title"] == (
+        "Pesto chicken tortellini")
+
+
+def test_purchase_based_pick_survives_review_and_changes_for_declared_leftovers(setup):
+    feed, _, calls, _ = setup
+    day = NOW.date()
+    pantry = Pantry(feed.data_dir)
+    pantry.observe([], day, purchases=[{"name": "brie", "id": "1" * 32},
+                                       {"name": "apples", "id": "2" * 32}])
+    pick = feed._extras(day, day, [])[-1]
+    assert pick["title"] == "Turkey apple and brie panini"
+    assert pantry.leftover_kind(day, day) is None
+    assert feed._extras(day, day + timedelta(days=3), [])[-1]["title"] == (
+        leftover_recipe(day + timedelta(days=3), None, set())["title"])
+    pantry.observe(["brie", "apples"], day)
+    assert feed._extras(day, day, [])[-1] == pick
+    pantry.made("a" * 24, ["shrimp"], day, True)
+    updated = feed._extras(day, day, [])[-1]
+    assert "shrimp" in updated["title"].lower() and updated["generation"] != pick["generation"]
+    assert not calls.called
+
+
 def test_extra_menu_binding_changes_without_charging_or_accepting_old_voice_picks(setup):
     feed, config, calls, _ = setup
     config["guest_mode"] = False

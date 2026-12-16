@@ -86,3 +86,58 @@ def test_send_to_tv_includes_only_requested_groceries_with_full_recipe(phone, br
     assert "Publix" in shopping and "Shopping for this recipe" in shopping
     assert ingredients[1] in shopping and ingredients[0] not in shopping
     assert "Directions" in full and all(line in full for line in ingredients)
+
+
+def test_alexa_checkoff_updates_pantry_and_count_then_readd_takes_precedence(phone, bridge):
+    runtime = phone.runtime
+    runtime._sample_alexa_pantry()
+    state = phone("state").value()
+    assert state["alexaShoppingCount"] == 2 and state["pantry"]["items"]["milk"] == "list"
+    publish(bridge, ["eggs"], ["b" * 64])
+    before = json.loads((bridge / "echo-shopping.json").read_text())
+    file = bridge / "shopping-purchases.json"
+    receipt = {"id": "3" * 32, "name": "milk"}
+    private_json(file, {"schema": 1, "sampled_at": before["sampled_at"], "items": [receipt]})
+    runtime._sample_alexa_pantry()
+    state = phone("state").value()
+    assert state["alexaShoppingCount"] == 1 and state["pantry"]["items"]["milk"] == "have"
+    rev = state["pantry"]["revision"]
+    runtime._sample_alexa_pantry()
+    assert phone("state").value()["pantry"]["revision"] == rev
+    publish(bridge, ["milk", "eggs"], ["c" * 64, "b" * 64])
+    runtime._sample_alexa_pantry()
+    assert phone("state").value()["pantry"]["items"]["milk"] == "list"
+    publish(bridge, [], [])
+    runtime._sample_alexa_pantry()
+    state = phone("state").value()
+    assert state["alexaShoppingCount"] == 0 and state["pantry"]["items"]["milk"] == "removed"
+    assert not list(bridge.glob("recipe-add-*.json"))
+
+
+def test_local_checkoff_but_not_remove_records_purchase(phone, bridge):
+    phone.runtime._shopping_edit("add", {"item": "rice"})
+    phone.runtime._shopping_edit("add", {"item": "salt"})
+    rows = [row for group in phone("groceries").value()["sections"] for row in group["items"]]
+    rice = next(row for row in rows if row["name"] == "rice")
+    assert phone("groceries", {"store": "walmart", "check": rice["id"]}).status == 200
+    phone.runtime._shopping_edit("remove", {"item": "salt"})
+    items = phone("state").value()["pantry"]["items"]
+    assert items["rice"] == "have" and items["salt"] == "removed"
+
+
+@pytest.mark.parametrize("case", ["opted-out", "stale", "partial", "wrong-id", "extra-field"])
+def test_bad_purchase_evidence_never_creates_inventory(phone, bridge, case):
+    publish(bridge, [], [], complete=case != "partial")
+    stamp = json.loads((bridge / "echo-shopping.json").read_text())["sampled_at"]
+    receipt = {"id": "c" * 32, "name": "eggs"}
+    if case == "opted-out":
+        (bridge / "shopping-complete-enabled").unlink()
+    if case == "wrong-id":
+        receipt["id"] = "bad"
+    if case == "extra-field":
+        receipt["raw"] = "unsupported"
+    if case == "stale":
+        stamp = "2020-01-01T10:00:00Z"
+    private_json(bridge / "shopping-purchases.json", {"schema": 1, "sampled_at": stamp, "items": [receipt]})
+    phone.runtime._sample_alexa_pantry()
+    assert "eggs" not in phone("state").value()["pantry"]["items"]

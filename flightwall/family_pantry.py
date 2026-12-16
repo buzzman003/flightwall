@@ -13,6 +13,8 @@ from .echo_timers import _private
 from .family_cookbook import DESSERTS, _MAINS
 
 _LOCK = threading.RLock()
+# Bounded opaque IDs only, irrespective of where the purchase was made.
+_MAX_RECEIPTS = 512
 # Conservative full-name matching. Never turn "garlic powder" into garlic,
 # "coconut milk" into milk, or "peanut butter" into butter.
 _ALIASES = {
@@ -28,6 +30,9 @@ _ALIASES = {
     "apple cider vinegar": "cider vinegar", "chili flakes": "red pepper flakes",
     "crushed red pepper": "red pepper flakes", "bacon strips": "bacon",
     "green onions": "scallions", "half-and-half": "half and half",
+    "half & half": "half and half", "half n half": "half and half",
+    "half-and-half cream": "half and half", "half and half cream": "half and half",
+    "popcorn": "plain popped popcorn", "popped popcorn": "plain popped popcorn",
     "basil leaves": "basil", "english cucumbers": "cucumbers",
     "english cucumber": "cucumbers", "jalapeno": "jalapenos",
     "tomato": "tomatoes", "potato": "potatoes", "cherry tomato": "cherry tomatoes",
@@ -36,7 +41,13 @@ _ALIASES = {
     "onion": "onions", "carrot": "carrots", "cucumber": "cucumbers",
     "baby spinach": "spinach", "slider roll": "slider rolls", "tortilla": "tortillas",
     "milk 2%": "milk", "whole milk": "milk", "salted butter": "butter",
-    "lean ground beef": "ground beef", "pound ground beef": "ground beef",
+    "lean ground beef": "ground beef", "extra lean ground beef": "ground beef",
+    "extra-lean ground beef": "ground beef", "pound ground beef": "ground beef",
+    "ground chuck": "ground beef", "ground hamburger meat": "ground beef",
+    "hamburger meat": "ground beef",
+    "boneless chicken breasts": "chicken breast", "skinless chicken breasts": "chicken breast",
+    "green bean": "green beans", "yellow onions": "onions", "yellow onion": "onions",
+    "strawberry": "strawberries", "blueberry": "blueberries", "sweet potato": "sweet potatoes",
     "lemon cut into wedges": "lemons", "lime cut into wedges": "limes",
     "limes cut into wedges": "limes", "limes in wedges": "limes", "cracked black pepper": "black pepper",
     "boneless skinless chicken breasts": "chicken breast", "chicken breast halves": "chicken breast",
@@ -46,7 +57,8 @@ _ALIASES = {
 }
 # Order matters. Remove quantities, packaging and preparation, not varieties.
 _QUANTITY = re.compile(r"^(?:[\d./⁄ -]+|(?:ounces?|oz|pounds?|lbs?|tbsp|tsp|teaspoons?|tablespoons?|"
-                       r"cups?|pints?|gallons?|packages?|bags?|boxes|blocks?|jars?|cans?|sheets?|slices?)\b\.?\s*)+")
+                       r"cups?|pints?|quarts?|gallons?|packages?|bags?|boxes|blocks?|jars?|cans?|"
+                       r"cartons?|dozen|sheets?|slices?)\b\.?\s*)+")
 _PREP = re.compile(r"^(?:(?:cold|chilled|hot|warm|thinly|finely|roughly|freshly|toasted|beaten|"
                    r"firm|halved|cubed|diced|sliced|grated|torn|drained|trimmed|crushed|chopped|"
                    r"thawed|shredded|cooked|peeled|crumbled|softened|large|medium|small|fresh)\s+)+")
@@ -77,7 +89,14 @@ _IDEAS = {
 def _plain(line):
     s = unicodedata.normalize("NFKD", line.casefold()).replace("\u0303", "")
     s = re.sub(r"\([^)]*\)", " ", s.split(",")[0].removeprefix("optional:"))
-    s = _PREP.sub("", _QUANTITY.sub("", " ".join(s.split())))
+    s = " ".join(s.split())
+    s = re.sub(r"(?:1[/⁄]2|half)\s*(?:&|and)\s*(?:1[/⁄]2|half)\b", "half and half", s)
+    s = re.sub(r"\b(?:1|2)%\s*milk\b", "milk", s)
+    s = re.sub(r"\b\d{2}%\s*(?=lean ground beef\b)", "", s)
+    s, had_quantity = _QUANTITY.subn("", s)
+    if had_quantity:
+        s = s.removeprefix("of ")
+    s = _PREP.sub("", s)
     return _ALIASES.get(s, s)
 
 
@@ -143,7 +162,7 @@ def _suggestion(names):
 
 def _empty():
     return {"schema": 1, "items": {}, "listed": [], "local": [], "verified": {}, "revision": 0,
-            "made": {}, "leftovers": None}
+            "made": {}, "leftovers": None, "receipts": []}
 
 
 class Pantry:
@@ -162,10 +181,13 @@ class Pantry:
             book = json.loads(self.path.read_bytes())
             if isinstance(book, dict):
                 book.setdefault("local", [])
+                book.setdefault("receipts", [])
             if (not isinstance(book, dict) or book.keys() != _empty().keys() or book["schema"] != 1
                     or type(book["revision"]) is not int or book["revision"] < 0
                     or any(not isinstance(book[k], list) or not set(book[k]) <= _FOODS
                            for k in ("listed", "local"))
+                    or not isinstance(book["receipts"], list) or len(book["receipts"]) > _MAX_RECEIPTS
+                    or any(not re.fullmatch("[a-f0-9]{32}", key) for key in book["receipts"])
                     or not isinstance(book["items"], dict) or not isinstance(book["verified"], dict)
                     or not isinstance(book["made"], dict) or len(book["made"]) > 128):
                 raise ValueError
@@ -199,16 +221,35 @@ class Pantry:
         available = set(self.on_hand(today))
         return [bool(terms) and terms <= available for terms in (foods([s]) for s in lines)]
 
-    def observe(self, lines, today, *, local=False):
-        """Learn only changes from each complete unchecked shopping snapshot."""
+    def observe(self, lines, today, *, local=False, purchases=()):
+        """Observe a complete list and its confirmed checkoffs in one write.
+
+        The caller validates the source and freshness of matching snapshots.
+        A missing item alone is never a purchase. Replaying a receipt cannot
+        refresh a stale estimate or undo a later use or manual correction.
+        """
         if lines is None:
             return
         source = "local" if local else "listed"
         names = foods(lines, shopping=True)
         with _LOCK:
             book = self._load()
-            if names == set(book[source]):
+            seen = set(book["receipts"])
+            bought = set()
+            for row in purchases:
+                if not isinstance(row, dict):
+                    continue
+                key = row.get("id")
+                if not isinstance(key, str) or not re.fullmatch("[a-f0-9]{32}", key) or key in seen:
+                    continue
+                recognized = foods([row.get("name")], shopping=True)
+                if recognized:
+                    seen.add(key)
+                    book["receipts"].append(key)
+                    bought.update(recognized)
+            if not bought and names == set(book[source]):
                 return
+            book["receipts"] = book["receipts"][-_MAX_RECEIPTS:]
             previous = _listed(book)
             book[source] = sorted(names)
             listed = _listed(book)
@@ -218,6 +259,10 @@ class Pantry:
                     book["items"][name] = ["removed", str(today)]
             for name in listed - previous:
                 book["items"][name] = ["list", str(today)]
+            # An unchecked duplicate (including on the other list) wins.
+            # Don't count an estimated purchase as a manual weekly check.
+            for name in bought - listed:
+                book["items"][name] = ["have", str(today)]
             self._save(book)
 
     def shopping(self, lines, result, today, selected=(), *, reviewed=False):

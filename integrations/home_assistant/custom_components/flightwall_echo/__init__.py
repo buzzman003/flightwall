@@ -348,38 +348,91 @@ class _Completions:
         self.job = hass.async_add_executor_job
         self.writes = writes
         self.ready = _Snapshot(_EXCHANGE / "shopping-ready.json")
+        self.purchases = _Snapshot(_EXCHANGE / "shopping-purchases.json")
+        self.active = {}
+        self.confirmed = set()
+        self.recent = {}
         self.api = self.list_id = self.salt = self.sample = None
         self.tokens = set()
 
     async def clear(self, close=False):
         self.api = self.list_id = self.salt = self.sample = None
         self.tokens.clear()
+        self.active.clear()
+        self.confirmed.clear()
+        await self._clear_files(close)
+
+    async def _clear_files(self, close=False):
+        self.recent.clear()
         with suppress(OSError):
             await self.job(self.ready.clear, close)
+        with suppress(OSError):
+            await self.job(self.purchases.clear, close)
 
     def _current(self, api, list_id):
         return (self.api is api and self.list_id == list_id
                 and _same_shop(self.hass, api, list_id, _COMPLETE_METHOD))
 
-    async def publish(self, api, list_id, payload, rows):
+    def watch(self):
+        return dict.fromkeys(self.active) if self._fresh() else {}
+
+    def _purchases(self, watched, rows, names):
+        # Only bridge short races between consecutive taps and the consumer's
+        # next poll. Never seed from checked history or carry across outages.
+        if not self._fresh():
+            self.recent.clear()
+            return []
+        now = datetime.now(_UTC)
+        open_names = set(map(_normalized_item, names))
+        self.recent = {key: (stamp, event) for key, (stamp, event) in self.recent.items()
+                       if key not in open_names and timedelta(0) <= now - stamp < timedelta(seconds=120)}
+        remaining = {item_id for item_id, _, _ in rows}
+        # An entire list disappearing together may be a bulk clear. Only
+        # explicit one-at-a-time Companion confirmations can override that.
+        bulk = len(self.active) > 1 and self.active.keys().isdisjoint(remaining)
+        for item_id, (version, name, token) in self.active.items():
+            if item_id in remaining or not token or _normalized_item(name) in open_names:
+                continue
+            confirmed = token in self.confirmed
+            if bulk and not confirmed:
+                continue
+            # A mere disappearance may be deletion. Require the exact next
+            # COMPLETE row unless the requested native checkoff was accepted
+            # and reconciled and Amazon subsequently omitted checked history.
+            evidence = watched.get(item_id) if watched else None
+            if evidence != (version + 1, name) and not (confirmed and evidence is None):
+                continue
+            receipt = hmac.digest(self.salt, b"purchase:" + token.encode(), "sha256").hex()[:32]
+            self.recent[_normalized_item(name)] = (now, {"id": receipt, "name": name})
+        while len(self.recent) > 100:
+            self.recent.pop(next(iter(self.recent)))
+        return [event for _, event in self.recent.values()]
+
+    async def publish(self, api, list_id, payload, rows, watched=None):
         if self.api is None:
             return
+        items = self._purchases(watched, rows, payload["items"]) if payload["complete"] else []
+        self.active.clear()
+        self.confirmed.clear()
         self.sample = None
         self.tokens.clear()
         try:
             if (not payload["complete"] or not await self.job(_completion_enabled)
                     or not self._current(api, list_id)):
-                await self.job(self.ready.clear)
+                await self._clear_files()
                 return
             tokens = _item_tokens(self.salt, list_id, payload["items"], rows)
             stamp = payload["sampled_at"]
             await self.job(self.ready.publish, {"schema": 1, "sampled_at": stamp, "tokens": tokens})
+            with suppress(OSError):
+                await self.job(self.purchases.publish, {"schema": 1, "sampled_at": stamp, "items": items})
             self.sample = datetime.fromisoformat(stamp)
             self.tokens = set(tokens) - {None}
+            self.active = {item_id: (version, name, token)
+                           for (item_id, version, name), token in zip(rows, tokens)}
         except (OSError, ValueError):
             # A checkoff outage must not disable read-only shopping.
-            with suppress(OSError):
-                await self.job(self.ready.clear)
+            await self._clear_files()
 
     async def poll(self, api, list_id):
         """Return True when the mirror needs a fresh sample immediately."""
@@ -427,7 +480,7 @@ class _Completions:
             tokens = _item_tokens(self.salt, list_id, names, active)
             if tokens.count(token) != 1 or not self._fresh():
                 return "stale"
-            item_id, version, _ = active[tokens.index(token)]
+            item_id, version, name = active[tokens.index(token)]
             if not await self.job(_claim_completion, ident, request):
                 return None
             if (not await self.job(_completion_enabled)
@@ -449,11 +502,14 @@ class _Completions:
                     # The active-count shortcut may omit all checked history.
                     # If the write timed out, absence alone is inconclusive.
                     checked = {item_id: -1}
+                    watched = {item_id: None}
                     remaining = []
-                    _, complete = await _read_items(api, list_id, active=remaining, checked=checked)
+                    _, complete = await _read_items(api, list_id, active=remaining, checked=checked, watched=watched)
                     if (complete and self._current(api, list_id)
                             and not any(row[0] == item_id for row in remaining)
                             and (accepted or checked[item_id] > version)):
+                        if watched[item_id] == (version + 1, name) or (accepted and watched[item_id] is None):
+                            self.confirmed.add(token)
                         return "completed"
         except Exception:
             pass

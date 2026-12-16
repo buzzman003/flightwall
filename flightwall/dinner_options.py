@@ -276,6 +276,7 @@ class DinnerOptions:
         self._cache_lock = threading.Lock()
         self._document_cache = None
         self._picture_cache = {}
+        self._leftover_picks = {}
 
     @staticmethod
     def _mode(config):
@@ -551,11 +552,24 @@ class DinnerOptions:
                 shown.add(favorite["title"].casefold())
         except (OSError, ValueError, TypeError, KeyError, OverflowError, RecursionError):
             pass  # A damaged planner does not block the other choices.
+        pantry = Pantry(self.data_dir)
         try:
-            kind = Pantry(self.data_dir).leftover_kind(today, target)
+            kind = pantry.leftover_kind(today, target)
         except (OSError, ValueError, TypeError, KeyError, OverflowError, RecursionError):
             kind = None
-        extra.append(leftover_recipe(target, kind, shown))
+        # Keep a displayed pick stable while either phone checks off ingredients.
+        # A new leftover declaration or a duplicate on the menu takes priority.
+        with self._cache_lock:
+            self._leftover_picks = {d: pick for d, pick in self._leftover_picks.items()
+                                    if 0 <= (d - today).days < 7}
+            prior = self._leftover_picks.get(target)
+            if not prior or prior[0] != kind or prior[1]["title"].casefold() in shown:
+                try:
+                    available = pantry.on_hand(target)
+                except (OSError, ValueError, TypeError, KeyError, OverflowError, RecursionError):
+                    available = ()
+                self._leftover_picks[target] = kind, leftover_recipe(target, kind, shown, available)
+            extra.append(copy.deepcopy(self._leftover_picks[target][1]))
         for row in extra:
             binding = f"{target}/{row['number']}/{recipe_key(row)}"
             row["generation"] = hashlib.sha256(binding.encode("ascii")).hexdigest()[:24]

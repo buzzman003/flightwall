@@ -24,7 +24,7 @@ from .flight_brief_view import brief_rows
 from .commute import CommuteStore, attach_commute_plan
 from .recipe_mail import RecipeMail, ShoppingMail
 from .recipe_shopping import RecipeShopping
-from .family_groceries import FamilyGroceries
+from .family_groceries import FamilyGroceries, pantry_snapshot
 from .household_calendar import HouseholdCalendars
 from .presence import PresenceStore
 from .messages import MessageFeeds
@@ -121,7 +121,7 @@ class Runtime:
         self.breeze_mail = AirlineMail(data_dir, self.config.get, person="chris")
         self.shopping_list = ShoppingListStore(data_dir)
         self.groceries = FamilyGroceries(data_dir, self._shopping_mail_enabled, self.shopping_list,
-                                        lambda payload: self._shopping_edit("remove", payload))
+                                        self._check_grocery)
         self.shopping_alerts = ShoppingAlerts(data_dir, self.config.get, list_source=self.shopping_list)
         self.household = HouseholdCalendars(data_dir, self.config.get)
         self.chris_agenda = ChrisAgenda(data_dir, self.config.get, lambda: self.household.client_for("chris"))
@@ -653,7 +653,17 @@ class Runtime:
             self._sample_local_pantry()
         return {"changed": result.get("changed", False), **self.get_shopping_list()}
 
-    def _sample_local_pantry(self):
+    def _check_grocery(self, payload):
+        """Only a confirmed check-off can record a purchase. Remove and Clear stay separate."""
+        import hashlib
+        result = self.shopping_list.remove({"id": payload["id"]})
+        if result.get("changed"):
+            item = result["item"]
+            key = hashlib.sha256(("local-check/" + item["id"]).encode()).hexdigest()[:32]
+            self._sample_local_pantry(purchases=[{"id": key, "name": item["name"]}])
+        return result
+
+    def _sample_local_pantry(self, *, purchases=()):
         from .family_pantry import Pantry
         try:
             config = self.config.get()
@@ -661,7 +671,8 @@ class Runtime:
                     and config.get("dinner_options_enabled") is True):
                 items = self.shopping_list.snapshot()["items"]
                 Pantry(self.data_dir).observe((row["name"] for row in items),
-                                              datetime.now(ZoneInfo(config["timezone"])).date(), local=True)
+                                              datetime.now(ZoneInfo(config["timezone"])).date(),
+                                              local=True, purchases=purchases)
         except (OSError, ValueError, TypeError, KeyError, OverflowError, RecursionError):
             pass  # Never retry an already committed shopping edit for an estimate.
 
@@ -1038,10 +1049,17 @@ class Runtime:
                 pass  # The optional model never blocks the board or logs response content.
             self.stop_event.wait(60)
 
-    def _run_recipe_mail(self):
+    def _sample_alexa_pantry(self):
         from .family_pantry import Pantry
-        from .echo_shopping import read_shopping_items
-        pantry = Pantry(self.data_dir)
+        config = self.config.get()
+        if self._shopping_mail_enabled() and config.get("dinner_options_enabled") is True:
+            now = datetime.now(timezone.utc)
+            names, purchases = pantry_snapshot(self.data_dir, now)
+            if names is not None:
+                Pantry(self.data_dir).observe(names, now.astimezone(ZoneInfo(config["timezone"])).date(),
+                                              purchases=purchases)
+
+    def _run_recipe_mail(self):
         next_sample = 0
         while not self.stop_event.is_set():
             for mail in (self.recipe_shopping, self.groceries, self.recipe_mail, self.shopping_mail):
@@ -1053,13 +1071,10 @@ class Runtime:
                 next_sample = time.monotonic() + 30
                 if self.shopping_list.path.exists():
                     self._sample_local_pantry()
-                try:
-                    config = self.config.get()
-                    if self._shopping_mail_enabled() and config.get("dinner_options_enabled") is True:
-                        pantry.observe(read_shopping_items(self.data_dir),
-                                       datetime.now(ZoneInfo(config["timezone"])).date())
-                except (OSError, ValueError, TypeError, KeyError, OverflowError, RecursionError):
-                    pass  # A broken or unavailable list must never hold up recipe mail.
+            try:
+                self._sample_alexa_pantry()  # Local mirror only, no extra Amazon calls.
+            except (OSError, ValueError, TypeError, KeyError, OverflowError, RecursionError):
+                pass  # A broken or unavailable list must never hold up recipe mail.
             self.stop_event.wait(5)
 
     def _run_camera_group_count(self):

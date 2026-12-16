@@ -98,7 +98,8 @@ def _source_files(source: Path, private_key: Path | None = None):
         name = path.name.lower()
         if (name in forbidden_names or name.endswith(("-private.pem", ".key", ".token", "token.txt", "-cache.json"))
                 or name.lstrip(".").startswith(("shopping-complete-", "shopping-result-", "shopping-claim-",
-                                                "shopping-ready.json", "grocery-checks.json", "grocery-store.json",
+                                                "shopping-ready.json", "shopping-purchases.json",
+                                                "grocery-checks.json", "grocery-store.json",
                                                 "recipe-add-", "recipe-claim-", "recipe-result-", "recipe-shopping.json",
                                                 "family-planner.json", "dinner-recent.json",
                                                 "family-pantry.json", "photo-rotation-cache.json",

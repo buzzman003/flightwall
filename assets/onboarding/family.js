@@ -117,7 +117,14 @@ const shopping=(()=>{
   const sections=$('shopSections'), status=$('shopStatus'), hint=$('shopNotice');
   const storeHelp=$('shopStoreHelp'), help=storeHelp.textContent;
   const stores=[...$('stores').querySelectorAll('button')];
-  let view=null, timer, revision=0, writing=false, first=true;
+  let view=null, timer, countTimer, revision=0, writing=false, first=true, subtitle=original;
+  function updateCount(count) {
+    clearTimeout(countTimer);
+    const known=Number.isSafeInteger(count) && count>=0;
+    subtitle=known?count+(count===1?' item on Alexa':' items on Alexa'):original;
+    if(!panel.open)summary.textContent=subtitle;
+    if(known)countTimer=setTimeout(()=>updateCount(null),120000);
+  }
   function feedback(text,problem=false) {
     status.classList.toggle('problem',problem);
     status.textContent=text;
@@ -129,7 +136,7 @@ const shopping=(()=>{
     first=true;
     view=null;
     sections.replaceChildren();
-    summary.textContent=original;
+    updateCount(null);
     storeHelp.textContent=help;
     hint.textContent='';
     feedback('');
@@ -172,7 +179,9 @@ const shopping=(()=>{
     }
     view=result;
     for(const button of stores)button.setAttribute('aria-pressed',String(button===store));
-    summary.textContent=items.length+(items.length===1?' item':' items')+' · '+store.textContent;
+    const alexa=items.filter(row=>row.source==='alexa'||row.source==='both').length;
+    updateCount(result.connected && result.complete?alexa:null);
+    if(panel.open)summary.textContent=items.length+(items.length===1?' item':' items')+' total · '+store.textContent;
     storeHelp.textContent=(result.store==='sams'?'Fort Walton Beach':'Destin')+
       ' · Shared store preference. Sections are approximate.';
     hint.textContent=result.message||(!result.connected?'Alexa is offline. Showing available items.':
@@ -196,7 +205,10 @@ const shopping=(()=>{
         } else feedback(args.save?'Preferred store updated.':'');
       }
     } catch(e) {
-      if(seq===revision)feedback(e.message+(view?' Showing the last list.':'')+' Refresh to check.',true);
+      if(seq===revision) {
+        updateCount(null);
+        feedback(e.message+(view?' Showing the last list.':'')+' Refresh to check.',true);
+      }
     } finally {
       if(seq===revision) {
         writing=false;
@@ -217,6 +229,8 @@ const shopping=(()=>{
   }
   function reload() {load(view?{store:view.store}:{});}
   function start() {
+    // Reuse the normal paired page refresh. The closed list never polls.
+    if(!panel.open)updateCount(data.alexaShoppingCount);
     if(first && location.hash==='#shopping-list') {
       panel.open=true;panel.scrollIntoView({block:'start'});
     }
@@ -224,10 +238,17 @@ const shopping=(()=>{
   }
   for(const button of stores)button.onclick=()=>load({store:button.dataset.store,save:true});
   $('shopRefresh').onclick=reload;
-  panel.addEventListener('toggle',()=>panel.open?load():clearTimeout(timer));
+  panel.addEventListener('toggle',()=>{
+    if(panel.open)load();
+    else {clearTimeout(timer);summary.textContent=subtitle;}
+  });
   document.addEventListener('visibilitychange',()=>document.hidden?clearTimeout(timer):load());
   window.addEventListener('pagehide',reset);
-  window.addEventListener('hashchange',()=>{if(data && location.hash==='#shopping-list')panel.open=true;});
+  window.addEventListener('hashchange',()=>{
+    if(data && location.hash==='#shopping-list') {
+      panel.open=true;panel.scrollIntoView({block:'start'});
+    }
+  });
   return {reset,start,reload};
 })();
 function isFavorite(key) {
@@ -642,7 +663,7 @@ function drawPantry() {
   const stock=Object.entries(pantry.items).sort(([a],[b])=>a.localeCompare(b,'en',{sensitivity:'base'}));
   const likely=stock.filter(([,state])=>['have','skip'].includes(state));
   const left=Math.max(0,10-pantry.checked);
-  const intro=node('p','Shared estimates from recipe checks and shopping lists. Verify amounts and freshness before cooking.');
+  const intro=node('p','Checking off a known food marks it as likely at home. Adding it to Alexa again overrides that estimate. Verify amounts and freshness before cooking.');
   intro.className='hint';
   const available=node('details',''), bullets=node('ul','');
   available.id='likelyAtHome';available.open=!!$('likelyAtHome')?.open;

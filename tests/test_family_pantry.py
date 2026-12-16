@@ -1,5 +1,6 @@
 """Paired phones, shopping and local-only inventory. All data synthetic."""
 from datetime import date, timedelta
+import json
 
 import pytest
 
@@ -8,6 +9,94 @@ from test_family_companion import phone, join, change, groceries
 
 DAY = date(2026, 12, 14)
 KEY = "b" * 24
+
+
+def receipt(name, index):
+    return {"name": name, "id": f"{index:032x}"}
+
+
+def test_household_checkoff_spellings_stay_conservative():
+    for variant in ("1 pint of half and half", "half & half", "half-and-half", "1/2 & 1/2", "½ and ½"):
+        assert foods([variant], shopping=True) == {"half and half"}
+    assert foods(["popcorn", "1 dozen eggs", "1 gallon of 2% milk",
+                  "2 lbs of extra lean ground beef"], shopping=True) == {
+        "plain popped popcorn", "eggs", "milk", "ground beef"}
+    assert foods(["93% lean ground beef", "80/20 ground beef"], shopping=True) == {"ground beef"}
+    assert not foods(["popcorn chicken", "ground beef seasoning", "almond milk", "1/2 and half note"],
+                     shopping=True)
+
+
+@pytest.mark.parametrize("local", [False, True])
+def test_checkoff_learns_once_per_purchase_across_restarts_and_readds(tmp_path, local):
+    store = Pantry(tmp_path)
+    store.observe(["eggs", "milk"], DAY, local=local)
+    first = receipt("1 dozen eggs", 1)
+    store.observe([], DAY, local=local, purchases=[first])
+    state = store.summary(DAY, [])
+    assert state["items"] == {"eggs": "have", "milk": "removed"}
+    assert state["checked"] == 0 and first["id"] not in str(state)
+    assert "dozen" not in store.path.read_text()
+    store = Pantry(tmp_path)
+    later = DAY + timedelta(days=3)
+    store.observe([], later, local=local, purchases=[first])
+    assert store.summary(later, [])["revision"] == state["revision"]
+    assert store.summary(later, [])["items"]["eggs"] == "recheck"
+    assert not store.on_hand(later)
+    store.observe(["eggs"], later, local=local)
+    store.observe([], later, local=local, purchases=[first])
+    assert not store.on_hand(later)
+    store.observe(["eggs"], later, local=local)
+    store.observe([], later, local=local, purchases=[receipt("eggs", 2)])
+    assert store.on_hand(later) == ("eggs",)
+    store.observe(["eggs"], later, local=local)
+    assert not store.on_hand(later)
+
+
+def test_receipts_cannot_override_other_list_or_manual_decision(tmp_path):
+    store = Pantry(tmp_path)
+    first = receipt("milk", 1)
+    store.observe(["milk"], DAY)
+    store.observe(["milk"], DAY, local=True)
+    store.observe([], DAY, purchases=[first])
+    assert store.summary(DAY, [])["items"] == {"milk": "list"}
+    store.observe([], DAY, local=True)
+    store.observe([], DAY, purchases=[first])
+    assert not store.on_hand(DAY)
+    second = receipt("milk", 2)
+    store.observe([], DAY, purchases=[second])
+    assert store.on_hand(DAY) == ("milk",)
+    store.verify([["milk", False]], store.summary(DAY, [])["revision"], DAY)
+    store.observe([], DAY, purchases=[second])
+    assert not store.on_hand(DAY)
+
+
+def test_recognized_purchase_guides_meals_without_assuming_leftovers(tmp_path):
+    store = Pantry(tmp_path)
+    lines = ["2 lb lean ground beef", "2 cups cooked rice", "8 scallions"]
+    bought = [receipt("ground beef", 1), receipt("rice", 2)]
+    store.observe([], DAY, purchases=bought)
+    assert store.line_estimates(lines, DAY) == [True, True, False]
+    state = store.summary(DAY, [(KEY, {"ingredients": lines})])
+    assert state["matches"][0]["hits"] == 2 and not state["idea"]
+    store.made(KEY, lines, DAY, True)
+    store.observe([], DAY, purchases=bought)
+    assert store.leftover_kind(DAY, DAY + timedelta(days=1)) == "beef"
+    assert store.on_hand(DAY) == ("rice",)
+    assert not store.on_hand(DAY + timedelta(days=28))
+
+
+def test_missing_snapshot_or_unrecognized_receipt_never_records_text(tmp_path):
+    store = Pantry(tmp_path)
+    store.observe(None, DAY, purchases=[receipt("garlic", 1)])
+    store.observe([], DAY, purchases=[receipt("private reminder", 2), receipt("milk, note", 3),
+                                      {"name": "eggs", "id": "bad"}, None, {}])
+    assert not store.path.exists()
+    store.observe(["garlic"], DAY)
+    legacy = json.loads(store.path.read_text())
+    del legacy["receipts"]
+    store.path.write_text(json.dumps(legacy))
+    store.observe([], DAY, purchases=[receipt("garlic", 1)])
+    assert store.on_hand(DAY) == ("garlic",)
 
 
 def test_only_full_food_names_are_retained(tmp_path):

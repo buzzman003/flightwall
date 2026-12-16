@@ -291,7 +291,13 @@ class Companion:
                 pantry = self.pantry.summary(day, choices.items(), menu_day=target)
             except (ValueError, TypeError, KeyError, OSError, OverflowError):
                 pass  # Estimates are optional, including when the private file needs repair.
+        alexa_items = None
+        if (config.get("alexa_enabled") is True and config.get("demo") is False
+                and config.get("guest_mode") is False):
+            from .echo_shopping import read_shopping_items
+            alexa_items = read_shopping_items(self.parent.data_dir)
         return {"person": person, "today": str(day), "tomorrow": str(day + timedelta(days=1)),
+                "alexaShoppingCount": len(alexa_items) if alexa_items is not None else None,
                 "pantry": pantry,
                 "media": family_media.summary(self.parent.data_dir, person, config.get("couple_photos_enabled") is True),
                 **picks, "desserts": library["desserts"] if library else {},

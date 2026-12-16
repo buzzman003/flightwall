@@ -38,6 +38,35 @@ def _versions(exchange, sample):
         return None
 
 
+def pantry_snapshot(root, now):
+    """Use only opt-in, fresh, aligned evidence. Missing items alone are ambiguous."""
+    sample = _snapshot(root, now)
+    if not sample or not sample[2]:
+        return None, []
+    stamp, names, _ = sample
+    exchange = Path(root) / FOLDER
+    if _versions(exchange, sample) is None:
+        return names, []
+    try:
+        data = read_private_exchange(exchange, "shopping-purchases.json", 384 * 1024)
+        if (not isinstance(data, dict) or set(data) != {"schema", "sampled_at", "items"}
+                or type(data["schema"]) is not int or data["schema"] != 1
+                or _utc_stamp(data["sampled_at"]) != stamp
+                or not isinstance(data["items"], list) or len(data["items"]) > 100):
+            return names, []
+        keys = set()
+        for row in data["items"]:
+            if (not isinstance(row, dict) or set(row) != {"id", "name"}
+                    or not isinstance(row["name"], str) or not 0 < len(row["name"]) <= 256
+                    or not row["name"].isprintable() or not isinstance(row["id"], str)
+                    or not re.fullmatch("[0-9a-f]{32}", row["id"]) or row["id"] in keys):
+                return names, []
+            keys.add(row["id"])
+        return names, data["items"]
+    except (OSError, KeyError, TypeError, ValueError, OverflowError, RecursionError):
+        return names, []
+
+
 class FamilyGroceries:
     """Only the HA process sees real Amazon identifiers. Never complete by name."""
 

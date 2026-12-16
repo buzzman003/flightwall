@@ -1,3 +1,13 @@
+## 0.4.89 Pantry receipts
+
+Home Assistant adapter 1.3.1 reports short-lived, matched shopping
+completions through shopping-purchases.json. Read only with a fresh,
+complete and aligned shopping snapshot, the existing opt-ins and the
+paired shopping feature enabled. Keep provider identifiers out of the
+exchange. Only recognized food estimates and bounded opaque deduplication
+keys persist in the pantry. Listing a food overrides an on-hand estimate.
+Never treat disappearance alone as a purchase, or purchases as leftovers.
+
 ## 0.4.88 Family shopping
 
 Only paired family browsers outside guest and demo modes can view the

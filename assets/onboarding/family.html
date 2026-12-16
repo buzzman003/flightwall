@@ -11,14 +11,12 @@
 <form id="connect"><label>One-time code<input id="code" placeholder="XXXX XXXX XXXX" maxlength="16" autocomplete="one-time-code" autocapitalize="characters" required></label><button class="primary">Pair this browser</button></form>
 <p class="hint">This browser stays paired for up to 365 days. Pair only a device you trust.</p></section>
 <div id="home" hidden>
-<section class="flight" id="buzz">
-<div class="row"><p class="tag">Where’s Buzz?</p><button class="link" id="refresh">Refresh ↻</button></div>
-<h1 id="route"></h1><div id="flightDetails"></div></section>
 <details id="shopping-list">
 <summary>
 <svg viewBox="0 0 32 32" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
 <path d="M3 5h4l3 14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-1.6L29 9H8M14 13l2.5 2.5L21 11"/><circle cx="13" cy="26" r="1.6"/><circle cx="24" cy="26" r="1.6"/></svg>
-<span>Shopping list<small id="shopSummary">Shop by store section · Check items off</small></span>
+<span>Alexa shopping list<small id="shopSummary">Check items off by store section</small></span>
+<span class="shopToggle" aria-hidden="true"><span>View</span><span>Hide</span></span>
 </summary>
 <div id="shopBody">
 <div id="stores" role="group" aria-label="Preferred store for both of you">
@@ -26,12 +24,16 @@
 <button type="button" data-store="publix">Publix</button>
 <button type="button" data-store="sams">Sam’s Club</button></div>
 <p class="hint" id="shopStoreHelp">Choose a store to sort the shared list for both of you.</p>
-<div class="row"><button type="button" id="shopAdd" data-act="shopping">＋ Add item</button>
+<div class="row"><button type="button" id="shopAdd" data-act="shopping">＋ Add to Flight Wall</button>
 <button type="button" id="shopRefresh" class="link">Refresh ↻</button></div>
 <p id="shopStatus" role="status"></p>
 <p id="shopNotice" class="hint"></p>
 <div id="shopSections"></div>
+<p class="hint" id="shopPantryHelp">Checking off a recognized food marks it as likely at home. Adding it to Alexa again overrides that estimate. Pantry checks are separate and never change the shopping list.</p>
 </div></details>
+<section class="flight" id="buzz">
+<div class="row"><p class="tag">Where’s Buzz?</p><button class="link" id="refresh">Refresh ↻</button></div>
+<h1 id="route"></h1><div id="flightDetails"></div></section>
 <details id="share-tv">
 <summary>
 <svg viewBox="0 0 32 32" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">

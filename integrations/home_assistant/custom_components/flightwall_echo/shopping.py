@@ -1,4 +1,4 @@
-"""Export only unchecked items from the Amazon account's built-in shopping list."""
+"""Mirror open shopping items and recognize individual, freshly checked items."""
 
 import asyncio
 from collections.abc import Mapping
@@ -67,7 +67,7 @@ def _exact_active_count(page, list_id):
     return None if capped else count
 
 
-async def _read_items(api, list_id, *, active=None, checked=None):
+async def _read_items(api, list_id, *, active=None, checked=None, watched=None):
     # aioamazondevices 18.0.4's public get_todo_list_items drops nextToken.
     # Use its existing authenticated read transport for the same v2 endpoint.
     handler = api._todo_handler
@@ -103,7 +103,8 @@ async def _read_items(api, list_id, *, active=None, checked=None):
             version = row.get("version")
             if type(version) is not int or not 0 <= version < 2 ** 63:
                 version = None  # A missing version permits viewing, never a write.
-            identity = (row.get("itemName") if name is not None else None, version)
+            watching = watched is not None and item_id in watched
+            identity = (name is not None, row.get("itemName") if name is not None or watching else None, version)
             if key in seen_items:
                 if seen_items[key] != identity:
                     # The same item changed between pages. Retry on the next read.
@@ -118,9 +119,13 @@ async def _read_items(api, list_id, *, active=None, checked=None):
                     return names, False
                 if active is not None:
                     active.append((item_id, version, row["itemName"]))
-            elif checked is not None and item_id in checked and version is not None:
-                # A single requested item, never an export of completed history.
-                checked[item_id] = version
+            else:
+                if checked is not None and item_id in checked and version is not None:
+                    checked[item_id] = version
+                if watching:
+                    # Only COMPLETE rows for the previous active sample. Never
+                    # fetch additional pages to discover checked history.
+                    watched[item_id] = (version, row.get("itemName"))
         token = page.get("nextToken")
         if token is not None and (not isinstance(token, str) or len(token) > 16384):
             raise ValueError("Invalid shopping continuation")
@@ -176,8 +181,9 @@ async def mirror_shopping(hass, sink, completion=None):
                         next_read = tick + _REFRESH
                         api = coordinator.api
                         rows = []
+                        watched = completion.watch() if completion is not None else None
                         async with asyncio.timeout(40):
-                            names, complete = await _read_items(api, list_id, active=rows)
+                            names, complete = await _read_items(api, list_id, active=rows, watched=watched)
                         active = hass.config_entries.async_loaded_entries("alexa_devices")
                         if (len(active) != 1 or active[0].runtime_data is not coordinator
                                 or coordinator.api is not api or not coordinator.last_update_success
@@ -186,10 +192,11 @@ async def mirror_shopping(hass, sink, completion=None):
                             raise ValueError("Alexa account changed")
                         payload = {"schema": 1, "sampled_at": datetime.now(timezone.utc).isoformat(),
                                    "complete": complete, "items": names}
+                        if completion is not None:
+                            await completion.publish(api, list_id, payload, rows, watched)
+                        # Commit the aligned public-to-Flight-Wall sample last.
                         await hass.async_add_executor_job(sink.publish, payload)
                         published = True
-                        if completion is not None:
-                            await completion.publish(api, list_id, payload, rows)
                 else:
                     previous = None
                     if published:

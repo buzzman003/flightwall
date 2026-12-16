@@ -297,11 +297,22 @@ dialog::backdrop{background:#030810bb}#sub{overflow-wrap:anywhere}#code{font:20p
   #shareSources{gap:6px}#shareSources button{font-size:13px;padding-inline:5px;flex-direction:column}
   #shareDuration{padding-inline:6px}
 }
-#shopping-list{border-color:#315f61;background:linear-gradient(125deg,#103337,#112435 72%);scroll-margin-top:70px}
+#shopping-list{border-color:#448778;background:linear-gradient(120deg,#11433e,#112435 85%);scroll-margin-top:70px}
 #shopping-list summary svg{color:#94dfc6;flex:none;width:32px;height:32px}
 #shopping-list summary small{color:#bfe5d9}
-#shopping-list summary:after{border-color:#94dfc6}
+#shopping-list summary:after{display:none}
+#shopping-list summary:active{background:#ffffff0e}
+#shopping-list .shopToggle{flex:none;margin-left:auto;border-radius:11px;padding:12px 15px;background:#94dfc6;color:#08272d;font-size:15px}
+#shopping-list[open] .shopToggle{background:#1b424b;color:#baefd6}
+#shopping-list[open] .shopToggle span:first-child,#shopping-list:not([open]) .shopToggle span:last-child{display:none}
 #shopping-list summary:focus-visible{outline:2px solid var(--cyan)}
+#shopPantryHelp{margin:10px 0 0;border-top:1px solid #ffffff24;padding-top:12px}
+@media(max-width:375px){
+  #shopping-list summary{gap:8px;font-size:17px;padding-inline:11px}
+  #shopping-list summary svg{width:26px;height:26px}
+  #shopping-list .shopToggle{font-size:14px;padding-inline:11px}
+  #shopAdd{font-size:14px;padding-inline:7px}
+}
 #stores{display:grid;grid-template-columns:1fr .9fr 1.15fr;gap:4px;background:#091923;border-radius:14px;padding:4px}
 #stores button{background:transparent;border:none;padding:6px 3px;font-size:14px}
 #stores button[aria-pressed=true]{background:#94dfc6;color:#08272d}

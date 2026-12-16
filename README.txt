@@ -1,3 +1,15 @@
+FLIGHT WALL 0.4.89 — ALEXA SHOPPING LIST AND PANTRY
+
+Refresh the paired Companion. Tap View on Alexa shopping list at the top.
+The closed count shows active Alexa items when the complete list is fresh.
+Open the card to see both Alexa and Flight Wall items by department.
+
+Adding a recognized food takes it off Likely at home. A confirmed purchase
+can put it back. Check off in Companion or in Alexa with Flight Wall running.
+Check the pantry manually after an outage or bulk clear. Only known grocery
+terms inform meal suggestions. Tell Flight Wall when you actually have
+leftovers using We made this. Pantry checks never add items to Alexa.
+
 FLIGHT WALL 0.4.88 — SHOPPING BY STORE
 
 In a paired Companion, open Shopping list. Choose Walmart or Publix in

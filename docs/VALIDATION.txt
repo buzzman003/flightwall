@@ -1,3 +1,12 @@
+0.4.89 PANTRY PURCHASES
+
+With Flight Wall and Home Assistant connected, check that adding a food
+removes it from Likely at home and checking it off returns it on refresh.
+Only active entries subsequently confirmed complete can produce an Alexa
+purchase estimate. A bulk clear, missed transition, ambiguous replacement
+or item not recognized as a grocery may need a manual pantry check.
+Test with sample lists and simulated receipts before using a real grocery.
+
 0.4.88 SHOPPING BY STORE
 
 Offline phone and tablet checks covered narrow screens, interrupted
