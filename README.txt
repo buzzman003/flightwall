@@ -1,4 +1,4 @@
-FLIGHT WALL 0.4.101 — ANIMATED CARD GUIDE
+FLIGHT WALL 0.4.102 — ICON TRAY
 
 Press S for Settings. From Display, press Shift+Tab to see the Icon Legend.
 On a controller, press B and then the left bumper. Turn off Motion Effects
@@ -8,7 +8,16 @@ Read the icons beside the countdown from left to right, then down. Left and
 Right move one card. Up and Down jump rows in the same column or to the
 nearest available card. With only one row they move back or forward one card.
 On Camera Highlights they select clips. The D-pad works the same way.
-Up to 28 cards fit at once. Longer rotations scroll by a row.
+With up to 28 cards, each card has its own icon. Above 28, adjacent cards
+with the same icon share a gold count until you reach them. A jet with a
+6 opens into six separate jets, with a white frame on your current flight
+card. Leave the group and it folds again. The number counts cards, so a
+trip schedule and its map count separately. Left and Right still visit
+every card. If the tray still needs more space, it scrolls one row at a time.
+
+The tray reflects the cards ready to play. Nearby Aircraft can disappear
+between updates when its data expires. You can still browse to it manually.
+Photos and Camera Highlights can join after startup as their data arrives.
 
   Aqua house           Home
   Red and navy jet     Flights, maps, trips and Buzz in 3D

@@ -1,4 +1,9 @@
 """Shared rotation layout and the five-pixel fallback for logical previews."""
+from typing import NamedTuple
+
+
+TRAY_COLUMNS = 14
+TRAY_CAPACITY = TRAY_COLUMNS * 2
 
 _GROUPS = {
     "home": ("home",),
@@ -19,19 +24,57 @@ _BY_VIEW = {view: group for group, views in _GROUPS.items() for view in views}
 
 
 def deck_columns(count):
-    return min(14, count)
-
-
-def top_row(count, index, previous=0):
-    """Keep both rows steady until the cursor actually leaves the window."""
-    columns = deck_columns(count)
-    row = index // columns
-    return max(0, row - 1, min(previous, row, (count - 1) // columns - 1))
+    return min(TRAY_COLUMNS, count)
 
 
 def deck_groups(deck):
     """Classify only the final, visible rotation. Never carry slot keys or item data."""
     return tuple(_BY_VIEW.get(slot["view"], "other") for slot in deck)
+
+
+class IconTray(NamedTuple):
+    """Map visible cells back to real cards without changing the rotation."""
+    starts: tuple
+    counts: tuple
+    selected: int
+    columns: int
+
+    def top_row(self, previous=0):
+        """Keep both rows steady until the cursor leaves the window."""
+        row = self.selected // self.columns
+        last = (len(self.starts) - 1) // self.columns
+        return max(0, row - 1, min(previous, row, last - 1))
+
+
+def icon_tray(count, index, groups=None):
+    """Fold only adjacent topics on overflow. Always open the current run."""
+    if count <= TRAY_CAPACITY or not isinstance(groups, (list, tuple)) or len(groups) != count:
+        return IconTray(tuple(range(count)), (1,) * count, index, deck_columns(count))
+
+    starts, counts = [], []
+    selected = widest = runs = 0
+    first = 0
+    while first < count:
+        end = first + 1
+        topic = tile_group(groups[first])
+        while topic != "other" and end < count and groups[end] == topic:
+            end += 1
+        length = end - first
+        runs += 1
+        widest = max(widest, length)
+        if first <= index < end:
+            selected = len(starts) + index - first
+            starts.extend(range(first, end))
+            counts.extend([1] * length)
+        else:
+            starts.append(first)
+            counts.append(length)
+        first = end
+    # Reserve just the widest expansion, keeping the ring and shopping pages
+    # steady as the active topic changes. Oversized trays still scroll by row.
+    expanded = runs - 1 + widest
+    columns = deck_columns(expanded if expanded <= TRAY_COLUMNS else (expanded + 1) // 2)
+    return IconTray(tuple(starts), tuple(counts), selected, columns)
 
 
 # Palettes and row-major pixel art. Different silhouettes keep neighboring

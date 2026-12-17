@@ -105,7 +105,8 @@ def test_cursor_keeps_tile_and_glint_local_and_never_covers_ticker_or_ring():
 
 def test_sliding_rows_keep_preceding_icons_visible_and_short_last_rows_left_aligned():
     for count, start in ((26, 0), (29, 14), (49, 28), (256, 238)):
-        groups = ["flight"] * count
+        # No adjacent repeats, so even a large tray still needs to scroll.
+        groups = ["flight" if i % 2 else "weather" for i in range(count)]
         groups[start] = "home"
         groups[-2:] = ["album", "camera"]
         frame = _tiles(groups, count - 1)

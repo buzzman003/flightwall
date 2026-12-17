@@ -114,8 +114,9 @@ def _draw_legend(draw, frame):
     from .render import _text, AMBER, LINE, MUTED, WHITE
     from .rotation_tiles import draw_tile
 
-    draw.rectangle((261, 32, 269, 40), outline=WHITE)
-    _text(draw, (275, 33), 'CURRENT CARD', WHITE)
+    draw.rectangle((201, 32, 209, 40), outline=WHITE)
+    _text(draw, (215, 33), 'CURRENT CARD', WHITE)
+    _text(draw, (304, 33), 'GOLD NUMBER = CARDS', AMBER)
     draw.line((256, 48, 256, 192), fill=LINE)
     icons = []
     for position, (topic, title, detail, color) in enumerate(_LEGEND):

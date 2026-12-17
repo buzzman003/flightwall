@@ -1,3 +1,13 @@
+0.4.102 GROUPED ICON TRAY
+
+Synthetic checks cover the 28 to 29 card threshold, a 31-card family
+rotation, adjacent and separated groups, stale Nearby exclusion, reverse
+browsing and a 256-card rotation. Compared badge placement and the 3D footer
+at 720p, 1080p and 2160p. Confirm that the gold number counts eligible cards,
+the current group opens, and the shopping ticker holds its width.
+A rotation with 28 or fewer cards will not show count badges. The preview
+uses synthetic cards so it can demonstrate overflow with any household setup.
+
 0.4.101 ANIMATED ROTATION ICONS
 
 Compared synthetic TV frames at 1280 x 720, 1920 x 1080 and 1135 x 641.

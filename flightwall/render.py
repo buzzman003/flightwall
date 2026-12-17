@@ -18,7 +18,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from PIL import Image, ImageDraw
 
 from .timers import COMPLETED_RETENTION
-from .rotation_tiles import deck_columns, draw_tile, tile_group, top_row
+from .rotation_tiles import draw_tile, icon_tray, tile_group
 from .time_format import format_leave_clock, format_time
 
 BASE_SIZE = (512, 256)
@@ -290,10 +290,10 @@ def _deck_position(state):
     if (type(count) is not int or type(index) is not int or not 1 <= count <= 256
             or not 0 <= index < count):
         return None
-    columns = deck_columns(count)
+    tray = icon_tray(count, index, state.get("deck_groups"))
     row = state.get("deck_top", 0)
-    start = top_row(count, index, row if type(row) is int else 0) * columns
-    return start, min(2 * columns, count - start), 497 - columns * 10
+    start = tray.top_row(row if type(row) is int else 0) * tray.columns
+    return tray, start, 497 - tray.columns * 10
 
 
 def _deck_progress(draw, state, image=None):
@@ -302,20 +302,27 @@ def _deck_progress(draw, state, image=None):
     Two rows slide as a unit. The TV overlays just these icons after LED scaling.
     No keys, names or hidden-card counts are sent to the renderer.
     """
+    if image is not None:
+        image.info.pop("rotation_strip", None)
+        image.info.pop("rotation_counts", None)
     position = _deck_position(state)
     if position is None:
         return
-    page_start, visible, left = position
+    tray, page_start, left = position
     count, index = state["deck_count"], state["deck_index"]
     groups = state.get("deck_groups")
     categorized = isinstance(groups, (tuple, list)) and len(groups) == count
-    columns = deck_columns(count)
-    top = 234 if count > columns else 239
+    columns = tray.columns
+    slots = tray.starts[page_start:page_start + 2 * columns]
+    top = 234 if len(slots) > columns else 239
     draw.rectangle((300 if count > 10 else left - 22, 234, 498, 254), fill=BG)
     if image is not None and categorized:
-        icons = tuple(map(tile_group, groups[page_start:page_start + visible]))
+        icons = tuple(tile_group(groups[slot]) for slot in slots)
+        counts = tray.counts[page_start:page_start + len(slots)]
+        if any(count > 1 for count in counts):
+            image.info["rotation_counts"] = counts
         phase = state.get("deck_phase")
-        image.info["rotation_strip"] = (left, top, columns, icons, index - page_start,
+        image.info["rotation_strip"] = (left, top, columns, icons, tray.selected - page_start,
                                         phase % 24 if type(phase) is int else None)
     remaining = state.get("card_remaining")
     if type(remaining) in (float, int) and math.isfinite(remaining) and 0 <= remaining <= 1:
@@ -323,10 +330,9 @@ def _deck_progress(draw, state, image=None):
         draw.ellipse(ring, outline=LINE, width=2)
         if remaining > 0:
             draw.arc(ring, -90, -90 + 360 * remaining, fill=CYAN, width=2)
-    for offset in range(visible):
+    for offset, slot in enumerate(slots):
         x = left + (offset % columns) * 10 + 2
         y = top + (offset // columns) * 10 + 2
-        slot = page_start + offset
         if categorized:
             draw_tile(draw, x, y, groups[slot], slot == index, state.get("deck_step"))
         else:

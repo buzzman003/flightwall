@@ -1,4 +1,4 @@
-## 0.4.101 Rotation icons
+## 0.4.102 Icon tray
 
 Derive each icon's topic from the final eligible slots in display order.
 Include repeated pages and manual navigation as appropriate. Keep topic
@@ -10,6 +10,13 @@ the LED pass. Leave the main layout at 512 x 256. Use identical row geometry
 for keyboard and D-pad jumps, LED fallback tiles and the TV overlay. Keep
 clip selection on Camera Highlights. Group the news with local events and
 the family schedule with meals, even with extra album turns.
+
+Keep up to 28 visible cards separate. Above 28, show one counted icon per
+adjacent run of the same known topic, except for the selected run, which
+always opens in order. Unknown topics remain separate. Apply grouping after
+eligibility filtering. Never change the actual rotation or card durations.
+Use the widest expansion to reserve a stable ticker width across the lap.
+Rebuild counts on deck changes and clear them with the icon overlay.
 
 ## 0.4.98 Held flight views and Companion
 

@@ -26,7 +26,7 @@ from PIL import Image, ImageDraw, ImageOps
 
 from .render import (BASE_SIZE, PANEL, SHOPPING_PIXELS_PER_SECOND, SHOPPING_TEXT_X, SHOPPING_TICKER_TOP, _deck_progress, _text,
                      compose_display_overlays, render_frame, shopping_ticker_names, visible_timers)
-from .rotation_tiles import deck_columns, deck_groups, top_row
+from .rotation_tiles import deck_groups, icon_tray
 from .rotation_icons import present_icons
 from .feeds import parse_time
 from .household_policy import (HOME_BRIEFING_VIEWS, build_rotation, card_visible, family_focus_active, filter_personal_items,
@@ -316,11 +316,11 @@ class RotationCursor:
 
     def jump_row(self, entries, direction, now):
         deck = self.visible_deck(entries)
-        count = len(deck)
-        if count < 2:
+        if len(deck) < 2:
             return
-        columns = deck_columns(count)
-        current = deck.index(entries[self.index])
+        tray = icon_tray(len(deck), deck.index(entries[self.index]), deck_groups(deck))
+        count = len(tray.starts)
+        current, columns = tray.selected, tray.columns
         rows = (count + columns - 1) // columns
         if rows == 1:
             target = (current + direction) % count
@@ -336,7 +336,11 @@ class RotationCursor:
                 column = None
             else:
                 target = count - 1
-        self._step(entries, entries.index(deck[target]), now, back=direction < 0)
+        slot = tray.starts[target]
+        if rows == 1 and direction < 0:
+            # Previous on a single row enters the last card of a folded run.
+            slot += tray.counts[target] - 1
+        self._step(entries, entries.index(deck[slot]), now, back=direction < 0)
         self._preferred_column = column
 
     def tick(self, entries, now, automatic=True):
@@ -1692,6 +1696,7 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
     def draw_controls(frame):
         if error or config.get("guest_mode") is True:
             frame.info.pop("rotation_strip", None)
+            frame.info.pop("rotation_counts", None)
         if settings_open or help_open:
             draw = ImageDraw.Draw(frame)
             draw.rectangle((36, 28, 476, 229), fill=PANEL, outline=CYAN)
@@ -2195,7 +2200,8 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
             state["deck_count"] = len(deck)
             state["deck_index"] = next(i for i, slot in enumerate(deck) if slot["key"] == entry["key"])
             state["deck_groups"] = deck_groups(deck)
-            deck_top = top_row(len(deck), state["deck_index"], deck_top)
+            tray = icon_tray(len(deck), state["deck_index"], state["deck_groups"])
+            deck_top = tray.top_row(deck_top)
             state["deck_top"] = deck_top
             state["card_remaining"] = cursor.remaining(entry, now)
             if showing_movie:

@@ -161,6 +161,31 @@ def _sprite(group, size, active, phase):
     return icon.resize((size, size), Image.Resampling.LANCZOS)
 
 
+@lru_cache(maxsize=128)
+def _count_badge(count, size):
+    """A fixed corner counter in the board's own block numerals."""
+    from .render import _text, _width
+
+    scale = max(1, round(size / 19))
+    width = _width(count, scale)
+    height = 7 * scale
+    digits = Image.new("L", (width, height))
+    _text(ImageDraw.Draw(digits), (0, 0), count, 255, scale)
+    # Leave a dark keyline and a little breathing room even for 3 digits.
+    pad = max(2, round(size / 12))
+    if width + 2 * pad > size:
+        width = size - 2 * pad
+        digits = digits.resize((width, height), Image.Resampling.NEAREST)
+    side = min(size, max(width + 2 * pad, height + 2 * pad))
+    badge = Image.new("RGBA", (side, height + 2 * pad))
+    ink = "#07142a"
+    ImageDraw.Draw(badge).rounded_rectangle(
+        (0, 0, badge.width - 1, badge.height - 1), radius=2 * scale,
+        fill="#ffe78e", outline=ink, width=max(1, round(size / 25)))
+    badge.paste(ink, ((side - width) // 2, pad, (side - width) // 2 + width, pad + height), digits)
+    return badge
+
+
 def present_icons(output, frame, size, *, crop_top=0):
     """Only replace the icon cells. Leave the LED ring, ticker and board alone."""
     strip = frame.info.get("rotation_strip")
@@ -169,7 +194,7 @@ def present_icons(output, frame, size, *, crop_top=0):
         return
     width, height = size
 
-    def stamp(group, x, y, span, active=False, phase=0):
+    def stamp(group, x, y, span, active=False, phase=0, count=1):
         pixels = min(192, int(min(width / 512, height / 256) * span))
         if pixels < 1:
             return
@@ -177,9 +202,15 @@ def present_icons(output, frame, size, *, crop_top=0):
         top = int((y + span/2) * height / 256 - pixels/2) - crop_top
         sprite = _sprite(group, pixels, active, phase)
         output.paste(sprite, (left, top), sprite)
+        if not active and type(count) is int and 2 <= count <= 255 and pixels >= 11:
+            badge = _count_badge(count, pixels)
+            output.paste(badge, (left + pixels - badge.width, top + pixels - badge.height), badge)
 
     if strip:
         left, top, cols, groups, selected, phase = strip
+        counts = frame.info.get("rotation_counts", ())
+        if not isinstance(counts, tuple) or len(counts) != len(groups):
+            counts = (1,) * len(groups)
         bottom = top + (20 if len(groups) > cols else 10)
         output.paste((3, 9, 13), (int(left*width/512), int(top*height/256) - crop_top,
                                   round(497*width/512), round(bottom*height/256) - crop_top))
@@ -187,7 +218,7 @@ def present_icons(output, frame, size, *, crop_top=0):
             row, col = divmod(i, cols)
             # Offset consecutive icons a little so adjacent jets rise in a wave.
             tick = (phase - 2*col) % 24 if phase is not None else 0
-            stamp(group, left+10*col, top+10*row, 10, i == selected, tick)
+            stamp(group, left+10*col, top+10*row, 10, i == selected, tick, counts[i])
     if legend:
         for group, x, y, span in legend:
             stamp(group, x, y, span)
