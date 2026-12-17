@@ -1,3 +1,23 @@
+FLIGHT WALL 0.4.100 — READING THE CARD SQUARES
+
+Read the squares beside the countdown from left to right, then down.
+The white frame follows the current card. Press Left or Right to browse.
+For more than 24 cards the small bars above the squares mark each page.
+The brighter bar marks the current page. Turn off Motion Effects to skip
+the short shine as a card opens.
+
+  Aqua and gold         Home
+  Red, white and navy   Flights, maps, trips and Buzz in 3D
+  Lime                  Nearby aircraft
+  Green to magenta      Weather, airport forecasts and radar
+  Gold                  Headlines, council alerts and local events
+  Pink heart            Family plans, messages, activities and meals
+  Violet landscape      Album photos and videos
+  Blue lens             Camera highlights
+  Mint                  Hosting, bookings and guest messages
+
+Colors identify topics. Check the weather card itself for current conditions.
+
 FLIGHT WALL 0.4.99 — FLIGHT VIEW AND COMPANION
 
 Press Space on Buzz in 3D to hold that card. With motion enabled the camera

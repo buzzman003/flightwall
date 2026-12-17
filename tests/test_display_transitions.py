@@ -133,6 +133,8 @@ def test_gui_skips_waiting_nearby_card_but_can_browse_and_pause_it(monkeypatch, 
 
     assert [state["view"] for state in result.states] == ["home", "weather", "nearby", "nearby", "nearby"]
     assert [(state["deck_index"], state["deck_count"]) for state in result.states[:3]] == [(0, 2), (1, 2), (1, 3)]
+    assert [s["deck_groups"] for s in result.states[:3]] == [
+        ("home", "weather"), ("home", "weather"), ("home", "nearby", "weather")]
     assert result.states[-1]["rotation_paused"]
     assert result.states[-1]["nearby_status"] == nearby_status
 
@@ -203,6 +205,7 @@ def test_gui_effect_runs_at_transition_rate_and_settles_at_exact_new_card(monkey
     pygame = pytest.importorskip("pygame")
     result = gui(monkeypatch, [[], [key(pygame, pygame.K_RIGHT)], [], []], times=[0, .1, .2, .4], gl=gl)
     assert result.frames[1].getpixel((256, 128)) == RED  # Exact start of the reveal.
+    assert result.frames[1].getpixel((480, 241)) == (255, 255, 255)  # Already on the new slot.
     assert result.caches[1][0] and result.caches[2][0]
     assert active_rate in result.rates[1:]
     assert result.frames[3].getpixel((256, 128)) == GREEN
@@ -231,11 +234,13 @@ def test_weather_icon_clock_and_logo_chase_are_local_to_visible_cards(monkeypatc
     report = gui(monkeypatch, frames, slots=slots, times=[0, .125, .55, .75], status=config)
     assert [state["weather_motion_tick"] for state in report.states] == [0, 1, 4, 6]
     assert [state.get("card_entry_logo_step") for state in report.states] == [0, 1, None, None]
+    assert [state.get("deck_step") for state in report.states] == [0, 1, None, None]
     assert report.rates == [12, 12, 8]
     assert report.caches == [(False, True, True)] * len(frames)
     config["config"]["motion_effects"] = False
     still = gui(monkeypatch, frames, slots=slots, times=[0, .125, .55, .75], status=config)
     assert all("weather_motion_tick" not in state and "card_entry_logo_step" not in state for state in still.states)
+    assert all("deck_step" not in state for state in still.states)
     assert still.rates == [4, 4, 4]
 
 
@@ -271,6 +276,8 @@ def test_private_expiry_in_actual_gui_never_animates_the_old_private_card(monkey
     result = gui(monkeypatch, [[key(pygame, pygame.K_2)], [], []], times=[0, .1, .2],
                  status=household_status(expires=.15), slots=None)
     assert result.states[0]["view"] == "inspiration"
+    assert result.states[0]["deck_groups"] == ("home", "family")
+    assert result.states[2]["deck_groups"] == ("home",)
     assert result.frames[0].getpixel((256, 128)) == PRIVATE
     assert result.caches[0] == (False, True, True)
     assert result.states[2]["view"] == "home"

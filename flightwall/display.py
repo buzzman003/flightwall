@@ -24,8 +24,9 @@ from zoneinfo import ZoneInfo
 
 from PIL import Image, ImageDraw, ImageOps
 
-from .render import (BASE_SIZE, PANEL, SHOPPING_PIXELS_PER_SECOND, SHOPPING_TEXT_X, SHOPPING_TICKER_TOP, _text,
+from .render import (BASE_SIZE, PANEL, SHOPPING_PIXELS_PER_SECOND, SHOPPING_TEXT_X, SHOPPING_TICKER_TOP, _deck_progress, _text,
                      compose_display_overlays, render_frame, shopping_ticker_names, visible_timers)
+from .rotation_tiles import deck_groups
 from .feeds import parse_time
 from .household_policy import (HOME_BRIEFING_VIEWS, build_rotation, card_visible, family_focus_active, filter_personal_items,
                                home_briefing_sections, household_context, visible_civic_alerts)
@@ -2125,6 +2126,7 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
                 deck = [slot for slot in entries if not slot.get("manual_only")]
             state["deck_count"] = len(deck)
             state["deck_index"] = next(i for i, slot in enumerate(deck) if slot["key"] == entry["key"])
+            state["deck_groups"] = deck_groups(deck)
             state["card_remaining"] = cursor.remaining(entry, now)
             if showing_movie:
                 state["family_video"] = movies.label()
@@ -2146,9 +2148,11 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
                 logo_key = None
             elif entry["key"] != logo_key:
                 logo_key, logo_started = entry["key"], now
-            logo_sweep = animations_allowed and state["view"] in HEADER_MOTION_VIEWS and 0 <= now - logo_started < .5
-            if logo_sweep:
-                state["card_entry_logo_step"] = min(4, int((now - logo_started) * 10))
+            entry_sweep = animations_allowed and 0 <= now - logo_started < .5
+            if entry_sweep:
+                state["deck_step"] = int((now - logo_started) * 10)
+                if state["view"] in HEADER_MOTION_VIEWS:
+                    state["card_entry_logo_step"] = state["deck_step"]
             if (state["view"] == "flight_scene" and screen.gl and backend_available
                     and not (settings_open or help_open or sleeping or error or config.get("guest_mode"))):
                 state["scene_elapsed"] = max(0., now - logo_started) if animations_allowed else 0.
@@ -2176,6 +2180,9 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
             guard = (transition_signature(current_status, config, entries, backend_available, wall_now)
                      if animations_allowed and state["view"] in ANIMATED_VIEWS else None)
             frame = card_transition.render(frame, entry["key"], guard, now, view=state["view"], enabled=animations_allowed)
+            if card_transition.active:
+                # Do not wipe one cursor into another or leave half a page behind.
+                _deck_progress(ImageDraw.Draw(frame), state)
             draw_controls(frame)
             echo_shopping.add_to_ticker(
                 state, now, wall_now, permitted=private_display_ready and not sleeping
@@ -2237,7 +2244,7 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
                 clock.tick(30 if screen.gl else 24)
             else:
                 clock.tick((30 if screen.gl else 12) if transitioning else
-                           (12 if screen.gl or animated_radar or logo_sweep or notes.job else 8 if weather_motion else 4))
+                           (12 if screen.gl or animated_radar or entry_sweep or notes.job else 8 if weather_motion else 4))
     finally:
         if hasattr(connection, "board_sleeping"):
             connection.board_sleeping = None

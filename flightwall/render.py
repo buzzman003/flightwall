@@ -18,6 +18,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from PIL import Image, ImageDraw
 
 from .timers import COMPLETED_RETENTION
+from .rotation_tiles import draw_tile
 from .time_format import format_leave_clock, format_time
 
 BASE_SIZE = (512, 256)
@@ -297,8 +298,7 @@ def _deck_position(state):
 def _deck_progress(draw, state):
     """Show the actual eligible rotation, never a fixed list of view types.
 
-    Normal decks show every square. Very large decks have bounded pages with
-    an explicit index/total, retaining readable dots without covering content.
+    Large decks use 24-slot pages with a short bar per page above the tiles.
     No keys, names or hidden-card counts are sent to the renderer.
     """
     position = _deck_position(state)
@@ -306,7 +306,14 @@ def _deck_progress(draw, state):
         return
     page_start, visible, left = position
     count, index = state["deck_count"], state["deck_index"]
+    groups = state.get("deck_groups")
+    categorized = isinstance(groups, (tuple, list)) and len(groups) == count
     draw.rectangle((300 if count > 12 else left - 4, 234, 498, 254), fill=BG)
+    if categorized and count > 24:
+        pages = (count + 23) // 24
+        for page in range(pages):
+            x = 497 - (pages - page) * 8
+            draw.line((x, 234, x + 4, 234), fill=WHITE if page == page_start // 24 else MUTED)
     remaining = state.get("card_remaining")
     if type(remaining) in (float, int) and math.isfinite(remaining) and 0 <= remaining <= 1:
         ring = (left - 21, 237, left - 7, 251)
@@ -316,7 +323,11 @@ def _deck_progress(draw, state):
     for offset in range(visible):
         x = left + (offset % 12) * 8
         y = 237 + (offset // 12) * 10 if count > 12 else 242
-        draw.rectangle((x, y, x + 4, y + 4), fill=CYAN if page_start + offset == index else LINE)
+        slot = page_start + offset
+        if categorized:
+            draw_tile(draw, x, y, groups[slot], slot == index, state.get("deck_step"))
+        else:
+            draw.rectangle((x, y, x + 4, y + 4), fill=CYAN if slot == index else LINE)
 
 
 def _arrow(draw, x, y, width=45, color=AMBER):

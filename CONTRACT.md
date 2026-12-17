@@ -1,3 +1,11 @@
+## 0.4.100 Rotation squares
+
+Derive each square's topic from the final eligible slots in display order.
+Include repeated pages and manual navigation as appropriate. Keep topic
+codes local to the GUI. Never send identifiers, titles or hidden categories
+to the footer. Update the white cursor immediately, including during wipes.
+Keep the ring, ticker bounds, fixed LED pitch and motion preference intact.
+
 ## 0.4.98 Held flight views and Companion
 
 Space holds the card selection. Continue checking scene eligibility,

@@ -3,11 +3,12 @@ from copy import deepcopy
 from datetime import datetime, timezone
 from unittest.mock import patch
 
-from PIL import Image, ImageDraw
+from PIL import Image, ImageChops, ImageDraw
 
 from flightwall.display import RotationCursor
 from flightwall.household_policy import build_rotation
-from flightwall.render import _deck_progress, CYAN, LINE, BG
+from flightwall.render import _deck_progress, compose_display_overlays, CYAN, LINE, BG, WHITE
+from flightwall.rotation_tiles import deck_groups
 
 NOW = datetime(2026, 10, 31, 18, tzinfo=timezone.utc)
 
@@ -54,3 +55,58 @@ def test_private_cards_never_contribute_to_the_eligible_deck():
     cursor.select(baseline+[{'key':'temporarily-visible','view':'inspiration','duration_seconds':15}],len(baseline),0)
     cursor.reconcile(baseline,1)
     assert cursor.index < len(baseline)
+
+
+def _tiles(groups, index, **state):
+    frame = Image.new("RGB", (512, 256), BG)
+    _deck_progress(ImageDraw.Draw(frame), dict(deck_count=len(groups), deck_index=index,
+                                              deck_groups=groups, card_remaining=.6, **state))
+    return frame
+
+
+def test_rotation_groups_are_visual_categories_only_and_keep_repeated_pages():
+    views = ("home", "details", "operating_map", "flight_scene", "trip_map", "trip_map",
+             "nearby", "airport_today", "national_radar", "trip_weather", "weather",
+             "guest_staying", "home_headlines", "home_events", "civic_alert", "custody_outlook",
+             "today_activities", "dinner_options", "personal", "couple_photos", "camera_highlights")
+    groups = deck_groups([{"view": view, "key": f"private:{i}", "item": {"title": "private"}}
+                          for i, view in enumerate(views)])
+    assert groups == (("home",) + ("flight",) * 5 + ("nearby",) + ("weather",) * 4 +
+                      ("host",) + ("news",) * 3 + ("family",) * 4 + ("album", "camera"))
+    assert deck_groups([{"view": "unrecognized"}]) == ("other",)
+    distinct = list(dict.fromkeys(groups))
+    # Each group is distinct even with the current card elsewhere.
+    frame = _tiles(distinct + ["home"], len(distinct))
+    left = 497 - (len(distinct) + 1) * 8
+    icons = [frame.crop((x, 242, x + 5, 247)) for x in range(left, left + len(distinct) * 8, 8)]
+    assert len({icon.tobytes() for icon in icons}) == len(distinct)
+    assert all(BG not in set(icon.getdata()) for icon in icons)
+    assert len(icons[distinct.index("flight")].getcolors()) == 3
+    assert len(icons[distinct.index("weather")].getcolors()) == 4
+
+
+def test_cursor_keeps_tile_and_glint_local_and_never_covers_ticker_or_ring():
+    groups = ("flight", "weather", "family", "nearby") * 6
+    for index in (0, 11, 12, 23):
+        frame = _tiles(groups, index)
+        x, y = 401 + (index % 12) * 8, 237 + (index // 12) * 10
+        assert frame.getpixel((x - 1, y - 1)) == frame.getpixel((x + 5, y + 5)) == (255, 255, 255)
+        assert len(frame.crop((x, y, x + 5, y + 5)).getcolors()) >= 3
+        assert ImageChops.difference(frame, _tiles(groups, index, deck_step=2)).getbbox() == (x, y, x + 5, y + 5)
+        state = {"shopping_list": {"items": [{"name": "Milk"}]}, "deck_index": index, "deck_count": 24}
+        ticker = compose_display_overlays(frame, state, NOW)
+        assert ImageChops.difference(ticker, frame).getbbox() == (15, 244, 374, 255)
+        assert frame.crop((380, 237, 395, 252)).tobytes() == _tiles(groups, 0).crop((380, 237, 395, 252)).tobytes()
+
+
+def test_each_page_uses_its_own_groups_including_short_final_page():
+    groups = ("home",) * 24 + ("weather",) * 24 + ("album",)
+    for index, x, group in ((0, 401, "home"), (24, 401, "weather"), (48, 489, "album")):
+        frame = _tiles(groups, index)
+        assert frame.getpixel((473 + index // 24 * 8, 234)) == WHITE
+        assert frame.crop((x, 237, x + 5, 242)).tobytes() == _tiles([group], 0).crop((489, 242, 494, 247)).tobytes()
+    assert _tiles(["flight"] * 256, 255).getpixel((488, 234)) == BG
+    for malformed in (None, "news", ["news"]):
+        frame = Image.new("RGB", (512, 256), BG)
+        _deck_progress(ImageDraw.Draw(frame), dict(deck_count=2, deck_index=1, deck_groups=malformed))
+        assert frame.tobytes() == squares(2, 1).tobytes()

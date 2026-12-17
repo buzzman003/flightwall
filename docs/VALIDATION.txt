@@ -1,3 +1,13 @@
+0.4.100 ROTATION SQUARES
+
+Use synthetic rotations to compare flight and weather tiles, mixed groups,
+page boundaries, short last pages and fallback markers. Check arrow keys,
+manual-only nearby slots, private expiry, motion off, the countdown and
+ticker with both display paths. The current card should have one white
+frame, including during a wipe. Confirm color separation and visibility
+from the family's normal seating distance on the actual TV. A desktop
+preview cannot establish its brightness or color calibration.
+
 0.4.99 LIVE FLIGHT VIEW, TERMINALS AND COMPANION
 
 Synthetic Space tests check movement through a full shot cycle, new fixes,
