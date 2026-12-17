@@ -262,6 +262,23 @@ def flight_scene(state, now, config=None):
         return None
     if link := datalink_for_scene(state, config, phase, now):
         scene["datalink"] = link
+    brief = state.get("operating_brief")
+    if (isinstance(brief, dict) and config.get("guest_mode") is False
+            and not scene.get("taxi_replay") and provider.get("status") == "fresh"):
+        side = ("origin" if phase in ("gate_out", "taxi_out") or
+                (phase == "airborne" and from_origin < scene["remaining_miles"]) else "destination")
+        info = brief.get(side)
+        if isinstance(info, dict):
+            coverage = {"none": "NO GROUND OR TOWER FEED", "live": "GROUND + TOWER LIVE",
+                        "partial": "PARTIAL ATC COVERAGE"}.get(info.get("status")) if isinstance(info.get("status"), str) else None
+            letter = info.get("letter")
+            labels = [scene[side], coverage] if coverage else [scene[side]]
+            if isinstance(letter, str) and len(letter) == 1 and "A" <= letter <= "Z":
+                labels.append("D-ATIS "+letter)
+            if type(brief.get("revision")) is int and 1 < brief["revision"] < 10000:
+                labels.append("PLAN REV "+str(brief["revision"]))
+            if len(labels) > 1:
+                scene["brief_label"] = "  /  ".join(labels)
     try:
         if not scene.get("taxi_replay"):
             _weather(state, config, now, scene, from_origin)

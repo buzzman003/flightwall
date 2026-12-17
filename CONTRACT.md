@@ -1,3 +1,17 @@
+## 0.4.109 Operating flight reports
+
+Use fresh operating roster context and the existing private Airframes
+connection. Limit airport and route requests to a single eligible leg,
+respect disabled cards, reject ambiguous or cancelled matches and never
+use a radio receiver as evidence of aircraft position. An unavailable
+directory is unknown. A zero requires explicit live feed counts.
+Keep reduced coverage, verified D-ATIS fields and planned paths in RAM.
+Only send a coverage label, verified bulletin letter and revision to the
+TV. Keep reports out of maintenance status, Alexa and public endpoints.
+The paired owner may see a milestone recap drawn from existing history.
+Coverage email is user-initiated in the local mail client. No recipients,
+itineraries, recordings or automatic sends are added.
+
 ## 0.4.108 Direct listening during the operating animation
 
 Audio from Airframes is off by default. Only the focused local live scene

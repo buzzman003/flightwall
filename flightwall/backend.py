@@ -96,6 +96,8 @@ class Runtime:
         self.feeds = FlightFeeds(data_dir, nearby_view_active=self.nearby_view_is_active)
         from .flight_radio import FlightRecorder
         self.recorder = FlightRecorder(data_dir)
+        from .flight_reports import FlightReports
+        self.flight_reports = FlightReports(data_dir)
         self.weather = WeatherFeed(data_dir, self.config.get)
         self.trip_weather = TripWeatherFeed(data_dir, self.config.get)
         self.environment = FlightEnvironmentFeed(data_dir, self.config.get)
@@ -275,6 +277,11 @@ class Runtime:
         status["operating_status"] = operating_status
         status["operating_flight"] = operating
         status["operating_live"] = copy.deepcopy(operating_live)
+        try:
+            if briefing := self.flight_reports.display(status, config, now):
+                status["operating_brief"] = briefing
+        except (OSError, ValueError, KeyError, TypeError, OverflowError):
+            pass
         tv_config["taxi_tracking_enabled"] = config.get("taxi_tracking_enabled") is True
         tv_config["datalink_enabled"] = config.get("datalink_enabled") is True
         if (tv_config["taxi_tracking_enabled"] and snapshot.get("demo") is False
@@ -542,6 +549,7 @@ class Runtime:
         status = self.display_status(now)
         status.pop("operating_taxi", None)
         status.pop("operating_datalink", None)
+        status.pop("operating_brief", None)
         status["config"].pop("taxi_tracking_enabled", None)
         status["config"].pop("datalink_enabled", None)
         status.pop("photo_focus", None)
@@ -929,6 +937,11 @@ class Runtime:
                                          self.feeds.operating_status_for_config(config, selected, captured), captured)
                 except Exception:
                     self.recorder.latest = None  # Damaged optional media must not stop live updates.
+            try:
+                self.flight_reports.update({"snapshot": snapshot, "operating_status": provider},
+                                           self.config.get(), datetime.now(timezone.utc))
+            except Exception:
+                pass  # Never interrupt live tracking for an optional airport report.
             if config["updates_enabled"] and tick - last_update >= config["update_interval_minutes"] * 60:
                 self.check_updates()
                 last_update = time.monotonic()
@@ -1146,6 +1159,7 @@ class Runtime:
             "remove_shopping_item": lambda payload: self._shopping_edit("remove", payload),
             "clear_shopping_list": self.clear_shopping_list, "show_shopping_list": self.show_shopping_list,
             "get_display_status": self.display_status,
+            "companion_flight_report": self.flight_reports.companion,
             "companion_photo_focus": self.set_photo_focus,
             "companion_key": self.dinner_options._key,
             "companion_meals": self.personal.list_items,

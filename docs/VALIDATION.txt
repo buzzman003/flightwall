@@ -1,3 +1,13 @@
+0.4.109 FLIGHT REPORTS
+
+Offline tests cover directory outages, zero feed counts, misclassified
+UHF channels, bulletin integrity, stale data, reverse legs sharing one
+number, incomplete or conflicting route versions, recap gaps, guest
+and demo suppression and the manual email link. Phone layouts use
+synthetic data. Mail delivery depends on the user's installed client.
+Provider data availability varies by airport, time and plan. No test
+can guarantee a specific route, verified bulletin, receiver or voice.
+
 0.4.108 LIVE RADIO LISTENING
 
 Synthetic tests exercise the complete link from the caption index through

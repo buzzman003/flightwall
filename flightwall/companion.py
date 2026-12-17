@@ -326,7 +326,13 @@ class Companion:
                 and config.get("guest_mode") is False):
             from .echo_shopping import read_shopping_items
             alexa_items = read_shopping_items(self.parent.data_dir)
+        report = self.callbacks.get("companion_flight_report")
+        try:
+            flights = report(person, board, config, now) if callable(report) else None
+        except (OSError, ValueError, KeyError, TypeError, OverflowError):
+            flights = None
         return {"person": person, "today": str(day), "tomorrow": str(day + timedelta(days=1)),
+                "flightReport": flights,
                 "alexaShoppingCount": len(alexa_items) if alexa_items is not None else None,
                 "pantryPick": pantry_pick,
                 "pantry": pantry, "yesterdayDinner": yesterday,

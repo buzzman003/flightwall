@@ -408,6 +408,13 @@ def hud(scene, size, inside, night, *, shot=None):
     if "ADSB.lol" in caption:
         caption += "   /   ODbL 1.0"
     text(right,u(65),caption,16,ICE,"rm")
+    if (scene.get("brief_label") and not history and not replay and not radio and not scene.get("preview")
+            and not scene.get("top_reserved_fraction") and not scene.get("datalink")):
+        label = scene["brief_label"]
+        width = max(u(252), round(_font(u(15)).getlength(label))+u(26))
+        d.rounded_rectangle((left,u(103),left+width,u(154)),u(8),fill=INK)
+        text(left+u(12),u(119),label,15,GOLD if "NO GROUND" in label else AQUA)
+        text(left+u(12),u(140),"Airframes.io + community feeders",12,ICE)
     if adsb and not replay and not history and (surface or rollout):
         from .atl_radio import listening_hint
         if channel := listening_hint(scene):

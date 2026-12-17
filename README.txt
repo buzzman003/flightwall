@@ -1,3 +1,18 @@
+FLIGHT WALL 0.4.109 — AIRPORT RADIO AND FLIGHT REPORTS
+
+Refresh your paired Companion page. Open Flight report under Where’s Buzz?
+The summary flags airports where Airframes sees no live ground or tower
+feeds. Expand it to check individual services, last check times, recent
+digital airport weather and any verified changes to the reported route.
+Email coverage report opens a draft in your mail app. Choose a recipient
+and send it yourself. The draft leaves out your flight number and schedule.
+
+The live animation identifies the relevant airport and can show coverage,
+D-ATIS letter and route revision. The owner's paired Companion also shows
+recaps from up to two recorded flights with landing or arrival reports.
+Caption counts do not measure audible calls. Keep using approved sources
+for flight operations. This display is for family viewing only.
+
 FLIGHT WALL 0.4.108 — RADIO ON THE LIVE FLIGHT
 
 With private listening enabled for the day, the 3D flight card can play

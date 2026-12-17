@@ -10,6 +10,7 @@ let pantryDirty=false, checkingPantry=false, pantryPage=[], pantryFeedback='', p
 const pantryAnswers=new Map(), weeklyAnswers=new Set();
 let pickTimer, pickAttempts=0;
 function clearPage() {
+  drawFlightReport(null);
   session++;
   window.familyMedia?.reset?.();
   window.familyShare?.reset();
@@ -623,6 +624,120 @@ function drawYesterday(meal) {
   }
   ask(false);
 }
+function routeDiagram(plan) {
+  // One scale for both revisions. Fit the short way across the antimeridian.
+  const paths=[plan.previous,plan.points].map(points=>Array.isArray(points)?points:[]);
+  if(paths[1].length<2)return null;
+  const [lat,lon]=paths[1][0], factor=Math.max(.1,Math.cos(lat*Math.PI/180));
+  const traces=paths.map(points=>points.map(([y,x])=>[(((x-lon+540)%360)-180)*factor,lat-y]));
+  const xs=traces.flat().map(p=>p[0]), ys=traces.flat().map(p=>p[1]);
+  const dx=Math.max(...xs)-Math.min(...xs),dy=Math.max(...ys)-Math.min(...ys);
+  const scale=Math.min(264/(dx||.001),94/(dy||.001));
+  const project=([x,y])=>[150+scale*(x-Math.min(...xs)-dx/2),61+scale*(y-Math.min(...ys)-dy/2)];
+  const svg=(tag,attributes)=>{
+    const el=document.createElementNS('http://www.w3.org/2000/svg',tag);
+    for(const [k,v] of Object.entries(attributes))el.setAttribute(k,v);
+    return el;
+  };
+  const diagram=svg('svg',{class:'chart',viewBox:'0 0 300 122',role:'img','aria-label':'Reported plan schematic. '+plan.summary});
+  for(let x=30;x<300;x+=30) diagram.append(svg('path',{d:'M'+x+' 0v122',stroke:'#183652'}));
+  for(let y=30;y<122;y+=30) diagram.append(svg('path',{d:'M0 '+y+'h300',stroke:'#183652'}));
+  const north=svg('text',{x:9,y:17,fill:'#b9cee4'});north.textContent='N ↑';diagram.append(north);
+  traces.forEach((trace,i)=>{
+    if(trace.length<2)return;
+    const coords=trace.map(project);
+    diagram.append(svg('polyline',{points:coords.map(p=>p.join(',')).join(' '),fill:'none',
+      stroke:i?'#6be2ef':'#f0b762','stroke-width':i?3:2,'stroke-linejoin':'round','stroke-dasharray':i?'none':'5 4'}));
+    if(i)coords.forEach(([cx,cy],index)=>{
+      const end=index===0||index===coords.length-1;
+      diagram.append(svg('circle',{cx,cy,r:end?4.3:2.4,fill:end?'#fff':'#6be2ef',stroke:'#0d2540'}));
+    });
+  });
+  return diagram;
+}
+function drawFlightReport(report) {
+  const shell=$('flightReport'),body=$('reportBody');
+  if(!shell||!body)return;
+  body.replaceChildren();
+  shell.hidden=!report;
+  $('radioHeadline').textContent='';
+  if(!report){shell.open=false;return;}
+  const {current,past}=report;
+  function add(parent,tag,text,style=''){
+    const el=node(tag,text);el.className=style;parent.append(el);return el;
+  }
+  const airports=current?.airports||[];
+  const off=airports.filter(a=>a.radio?.status==='none').map(a=>a.code);
+  const partial=airports.some(a=>a.radio?.status==='partial');
+  const full=airports.every(a=>a.radio?.status==='live');
+  shell.classList.toggle('needsCheck',!!current&&!full);
+  const headline=!current?'Recent flights · '+past.length:
+    off.length?'No ground or tower feeds · '+off.join(' & '):
+    full?'Ground and tower live · '+airports.map(a=>a.code).join(' & '):
+    partial?'Partial radio coverage':airports.some(a=>a.state==='pending')?'Checking airport coverage…':'Radio coverage uncertain';
+  $('radioHeadline').textContent=headline;
+  if(current){
+    const route=airports.map(a=>a.code).join(' → ');
+    add(body,'p',current.number+'  ·  '+route+'  ·  '+at(current.start),'currentLeg');
+    const email=['Airport radio coverage',headline,''];
+    for(const airport of airports){
+      const card=add(body,'article','');
+      add(card,'h3',airport.code+'  ·  '+(airport.role==='departure'?'Departure':'Arrival'));
+      const radio=airport.radio;
+      const pills=add(card,'div','','feeds');
+      const labels=[];
+      for(const [label,count] of [['Ground',radio?.ground],['Tower',radio?.tower]]){
+        const text=label+' '+(count==null?'unknown':count===0?'offline':count+' live');
+        add(pills,'span',text,count==null?'':count?'on':'off');labels.push(text);
+      }
+      const stamp=radio?'Checked '+at(radio.checked_at):airport.state==='pending'?'Checking feeds…':
+        airport.state==='stale'?'Last check expired':'Check unavailable';
+      const history=radio?.calls_24h!=null?' · '+radio.calls_24h+' calls in 24h':'';
+      add(card,'p',stamp+history,'hint');
+      email.push(airport.code+' · '+labels.join(' · '),stamp+history,'');
+      const a=airport.atis;
+      if(a&&!a.unverified){
+        add(card,'p','D-ATIS'+(a.letter?' '+a.letter:'')+' · '+at(a.issued_at));
+        add(card,'p',a.weather||'No verified weather details in this bulletin.','hint');
+      }else{
+        add(card,'p',a?.unverified?'D-ATIS couldn’t be verified.':current.atis_status==='pending'?
+          'Checking D-ATIS…':current.atis_status==='ready'?'No recent D-ATIS received.':'D-ATIS check unavailable.','hint');
+      }
+    }
+    const section=add(body,'article',''),p=current.plan;
+    add(section,'h3',p?(p.changed?'Route changed':'Reported route')+' · v'+p.version:'Route plan');
+    if(p){
+      add(section,'p',p.summary);
+      const chart=routeDiagram(p);
+      if(chart)section.append(chart);
+      add(section,'p',p.kind+' · '+at(p.at)+(chart?' · Planned path in blue'+
+        (p.previous?.length?', previous in dashed gold':'')+'.':''),'hint');
+    }else add(section,'p',({later:'Checks begin two hours before departure.',pending:'Checking for a plan…',
+      ready:'No verified plan for this leg yet.'})[current.plan_status]||'Route check unavailable.','hint');
+    email.push('Coverage can change. Approach and center may differ.','Airframes.io and its community of feeders · https://airframes.io/');
+    body.append(control('Email coverage report ↗',()=>{
+      window.location.href='mailto:?subject='+encodeURIComponent('Flight Wall · '+route+' radio coverage')+
+        '&body='+encodeURIComponent(email.join('\r\n'));
+    },'wide'));
+    add(body,'p','Opens your email app. Choose the recipient before sending.','hint');
+  }
+  if(past.length)add(body,'p','Recent flights','tag');
+  for(const leg of past){
+    const card=add(body,'article','');
+    add(card,'h3',leg.number+' · '+leg.origin+' → '+leg.destination);
+    for(const [label,value] of [['Left gate',leg.out_at],['Landed',leg.landed_at],['At gate',leg.in_at]])
+      if(value)add(card,'p',label+' · '+at(value));
+    if(!leg.in_at)add(card,'p','Gate arrival unconfirmed.');
+    const duration=leg.block_minutes;
+    const items=[duration!=null?Math.floor(duration/60)+'h '+duration%60+'m gate to gate':'',
+      leg.radio_matches==null?'Radio count unavailable':leg.radio_matches+' matched captions',
+      leg.tracking_gaps?'Tracking gaps':''];
+    add(card,'p',items.filter(Boolean).join(' · '),'hint');
+  }
+  add(body,'p','Airport receivers can change. Approach and center coverage may differ. Family display only.','hint');
+  const credit=add(body,'a','Airframes.io and its community of feeders','hint');
+  credit.href='https://airframes.io/';credit.target='_blank';credit.rel='noopener noreferrer';
+}
 function draw(next) {
   if(data && (data.person!==next.person || data.session.device!==next.session.device)) clearPage();
   const previous=data;
@@ -640,6 +755,7 @@ function draw(next) {
   updateCountdown();
   $('zone').textContent='Board time · '+next.timezone.replaceAll('_',' ');
   drawBuzz(next.buzz);
+  drawFlightReport(next.flightReport);
   drawYesterday(next.yesterdayDinner);
   $('meals').replaceChildren();
   const summaryDates=[next.today,next.tomorrow];
@@ -725,6 +841,7 @@ async function refresh(images=false, day=menu) {
     window.familyNotes?.draw();
     return true;
   } catch(e) {
+    drawFlightReport(null);
     if(data && data.session.remaining*1000<=performance.now()-receivedAt)clearPage();
     tell(e.message);
   }

@@ -7,6 +7,24 @@ p{margin:8px 0 12px}.tag{font:bold 12px ui-monospace,monospace;color:var(--cyan)
 h1,h2{margin:0 0 14px;font-weight:720;line-height:1.14;letter-spacing:-.03em}h1{font-size:clamp(26px,8vw,40px)}h2{font-size:23px}
 .flight{background:radial-gradient(#5083a429 1px,transparent 1.4px) 0 0/6px 6px,linear-gradient(110deg,#0c243b,#143654);border-color:#255074}
 #route{font-family:ui-monospace,monospace}.metric{display:flex;justify-content:space-between;gap:10px;padding:9px 0;border-top:1px solid #ffffff1a}
+#flightReport{background:#061624d9;border:1px solid #39536a;border-radius:15px;margin:0 0 14px;overflow:hidden}
+#flightReport summary{margin:0;padding:14px 16px;color:var(--cyan)}
+#radioHeadline{display:block;margin-top:4px;color:var(--ink);font-size:16px;line-height:1.35;overflow-wrap:anywhere}
+#flightReport.needsCheck #radioHeadline{color:var(--sun)}
+#reportBody{padding:0 16px 14px;overflow-wrap:anywhere}
+#reportBody article{padding:12px 0;border-top:1px solid #ffffff26}
+#reportBody h3{margin:0;font-size:16px;color:var(--ink)}
+#reportBody p{margin:5px 0 0;font-size:14px;color:#d6e7f8}
+#reportBody .hint{font-size:13px;color:var(--mute)}
+#reportBody a{color:var(--cyan)}
+#reportBody .feeds{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}
+#reportBody .feeds span{border:1px solid #617da0;border-radius:7px;padding:4px 8px;font:600 13px/1.3 ui-monospace,monospace}
+#reportBody .feeds .off{color:var(--sun);border-color:#946732}
+#reportBody .feeds .on{color:#77e9b2;border-color:#26785c}
+#reportBody .chart{display:block;width:100%;height:auto;aspect-ratio:300/122;background:#0d2540;border-radius:10px;margin-top:10px}
+#reportBody .chart text{font:600 11px ui-monospace,monospace}
+#reportBody .tag{margin:18px 0 8px;color:var(--cyan)}
+#reportBody .currentLeg{font:600 14px/1.5 ui-monospace,monospace;color:var(--cyan);margin-bottom:10px}
 .metric strong{text-align:right;overflow-wrap:anywhere}.important{color:var(--sun)}.metric span{flex-shrink:0;color:#c4d6ea}
 button,input,textarea{font:inherit;color:inherit;border-radius:12px;border:1px solid #36526d;padding:11px;min-width:0}
 input,textarea{display:block;width:100%;background:#091829;margin:6px 0 12px}textarea{resize:vertical;margin:0}label{font-weight:550;font-size:15px}input{font-size:16px}

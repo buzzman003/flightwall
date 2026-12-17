@@ -92,6 +92,9 @@ def fresh_household_status(status, config, now=None, *, backend_available=True):
         result["nearby_status"] = "stale" if status.get("nearby_status") in {"ready", "stale"} else "unavailable"
     from .flight_alerts import fresh_status
     result["operating_status"] = fresh_status(status.get("operating_status"), now, backend_available=backend_available)
+    if (not backend_available or config.get("demo") is not False or config.get("guest_mode") is not False
+            or result["operating_status"].get("status") != "fresh"):
+        result.pop("operating_brief", None)
     if (not backend_available or not taxi_enabled(config) or (status.get("snapshot") or {}).get("demo") is not False
             or result["operating_status"].get("status") != "fresh"):
         result.pop("operating_taxi", None)
@@ -193,6 +196,7 @@ def entry_render_state(status, config, entry, now=None):
              "operating_live": status.get("operating_live"),
              "operating_taxi": status.get("operating_taxi") if view == "flight_scene" else None,
              "operating_datalink": status.get("operating_datalink") if view == "flight_scene" else None,
+             "operating_brief": status.get("operating_brief") if view == "flight_scene" else None,
              "backend_available": status.get("backend_available", True),
              "trip_weather": status.get("trip_weather", {}),
              "national_radar": status.get("national_radar", {}),

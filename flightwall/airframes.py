@@ -26,7 +26,9 @@ _UTC = timezone.utc
 _AGE = timedelta(minutes=15)
 _USAGE = "airframes-usage.json"
 _RETRY_FILES = {"nearby": "airframes-nearby-retry.json",
-                "transmissions": "airframes-transmissions-retry.json"}
+                "transmissions": "airframes-transmissions-retry.json",
+                "frequencies": "airframes-frequencies-retry.json",
+                "atis": "airframes-atis-retry.json", "plans": "airframes-plans-retry.json"}
 _LOCK = Lock()
 _MAX_BYTES = 1_500_000
 _HOURLY, _DAILY = 500, 5000
@@ -35,8 +37,10 @@ _HOURLY, _DAILY = 500, 5000
 _RESERVE_DAY = 960
 # Archive lookups also yield to the 90-second nearby feed (40 per hour).
 _ROUTES = {"messages": "/v1/messages", "transcripts": "/v1/atc/transcripts",
+           "frequencies": "/v1/atc/frequencies", "atis": "/v1/atis", "plans": "/v1/route-plans",
            "nearby": "/v1/flights/live", "transmissions": "/v1/atc/transmissions"}
-_INTERVAL = {"messages": 60, "transcripts": 20, "nearby": 90, "transmissions": 3}
+_INTERVAL = {"messages": 60, "transcripts": 20, "nearby": 90, "transmissions": 3,
+             "frequencies": 5, "atis": 120, "plans": 60}
 _HEX = re.compile("[A-Fa-f0-9]{6}")
 _FIELDS = ("sourceType", "linkDirection", "fromHex", "toHex", "timestamp",
            "tail", "flightNumber", "label")
@@ -157,15 +161,19 @@ def _usage(directory, stamp):
 def _limits(endpoint, stamp):
     # The ledger already includes earlier polls. Only reserve the polls
     # still possible before the next UTC hour, rounding up per source.
-    if endpoint not in ("nearby", "transmissions"):
+    briefing = endpoint in ("frequencies", "atis", "plans")
+    if endpoint not in ("nearby", "transmissions") and not briefing:
         return _HOURLY, _DAILY
     seconds = 3600 - stamp % 3600
     sources = ("messages", "transcripts")
     daily = _DAILY - _RESERVE_DAY
-    if endpoint == "transmissions":
+    if endpoint == "transmissions" or briefing:
         sources += ("nearby",)
         daily -= 40 * 24
     reserved = sum(1 + (seconds - 1) // _INTERVAL[source] for source in sources)
+    if briefing:
+        reserved += 60  # Keep room for archive lookups during this hour.
+        daily -= 240
     return _HOURLY - reserved, daily
 
 
@@ -269,8 +277,19 @@ class AirframesClient:
                         return []
                     if usage["blocked"]:
                         private_json(path, usage)
-                    rows = data["data"] if endpoint in ("transcripts", "transmissions") else data
+                    if endpoint == "plans":
+                        rows = data["plans"]
+                        if data.get("has_more") is not False:
+                            raise ValueError  # Incomplete revision history.
+                    elif endpoint in ("transcripts", "transmissions", "frequencies", "atis"):
+                        rows = data["data"]
+                    else:
+                        rows = data
                     if not isinstance(rows, list) or len(rows) > params["limit"]:
+                        raise ValueError
+                    if endpoint == "frequencies" and data.get("total", len(rows)) != len(rows):
+                        raise ValueError
+                    if endpoint in ("frequencies", "atis", "plans") and not all(isinstance(r, dict) for r in rows):
                         raise ValueError
                 except Exception:
                     _set_retry(self.root, usage, endpoint, stamp + 120)

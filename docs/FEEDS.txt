@@ -1,5 +1,35 @@
 OPTIONAL LIVE FLIGHTS, NEARBY TRAFFIC AND WEATHER
 
+0.4.109   AIRPORT REPORTS IN COMPANION
+
+With a private airframes.key, operating flight tracking, Where's Buzz?,
+flight details and animation enabled, the backend checks one operating
+leg from the current or next local day. Upcoming trips must also be
+visible to preview a future departure. The airport checks normally run
+every 30 minutes, then every 5 minutes from two hours before a flight.
+Route queries begin two hours before departure. They share the existing
+Airframes counters, give priority to tracking and radio, and require no
+additional paid FlightAware lookups. Opening Companion never polls the
+provider. A cold start can take a few moments to populate each field.
+
+Ground and tower counts refer to VHF channels with at least one live
+receiver. The 24-hour count is all calls on those channels. Neither an
+active channel nor a digital bulletin proves coverage of your callsign.
+An airport can have no ground or tower feed while center has coverage.
+Only verified digital bulletins under two hours old supply weather and
+an information letter. Unavailable or failed checks remain separate.
+
+An exact airline callsign, airport pair, time window and unambiguous
+provider leg are required for a reported route. Compare consecutive
+complete plans only. Blue and dashed gold lines join available planned
+points. These are schematic. Follow the separate live track for observed
+movement. A saved arrival can lack gate times or have tracking gaps.
+Only the owner's current paired session can read recent flight recaps.
+
+Data from Airframes.io and its community of feeders
+https://airframes.io/   https://docs.airframes.io/api/
+These reports never authorize sound. The separate day setting still applies.
+
 0.4.108   PRIVATE LISTENING FOR ONE OPERATING DAY
 
 Requires access to both Airframes transcript and transmission searches.

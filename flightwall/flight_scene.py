@@ -625,7 +625,7 @@ class FlightSceneRenderer:
                scene["groundspeed_knots"], scene["origin"], scene["destination"], scene["weather_station"],
                scene.get("gate_origin"), scene.get("gate_destination"), scene.get("aircraft_type"),
                tuple(sorted((scene.get("datalink") or {}).items())), camera["shot"],
-               gate_show.banner(scene, camera["shot"]))
+               gate_show.banner(scene, camera["shot"]), scene.get("brief_label"))
         if self.last_overlay != key:
             _upload(gl, self.overlay, hud(scene, size, inside, sun[1] < .04, shot=camera["shot"]))
             self.last_overlay = key
