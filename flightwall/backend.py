@@ -94,6 +94,8 @@ class Runtime:
         self._snapshot_cache_stamp = None
         self._demo_snapshot = demo_snapshot(datetime.now(timezone.utc))
         self.feeds = FlightFeeds(data_dir, nearby_view_active=self.nearby_view_is_active)
+        from .flight_radio import FlightRecorder
+        self.recorder = FlightRecorder(data_dir)
         self.weather = WeatherFeed(data_dir, self.config.get)
         self.trip_weather = TripWeatherFeed(data_dir, self.config.get)
         self.environment = FlightEnvironmentFeed(data_dir, self.config.get)
@@ -916,7 +918,17 @@ class Runtime:
                 provider = self.feeds.operating_status_for_config(config, selected, now)
                 self._vps_arrival(snapshot, config, selected, provider, now)
             except Exception:
+                self.recorder.latest = None
                 self.feeds.error = "Optional traffic feed is unavailable."
+            else:
+                # Capture even when a different card is visible. Recheck the
+                # event clock after network I/O. A replay never buys a fix.
+                try:
+                    captured = datetime.now(timezone.utc)
+                    self.recorder.update(self.feeds, snapshot, self.config.get(), selected,
+                                         self.feeds.operating_status_for_config(config, selected, captured), captured)
+                except Exception:
+                    self.recorder.latest = None  # Damaged optional media must not stop live updates.
             if config["updates_enabled"] and tick - last_update >= config["update_interval_minutes"] * 60:
                 self.check_updates()
                 last_update = time.monotonic()
@@ -1182,6 +1194,7 @@ class Runtime:
 
     def stop(self):
         self.stop_event.set()
+        self.recorder.latest = None
         self.feeds.datalink.close()
         if self.remote:
             self.remote.stop()

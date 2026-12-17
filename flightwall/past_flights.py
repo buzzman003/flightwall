@@ -1,0 +1,205 @@
+"""Local TV playback only. Replay never changes the live card clock or settings."""
+from __future__ import annotations
+
+import math
+
+from .card_preferences import card_enabled
+from .flight_history import FlightHistory, RETENTION
+
+
+SPEEDS = (1, 2, 4, 8, 16, 32, 64, 128)
+
+
+def _allowed(config):
+    return (config.get("demo") is False and config.get("guest_mode") is False
+            and card_enabled("flight_scene", config) and card_enabled("details", config)
+            and card_enabled("buzz_board", config))
+
+
+def _start_speed(flight):
+    return 8 if flight.duration > 600 else 1
+
+
+class PastFlights:
+    """The two most recent operating tracks and a monotonic playhead."""
+
+    def __init__(self, data_dir):
+        self._data_dir = data_dir
+        self._history = None
+        self.seek_serial = 0
+        self.radio_status = "ATC OFF / SETUP NEEDED"
+        self.clear()
+
+    def clear(self):
+        self.stop()
+        self.radio_summary = ""
+        self.flights = ()
+        self.selected = 0
+        self._refresh_at = 0
+        self._failed = False
+
+    def stop(self):
+        self._playing = None
+        self._anchor = 0
+        self._end_rendered = False
+        self.elapsed = 0.
+        self.paused = False
+        self.speed = 1
+
+    @property
+    def active(self):
+        return self._playing is not None
+
+    def refresh(self, config, now, tick):
+        if not _allowed(config):
+            self.clear()
+            return
+        cutoff = now - RETENTION
+        if self.active or (tick < self._refresh_at and all(cutoff <= f.start and f.end <= now for f in self.flights)):
+            return
+        self._refresh_at = tick + 5
+        selected = self.flights[self.selected].key if self.flights else None
+        try:
+            if self._history is None and self._data_dir is not None:
+                self._history = FlightHistory(self._data_dir)
+            recordings = self._history.flights(now) if self._history is not None else []
+            self.flights = tuple(f for f in recordings if cutoff <= f.start and f.end <= now
+                                 and math.isfinite(f.duration) and f.duration > 0)[:2]
+            self.selected = next((i for i, f in enumerate(self.flights) if f.key == selected), 0)
+            self._failed = False
+        except (AttributeError, KeyError, OSError, OverflowError, TypeError, ValueError):
+            self.flights, self.selected, self._failed = (), 0, True
+
+    def hold(self, tick):
+        """During a radio clip, leave the playhead where the clip started."""
+        self._anchor = tick
+
+    def _advance(self, tick):
+        if not self.paused:
+            self.elapsed += max(0., tick - self._anchor) * self.speed
+        self.hold(tick)
+
+    def handle(self, event, config, now, tick):
+        """Consume replay controls. Leave settings navigation and app exit to the TV."""
+        import pygame
+
+        if event.type == pygame.KEYDOWN:
+            key = event.key
+            if getattr(event, "repeat", False) and key in (
+                    pygame.K_SPACE, pygame.K_RETURN, pygame.K_ESCAPE, pygame.K_s):
+                return True
+        elif event.type == pygame.JOYBUTTONDOWN:
+            if event.button in (6, 8):
+                return False
+            key = {0: pygame.K_RETURN, 1: pygame.K_ESCAPE, 2: pygame.K_ESCAPE}.get(event.button)
+        elif event.type == pygame.JOYHATMOTION:
+            x, y = event.value
+            key = {(0, 1): pygame.K_UP, (0, -1): pygame.K_DOWN,
+                   (1, 0): pygame.K_RIGHT, (-1, 0): pygame.K_LEFT}.get((x, y))
+        elif event.type == pygame.JOYAXISMOTION:
+            return self.active
+        else:
+            return False
+        play = key in (pygame.K_RETURN, pygame.K_SPACE, pygame.K_KP_ENTER)
+        vertical = key in (pygame.K_UP, pygame.K_DOWN)
+        if not self.active:
+            if not (play or vertical):
+                return False
+            self.refresh(config, now, tick)
+            if self.flights:
+                if play:
+                    self._playing = self.flights[self.selected]
+                    self.speed = _start_speed(self._playing)
+                    self.seek_serial += 1
+                    self.hold(tick)
+                else:
+                    self.selected = (self.selected + (1 if key == pygame.K_DOWN else -1)) % len(self.flights)
+            return True
+        if not _allowed(config):
+            self.clear()
+            return True
+        self._advance(tick)
+        if key in (pygame.K_ESCAPE, pygame.K_s):
+            self.stop()
+        elif play:
+            self.paused = not self.paused
+        elif vertical:
+            index = SPEEDS.index(self.speed) + (1 if key == pygame.K_UP else -1)
+            self.speed = SPEEDS[max(0, min(index, len(SPEEDS)-1))]
+        elif key in (pygame.K_LEFT, pygame.K_RIGHT, pygame.K_HOME):
+            target = 0 if key == pygame.K_HOME else self.elapsed + (60 if key == pygame.K_RIGHT else -60)
+            self.elapsed = max(0., min(target, self._playing.duration))
+            self._end_rendered = False
+            self.seek_serial += 1
+        return True
+
+    def scene(self, config, now, tick):
+        if not _allowed(config):
+            self.clear()
+            return None
+        flight = self._playing
+        if flight is None:
+            return None
+        # Sample the last instant even at 128x. The TV may hold this final
+        # scene while playing a clip queued in the last stretch of the leg.
+        if flight.end > now or flight.start < now - RETENTION:
+            self.clear()
+            return None
+        if self._end_rendered and not self.paused and tick > self._anchor:
+            self.stop()
+            return None
+        self._advance(tick)
+        self.elapsed = min(self.elapsed, flight.duration)
+        self._end_rendered = self.elapsed == flight.duration
+        try:
+            scene = flight.scene_at(self.elapsed)
+            if isinstance(scene, dict) and scene.get("history_replay") is True:
+                return dict(scene, history_label=flight.label, history_elapsed=self.elapsed,
+                            history_duration=flight.duration, history_paused=self.paused,
+                            history_speed=self.speed)
+        except (AttributeError, KeyError, OSError, OverflowError, TypeError, ValueError):
+            pass
+        self.stop()
+        self._failed = True
+        return None
+
+
+def draw_past_flights(draw, config, past):
+    from .render import _text, _width, AMBER, CYAN, LINE, MUTED, WHITE
+
+    allowed = _allowed(config)
+    flights = past.flights if allowed and past else ()
+    _text(draw, (48, 49), "LAST TWO OPERATING FLIGHTS", MUTED, tracking=1)
+    _text(draw, (462, 49), "LOCAL REPLAY", AMBER, align="right")
+    if not flights:
+        if not allowed:
+            message = "REPLAY HIDDEN"
+            detail = "Family board only. Enable Operating flights, Buzz and Buzz in 3D."
+        elif past and past._failed:
+            message, detail = "CANNOT READ REPLAY", "Try opening Past Flights again in a moment."
+        else:
+            message, detail = "NO RECORDINGS YET", "Flights appear here once a track is saved."
+        _text(draw, (256, 95), message, WHITE, 2, align="center")
+        _text(draw, (256, 119), detail, MUTED, align="center")
+    for i, flight in enumerate(flights):
+        y = 64 + 46*i
+        selected = i == past.selected
+        color = AMBER if selected else WHITE
+        draw.rectangle((48, y, 462, y+40), outline=color if selected else LINE,
+                       fill=(20, 34, 37) if selected else (6, 14, 20))
+        _text(draw, (57, y+8), ">" if selected else str(i+1), color, 2)
+        label = flight.label.replace("→", ">")
+        scale = 2 if _width(label, 2) <= 374 else 1
+        _text(draw, (79, y+7), label, color, scale, max_width=374)
+        minutes, seconds = divmod(int(flight.duration), 60)
+        _text(draw, (79, y+27), f"{minutes//60}:{minutes%60:02}:{seconds:02}  /  STARTS AT {_start_speed(flight)}X", MUTED)
+        if selected:
+            _text(draw, (453, y+27), "ENTER OR A TO PLAY", CYAN, align="right")
+    if allowed and past:
+        _text(draw, (48, 159), past.radio_status, CYAN, max_width=412)
+        _text(draw, (48, 172), (past.radio_summary if flights else "") or
+              "Replay waits for radio clips to finish.", MUTED)
+    draw.line((48, 185, 462, 185), fill=LINE)
+    _text(draw, (48, 192), "UP/DOWN SELECT   TAB/RB NEXT GROUP   ESC/B CLOSE", WHITE)
+    _text(draw, (48, 207), "IN REPLAY   SPACE/A PAUSE   UP/DOWN SPEED   ESC/B BACK", MUTED)
+    _text(draw, (48, 219), "LEFT/RIGHT SEEK 1 MIN   HOME RESTART", MUTED)

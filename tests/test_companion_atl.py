@@ -22,14 +22,22 @@ const line=()=>{},node=(tag,text)=>({tag,text}),control=(label,click)=>({label,c
 const flight={number:'DL1234',origin:'NAS',destination:'ATL',phase:'planned'};
 for(const route of [flight,{...flight,origin:'ATL',destination:'VPS'}]){
   drawBuzz(route);
-  assert.equal(children.length,2);
+  assert.equal(children.length,4);
   assert.match(children[0].label,/Listen at ATL/);
   assert.match(children[1].text,/receiver is online/);
   assert.deepEqual(opens,[]);
   children[0].click();
   assert.deepEqual(opens.pop(),['https://atc.airframes.io/airports/katl/','_blank','noopener,noreferrer']);
 }
-for(const route of [{...flight,destination:'MIA',next_destination:'ATL'},null]){
+for(const route of [{...flight,destination:'MIA',next_destination:'ATL'}, {...flight,number:'DAL 0123'}]){
+  drawBuzz(route);
+  const radio=children.find(el=>el.label?.includes('Airframes ATC'));
+  assert.match(radio.label,/DAL123/);
+  assert.deepEqual(opens,[]);
+  radio.click();
+  assert.deepEqual(opens.pop(),['https://atc.airframes.io/','_blank','noopener,noreferrer']);
+}
+for(const route of [{...flight,destination:'MIA',number:'AA1234'},null]){
   drawBuzz(route);
   assert(!children.some(el=>el.click));
   assert.deepEqual(opens,[]);

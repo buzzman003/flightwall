@@ -11,8 +11,10 @@ GROUPS = (
     ('CARDS', tuple(CARD_LABELS)),
     ('MAPS', ('nearby_radius_miles', 'national_radar_scope', 'national_radar_flight_only')),
     ('TIMING', ('static_card_hours', *('timing:' + name for name in TIMING_LABELS))),
+    ('PAST FLIGHTS', ()),  # Local playback, never a settings patch.
     ('ICON LEGEND', ()),  # Read-only. Shift+Tab reaches this from Display.
 )
+PAST_GROUP = next(i for i, (title, _) in enumerate(GROUPS) if title == 'PAST FLIGHTS')
 
 # A fixed key for every household, independent of the currently eligible cards.
 # Read down the board/flight column, then the family/household column.
@@ -138,16 +140,19 @@ def _draw_legend(draw, frame):
     _text(draw, (118, 216), 'TAB/A NEXT GROUP   S/ESC/B CLOSE', MUTED)
 
 
-def draw_options(draw, config, group, selected, *, frame=None):
+def draw_options(draw, config, group, selected, *, frame=None, past=None):
     from .render import _text, PANEL, CYAN, WHITE, AMBER, MUTED
     title, rows = GROUPS[group % len(GROUPS)]
     draw.rectangle((36, 24, 476, 234), fill=PANEL, outline=CYAN)
     _text(draw, (48, 33), 'OPTIONS / ' + title, CYAN)
     _text(draw, (462, 33), f'{group + 1}/{len(GROUPS)}', MUTED, align='right')
-    if not rows:
+    if title == 'ICON LEGEND':
         return _draw_legend(draw, frame)
     if frame is not None:
         frame.info.pop('rotation_legend', None)
+    if title == 'PAST FLIGHTS':
+        from .past_flights import draw_past_flights
+        return draw_past_flights(draw, config, past)
     selected %= len(rows)
     start = (selected // 7) * 7
     _text(draw, (48, 49), 'TAB/A GROUP  UP/DOWN SELECT  LEFT/RIGHT CHANGE', MUTED)
@@ -164,6 +169,9 @@ def draw_options(draw, config, group, selected, *, frame=None):
             for n, x in enumerate(points):
                 draw.rectangle((x - 2, y + 10, x + 2, y + 14), fill=AMBER if n == nearest else MUTED)
     _text(draw, (48, 199), f'ROW {selected + 1}/{len(rows)} / CHANGES SAVE AUTOMATICALLY', MUTED)
-    _text(draw, (48, 216), 'S/ESC CLOSE / CARDS SHOW WHEN ELIGIBLE', MUTED)
     if group == 0:
+        _text(draw, (48, 216), 'S/ESC CLOSE', MUTED)
+        _text(draw, (136, 216), 'P PAST FLIGHTS', AMBER)
         _text(draw, (462, 216), 'SHIFT+TAB OR LB  ICON LEGEND', AMBER, align='right')
+    else:
+        _text(draw, (48, 216), 'S/ESC CLOSE / CARDS SHOW WHEN ELIGIBLE', MUTED)

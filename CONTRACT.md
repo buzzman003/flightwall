@@ -1,3 +1,22 @@
+## 0.4.104 Local operating replay and optional radio
+
+The TV reads private operating-replay.json directly. Never serve replay
+points, transcripts, audio, quotas or keys via status, Alexa, companion or
+maintenance routes. Only record matched operating scenes. An hour of gate
+artwork alone cannot displace a completed recording. The TV lists at most two
+tracks. Expire tracks after 30 days and radio after 28 days. Keep provider
+material out of backups. Reject replay in guest mode, demo, a backend outage
+or with hidden flight, Buzz or scene cards. Replay never mutates live feeds,
+freshness, timers, reminders, family presence, or the active operating leg.
+
+Radio requires independent local credentials, express opt-in and permission
+for this use, provider attribution and an eligible operating leg. Exact
+callsign is a flight match, never identification of a speaker. A confirmed
+airborne phase can continue radio during position gaps but cannot generate
+new positions. The one-flight test locks to one provider leg before its first
+query. Keep the lock and usage totals across restarts and month changes.
+Never spend on playback. No automated Airframes recording or rebroadcast.
+
 ## 0.4.103 Illustrated turnaround and Nearby cadence
 
 An eligible matched predeparture scene may rotate from 60 minutes before

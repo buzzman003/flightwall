@@ -1,4 +1,23 @@
-FLIGHT WALL 0.4.103 — AT THE GATE
+FLIGHT WALL 0.4.104 — PAST FLIGHTS
+
+Press S, then P on the TV to open Past Flights. Select a leg with Up or
+Down and press Enter or A. Change speed with Up or Down (1x to 128x).
+Left and Right jump one minute. Home restarts. Space or A pauses playback.
+Esc or B goes back. An empty list is expected until new flights are recorded.
+Replay uses local samples from the last two tracked operating flights. Gaps
+are marked. The view is illustrated, including the sky and ramp activity.
+
+The paired companion shows the Delta callsign under Where's Buzz? Open
+Airframes ATC there to listen on their site. Enter the callsign manually
+in Follow if your plan includes it. Other calls can be audible.
+
+Optional TV radio is off. It needs separate permission, coverage and a
+provider account. Read docs/FEEDS.txt before setup. When enabled, press
+Space on the live 3D card to hold it and keep receiving delayed updates.
+During replay, saved radio clips play at normal speed. Radio and flight
+data must never be used for navigation or safety-critical decisions.
+
+AT THE GATE
 
 With a saved ADSB.lol key, Nearby normally refreshes every 90 seconds
 while the board is awake. The rolling daily limit and flight priority

@@ -263,6 +263,57 @@ def _radio_inset(draw, scene, x, y, u, text, *, attributed):
     text(mid, y+u(171), credit, 14, (171, 197, 208), "mm")
 
 
+def _history_bar(draw, scene, x, y, u, text):
+    """Replay time is UTC. The TV's alerts keep their own wall clock."""
+    edge = u(180)
+    draw.rounded_rectangle((x-edge,y-u(32),x+edge,y+u(32)),u(11),fill=INK,outline=AQUA)
+    mode = ("PAUSED" if scene["history_paused"] else "RADIO" if scene.get("radio")
+            else str(scene["history_speed"])+"X")
+    text(x-edge+u(16),y-u(11),"REPLAY",16,AQUA,bold=True)
+    text(x,y-u(11),scene["now"][11:19]+" UTC",18,ICE,"mm")
+    text(x+edge-u(16),y-u(11),mode,16,GOLD,"rm",True)
+    fraction = min(1., max(0., scene["history_elapsed"]/max(.001,scene["history_duration"])))
+    dx = edge-u(16)
+    draw.line((x-dx,y+u(6),x+dx,y+u(6)),fill=(48,77,98),width=u(3))
+    pos = x-dx+round(2*dx*fraction)
+    draw.line((x-dx,y+u(6),pos,y+u(6)),fill=AQUA,width=u(3))
+    draw.ellipse((pos-u(4),y+u(2),pos+u(4),y+u(10)),fill=ICE)
+    text(x,y+u(20),"UP/DOWN SPEED     LEFT/RIGHT 1 MIN     ESC BACK",12,ICE,"mm")
+
+
+def _callsign_panel(base, draw, item, x, y, u, text):
+    width = u(706)
+    draw.rounded_rectangle((x,y,x+width,y+u(132)),u(14),fill=(4,17,34,245),outline=AQUA)
+    x += u(18)
+    role = "ATC" if item["controller"] else "AIRCRAFT"
+    source = "AUDIO" if item["playing"] else "TEXT"
+    text(x,y+u(21),f'{source}   /   {role}   /   {item["at"][11:19]} UTC',16,AQUA,bold=True)
+    mark = item["logo"].copy()
+    mark.thumbnail((u(135),u(25)),Image.Resampling.LANCZOS)
+    base.alpha_composite(mark,(x+width-u(36)-mark.width,y+u(21)-mark.height//2))
+    font = _font(u(21))
+    limit = width-u(36)
+    message = item["text"] or "Radio transmission"
+    for i in range(2):
+        cut = len(message)
+        if font.getlength(message) > limit:
+            lo, hi = 0, len(message)
+            while lo+1 < hi:
+                mid = (lo+hi)//2
+                if font.getlength(message[:mid]+("..." if i else "")) <= limit:
+                    lo = mid
+                else:
+                    hi = mid
+            cut = message.rfind(" ", 0, lo+1)
+            cut = lo if cut <= 0 else cut
+        line, message = message[:cut], message[cut:].lstrip()
+        text(x,y+u(54+i*26),line+("..." if i and message else ""),21)
+        if not message:
+            break
+    text(x,y+u(111),"Data provided by Enhanced Radar.",14,ICE)
+    text(x+limit,y+u(111),"Automated transcript may contain errors. For display only.",14,GOLD,"rm")
+
+
 def hud(scene, size, inside, night, *, shot=None):
     # Cache the texture for the duration of the shot, not each frame.
     w = min(3840, max(960, size[0]))
@@ -293,6 +344,8 @@ def hud(scene, size, inside, night, *, shot=None):
     rollout = scene["phase"] == "rollout"
     surface = scene["phase"] in GROUND_TITLES
     replay = bool(scene.get("taxi_replay"))
+    history = bool(scene.get("history_replay"))
+    radio = scene.get("radio")
     adsb = scene.get("position_source") == "ADSB.lol"
     overview = unpositioned(scene)
     arriving = scene.get("arrival_stage") == "approach"
@@ -316,7 +369,12 @@ def hud(scene, size, inside, night, *, shot=None):
     text(right,u(35),note,17,GOLD,anchor="rm",bold=True)
     view = {"airport": "AIRPORT VIEW", "spotter": "FROM THE GROUND",
             "landmark": "LANDMARK"}.get(shot, "RIGHT SEAT" if inside else "EXTERIOR")
-    if replay:
+    if history:
+        caption = ("NO GROUND POSITION" if overview and scene.get("observed_at") is None else
+                   "GAP   /   LAST SAMPLE" if scene.get("history_gap") else "RECORDED FIX")
+        if adsb:
+            caption += "   /   ADSB.lol"
+    elif replay:
         caption = "SAMPLE TRACK" if scene.get("preview") else "ADSB.lol   /   RECORDED POSITIONS"
     elif overview:
         caption = "NO GROUND POSITION"
@@ -331,15 +389,17 @@ def hud(scene, size, inside, night, *, shot=None):
     if "ADSB.lol" in caption:
         caption += "   /   ODbL 1.0"
     text(right,u(65),caption,16,ICE,"rm")
-    if adsb and not replay and (surface or rollout):
+    if adsb and not replay and not history and (surface or rollout):
         from .atl_radio import listening_hint
         if channel := listening_hint(scene):
             d.rounded_rectangle((right-u(315),u(86),right,u(119)),u(8),fill=INK)
             text(right-u(13),u(103),"POSSIBLE RADIO   /   "+channel,16,AQUA,"rm")
-    if not replay and replay_hint(scene):
+    if not history and not replay and replay_hint(scene):
         d.rounded_rectangle((right-u(169),u(87),right,u(120)),u(8),fill=INK)
         text(right-u(84),u(103),"T   /   "+replay_hint(scene),16,AQUA,"mm")
-    if scene.get("paused") or scene.get("hold_seconds"):
+    if history:
+        _history_bar(d, scene, w//2, u(57)+int(h*scene.get("top_reserved_fraction",0)), u, text)
+    elif scene.get("paused") or scene.get("hold_seconds"):
         flag = "ROTATION PAUSED" if scene.get("paused") else "DELAY  %d s" % scene["hold_seconds"]
         pos = u(53) + int(h*scene.get("top_reserved_fraction", 0))
         d.rounded_rectangle((w//2-u(122),pos-u(21),w//2+u(122),pos+u(21)),u(9),fill=INK)
@@ -361,7 +421,7 @@ def hud(scene, size, inside, night, *, shot=None):
         detail = surface_map(scene,near,u(450 if grounded else 358),u(286 if grounded else 218))
     if detail:
         base.alpha_composite(detail,(right-detail.width,h-u(110)-detail.height))
-    elif closeup:
+    elif closeup and not radio:
         y = h-u(145)
         color = GOLD if shot in CAMEOS else AQUA
         heading = "RAMP SURPRISE" if shot in CAMEOS else "TURNAROUND"
@@ -377,7 +437,9 @@ def hud(scene, size, inside, night, *, shot=None):
     if not closeup and not detail and nearest_field(scene):
         text(right,h-u(105),"© OpenStreetMap contributors",13,ICE,"rm")
     # Geographical caption with a little drawn silhouette and range.
-    if replay:
+    if radio:
+        _callsign_panel(base, d, radio, left, h-u(245), u, text)
+    elif replay:
         _replay_panel(d, scene, right, h-u(466), u, text)
     elif surface and not closeup:
         _journey(d, scene, right, h-u(448), u, text)
@@ -420,7 +482,7 @@ def hud(scene, size, inside, night, *, shot=None):
                 d.line([(x+u(i),y+u(10*j+4*math.sin(i/6))) for i in range(-22,23)],fill=AQUA,width=max(1,u(2)))
         text(x+u(38),y-u(13),name,23,ICE,bold=True)
         text(x+u(38),y+u(14),_range(scene, place),14,AQUA)
-    if (isinstance(scene.get("datalink"), dict) and not replay
+    if (isinstance(scene.get("datalink"), dict) and not replay and not radio
             and scene["phase"] in ("airborne", "rollout", "taxi_in", "taxi_out")):
         # Clear the ground journey on the right, the landmark photo on the
         # left, and the timer or alert above. Never cover a map.
@@ -443,7 +505,7 @@ def hud(scene, size, inside, night, *, shot=None):
             metrics.append(ground_event(scene))
         fields = [] if overview else fields[1:3]
     for name, key, unit in fields:
-        val = scene.get(key)
+        val = None if scene.get("history_gap") else scene.get(key)
         metrics.append((name, f"{val:,.0f}"+unit if val is not None else "--"))
     if grounded and scene.get("gate_"+near):
         metrics.append(("ARRIVAL GATE" if near=="destination" else "DEPARTURE GATE", scene["gate_"+near]))

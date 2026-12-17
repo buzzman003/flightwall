@@ -1,4 +1,71 @@
 OPTIONAL LIVE FLIGHTS, NEARBY TRAFFIC AND WEATHER
+
+0.4.104   FLIGHT REPLAY AND RADIO
+
+Flight Wall records eligible operating flights while its backend is running
+and receiving updates. No new tracking subscription is needed for replay.
+FlightAware and ADSB.lol retain their own budgets and availability rules.
+Missing data, an offline board and guest mode can leave a partial flight.
+The 3D scene uses the last recorded sample. It is not a cockpit recording.
+Gate times may be estimates. A gap does not imply a position or handoff.
+
+For channel listening, open Where's Buzz? in the paired companion. Open
+Airframes ATC and enter the shown DAL callsign in Follow on a supported
+plan. The link sends no flight details. Follow selects channels where
+available and can include unrelated radio calls. Audio stays on their site.
+https://docs.airframes.io/docs/platform/atc/
+https://app.airframes.io/terms/atc
+
+OPTIONAL ENHANCED RADAR TEST   DISABLED UNTIL SET UP
+
+Before enabling, confirm with Enhanced Radar that this private family TV
+may match operating flight callsigns, display captions and play and retain
+recordings for local replay. Read and accept their terms and ensure everyone
+using the board agrees. Use only as authorized. No individual monitoring,
+redistribution, scraping, bulk retrieval, model training or voice analysis.
+Never rely on these data as a sole or primary basis for navigation or other
+safety-critical use. All restrictions in the provider terms apply.
+https://enhancedradar.com/terms
+https://enhancedradar.com/attribution
+https://enhancedradar.com/api
+
+With authorization, use the private desktop setup tool if supplied. Choose
+one flight, enter a spending ceiling and confirm. Keep the dedicated key
+out of chat. The first eligible leg can claim the test as early as one hour
+before departure, even if no clips are found. A cancellation or provider ID
+change can therefore end the test early. To turn radio off, use Disable.
+Do not erase the usage file. There is no need to enable recurring purchases.
+
+Manual administrator setup lives only in the private Flight Wall data
+directory. Use owner-only permissions (0700 directory, 0600 files). Save
+the dedicated key as enhanced-radar.key and the publisher's unmodified
+white PNG as enhanced-radar-white.png. Save radio-provider.json last.
+Example for one flight with a $1 ceiling, after authorization only
+
+  {"enabled":true,"family_use_approved":true,"one_flight_test":true,
+   "audio_per_flight":500,"monthly_limit_cents":100}
+
+Set enabled to false to disable. Keep radio-usage.json across upgrades.
+Exclude radio-cache/, operating-replay.json and the radio key from archives.
+The one-flight test requests each eligible clip within the approved dollar
+limit and the provider quota. It checks every 30 seconds with a ten-second
+delay, up to 12 results per check and 60 seconds per recording. Normal
+recurring mode is a separate choice with a default $1 monthly ceiling,
+four audio links per leg, up to three results per check and 20-second clips.
+The monthly budget uses UTC. A test spending cap also spans month rollover.
+New accounts have a separate 500-link lifetime limit. Flight Wall cannot
+see spending or quota usage by other apps. Uncertain charges are reserved.
+
+Only covered channels and exact callsign matches can appear. The receiver
+can miss either side of a conversation, a late transcript, an abbreviated
+callsign, an overlapping call or a busy burst. Digital handoffs alone have
+no corresponding voice clip. ATC and AIRCRAFT reflect the provider's
+speaker classification. A particular pilot cannot be inferred. No voice
+is synthesized. Missing audio leaves a caption. The TV plays matches from
+the last five minutes on the visible 3D card. Replay waits for each saved
+clip. With an unavailable 3D display only the silent LED view is available.
+
+OLDER FEED SETUP NOTES
 Flight Wall 0.4.7 source - October 31, 2026
 
 The weather card and nearby-map changes below are included in published 0.4.2.

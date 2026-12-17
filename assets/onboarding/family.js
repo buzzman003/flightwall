@@ -547,6 +547,17 @@ function drawBuzz(b) {
       },'wide');
       $('flightDetails').append(listen,help);
     }
+    const flight=/^(?:DL|DAL)\s*0*([1-9][0-9]{0,3})$/.exec(b.number);
+    if(flight) {
+      const call='DAL'+flight[1];
+      const details=node('p','For paid Airframes Follow, enter '+call+
+        ' on their site. Coverage varies. You may hear other aircraft on the same frequency.');
+      details.className='hint';
+      const radio=control('Open Airframes ATC · '+call+' ↗',()=>{
+        window.open('https://atc.airframes.io/', '_blank', 'noopener,noreferrer');
+      },'wide');
+      $('flightDetails').append(radio,details);
+    }
   } else $('flightDetails').append(node('span','A current flight schedule is needed for this view.'));
 }
 function draw(next) {

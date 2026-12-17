@@ -1,0 +1,132 @@
+"""On-device, display-only audio queue. Never requests a link during playback."""
+from datetime import datetime, timedelta
+from io import BytesIO
+from pathlib import Path
+
+from .flight_radio import RadioCache, logo, _load
+
+
+def _play(wav):
+    # Only create an audio device for an actual clip. Captions remain useful
+    # on a computer without SDL audio or when another app owns the device.
+    import pygame
+    try:
+        if not pygame.mixer.get_init():
+            pygame.mixer.init()
+        sound = pygame.mixer.Sound(file=BytesIO(wav))
+        sound.set_volume(.65)
+        return sound.play(maxtime=60000)
+    except (pygame.error, OSError, ValueError, TypeError):
+        return None
+
+
+class RadioPlayback:
+    def __init__(self, root):
+        self.root = Path(root) if root else None
+        self.cache = RadioCache(root) if root else None
+        self.live_seen = set()
+        self.channel = self.row = self.mark = self.session = None
+        self.next_check = self.until = self.tick = 0.
+        self.enabled = False
+        self.caption = "ATC OFF / SETUP NEEDED"
+        self.rows = []
+        self.played = set()
+        self._counts = {}
+        self._count_at = 0.
+
+    def summary(self, key, now, tick):
+        """Compare matched transcripts with playable audio without another API call."""
+        if not self.enabled or not self.cache:
+            return ""
+        if tick >= self._count_at:
+            self._counts.clear()
+            self._count_at = tick + 5.
+        if key not in self._counts:
+            rows = self.cache.rows(key, now)
+            self._counts[key] = f'MATCHED TRANSMISSIONS  {len(rows)}   /   SAVED AUDIO  {sum(r["audio"] for r in rows)}'
+        return self._counts[key]
+
+    def status(self, tick):
+        if self.root and tick >= self.next_check:
+            self.next_check = tick + 2.
+            self.enabled = False
+            self.caption = "ATC OFF / SETUP NEEDED"
+            try:
+                cfg = _load(self.root/"radio-provider.json", 2048)
+                if (isinstance(cfg, dict) and cfg.get("enabled") is True
+                        and cfg.get("family_use_approved") is True
+                        and (self.root/"enhanced-radar.key").is_file()):
+                    self.mark = logo(self.root)
+                    self.enabled = self.mark is not None
+                    result = _load(self.root/"radio-status.json", 512)
+                    self.caption = ("ATC / "+(result[:32].upper() if isinstance(result, str) else "ARMED")
+                                    if self.enabled else "ATC OFF / ADD OFFICIAL LOGO")
+            except (OSError, ValueError, RecursionError):
+                pass
+        return self.caption
+
+    def stop(self):
+        if self.channel is not None:
+            self.channel.stop()
+        self.channel = self.row = self.session = None
+        self.rows = []
+        self.played.clear()
+
+    @property
+    def holding(self):
+        return self.row is not None
+
+    def update(self, scene, key, now, tick, serial=None):
+        """Mutate only the local HUD. Pausing the live rotation still listens."""
+        scene.pop("radio", None)
+        self.status(tick)
+        replay = bool(scene.get("history_replay"))
+        if not self.enabled or not key or scene.get("taxi_replay") or scene.get("preview"):
+            self.stop()
+            return
+        stamp = datetime.fromisoformat(scene["now"]) if replay else now
+        if self.session != (key, replay, serial):
+            self.stop()
+            self.session = key, replay, serial
+            # At high speed the first rendered frame may already be several
+            # seconds into the recording. Include the opening call on restart.
+            lead = 1 if replay else 300
+            if replay and scene.get("history_elapsed", 0) <= 5:
+                lead += max(0., scene.get("history_elapsed", 0))
+            self.after = stamp-timedelta(seconds=lead)
+            self.read_at = -1.
+        if tick >= self.read_at:
+            self.rows = self.cache.rows(key, now)
+            self.read_at = tick + (30 if replay else 2)
+        paused = scene.get("history_paused")
+        if self.row:
+            if paused:
+                self.until += max(0., tick-self.tick)
+                if self.channel:
+                    self.channel.pause()
+            else:
+                if self.channel:
+                    self.channel.unpause()
+                if tick >= self.until and not (self.channel and self.channel.get_busy()):
+                    self.row = self.channel = None
+        self.tick = tick
+        if not self.row and not paused:
+            for row in self.rows:
+                uid = row["id"]
+                if uid in self.played or (not replay and uid in self.live_seen):
+                    continue
+                moment = datetime.fromisoformat(row["at"])
+                if not self.after <= moment <= stamp or not replay and now-moment > timedelta(minutes=5):
+                    continue
+                data = self.cache.sound(key, row)
+                self.channel = _play(data) if data else None
+                self.until = tick + (2.5 if self.channel else 5.)
+                self.row = row
+                self.played.add(uid)
+                if not replay:
+                    if len(self.live_seen) >= 600:
+                        self.live_seen.clear()
+                    self.live_seen.add(uid)
+                break
+        if self.row:
+            scene["radio"] = dict(self.row, playing=bool(self.channel), logo=self.mark)

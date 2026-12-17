@@ -399,7 +399,9 @@ def _flight_scene_board(draw, state, now, scene, image=None):
     from .flight_surface import GROUND_TITLES, field_side, ground_event, touchdown_clock, unpositioned
     from .taxi_chart import replay_hint
     replay = bool(scene.get("taxi_replay"))
-    _header(draw, state, now, "BUZZ / TAXI REPLAY" if replay else "BUZZ / FLIGHT TRACK", page_scale=2)
+    history = bool(scene.get("history_replay"))
+    _header(draw, state, now, "PAST FLIGHT / REPLAY" if history else
+            "BUZZ / TAXI REPLAY" if replay else "BUZZ / FLIGHT TRACK", page_scale=2)
     if replay_hint(scene):
         _text(draw, (497, 211), "T / " + replay_hint(scene), CYAN, align="right")
     _text(draw, (497, 40), scene["number"], AMBER, 2, align="right", max_width=180)
@@ -2084,7 +2086,7 @@ def compose_timer_strip(image, state, now, progress=None):
     return compose_display_overlays(image, state, now, progress)
 
 
-def render_frame(state, config, size=BASE_SIZE):
+def render_frame(state, config, size=BASE_SIZE, *, replay_scene=None):
     """Render a snapshot; explicit ``state['now']`` makes output deterministic.
 
     Schedule times and the header clock use the configured timezone, with its
@@ -2139,9 +2141,19 @@ def render_frame(state, config, size=BASE_SIZE):
         from .flight_scene_data import flight_scene
         # Never paint an old selection after an outage or expired position,
         # including during a paused or manually held slot.
-        scene = flight_scene(state, now, config)
+        scene = flight_scene(state, now, config) if replay_scene is None else None
+        if (replay_scene is not None and replay_scene.get("history_replay") is True
+                and state.get("backend_available") is True and state.get("demo") is False
+                and config.get("demo") is False and config.get("guest_mode") is False
+                and card_enabled("buzz_board", config) and card_enabled("details", config)):
+            scene = replay_scene
         if scene:
             _flight_scene_board(draw, state, now, scene, image)
+            if scene.get("history_replay"):
+                prefix = "PAUSED" if scene["history_paused"] else f"{scene['history_speed']}X"
+                mark = "GAP / LAST SAMPLE" if scene.get("history_gap") else "REPLAY"
+                draw.rectangle((12,204,500,222),fill=BG)
+                _text(draw, (15,211), f"{mark}   {prefix}   {scene['now'][11:19]} UTC   ESC BACK", AMBER)
             if state.get("defer_display_overlays") and "scene_elapsed" in state:
                 scene.update(paused=state.get("rotation_paused", False),
                              hold_seconds=state.get("rotation_hold_seconds", 0))

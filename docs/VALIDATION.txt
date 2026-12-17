@@ -1,3 +1,16 @@
+0.4.104 LOCAL REPLAY AND OPTIONAL CALLSIGN AUDIO
+
+Synthetic tracks cover roster checks, exclusions, two-flight rotation,
+retention, late taxi fixes, gaps, menu selection, speed, seek, pause, guest
+mode, hidden cards, backend outage and live household timer overlays. A
+mock transmission just before arrival holds the final frame at 128x.
+Offline provider cases include a multi-call burst, one-flight lock across
+restarts and month rollover, receipt validation, quota loss and opt-out.
+Rendered Windows OpenGL previews use invented flight and radio data.
+No live provider key, paid request, recorded pilot voice, in-flight radio
+coverage, HDMI audio or physical TV controls were tested for this release.
+Do not infer availability from the example captions or a frequency hint.
+
 0.4.103 TURNAROUND, ATL LISTENING AND NEARBY
 
 Offline cases check 60 and 5 minute boundaries, provider freshness,

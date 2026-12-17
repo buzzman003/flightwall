@@ -60,7 +60,9 @@ def plan(scene, elapsed, cue=None):
     t = elapsed % 23
     # Pick a different insert on successive returns to the card. At five
     # minutes the normal rotation gives way to a continuous gate sequence.
-    cycle = int(elapsed//23) + int(datetime.fromisoformat(scene["now"]).timestamp()-elapsed)//60
+    anchor = (datetime.fromisoformat(scene["ground_event_at"]).timestamp()
+              if scene.get("history_replay") else datetime.fromisoformat(scene["now"]).timestamp()-elapsed)
+    cycle = int(elapsed//23) + int(anchor)//60
     if t < 4:
         shot, start = "At the stand", 0
     elif t < 7.5:

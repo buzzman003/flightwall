@@ -41,7 +41,7 @@ from .echo_alerts import EchoAlerts
 from .echo_shopping import EchoShopping
 from .camera_highlights import CameraHighlights, THUMB_BOX, VIDEO_BOX, VIEW as CAMERA_HIGHLIGHTS
 from .taxi_display import TaxiReplay, taxi_enabled
-from .tv_options import GROUPS, draw_options, next_value
+from .tv_options import GROUPS, PAST_GROUP, draw_options, next_value
 
 
 def fresh_household_status(status, config, now=None, *, backend_available=True):
@@ -1356,7 +1356,8 @@ class DisplayScreen:
         scene_height = round(footer_top * height / frame.height)
         if (self.scene_unavailable or scene_height <= 0 or scene_height >= height
                 or config.get("guest_mode") is not False or config.get("demo") is not False
-                or config.get("flightaware_enabled") is not True
+                or (config.get("flightaware_enabled") is not True
+                    and not frame.info["flight_scene"][0].get("history_replay"))
                 or not all(card_enabled(view, config) for view in ("flight_scene", "buzz_board", "details"))):
             return False
         scene, elapsed = frame.info["flight_scene"]
@@ -1647,6 +1648,15 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
     del initial_status
     camera_card_active = False
     taxi_replay = TaxiReplay()
+    from .past_flights import PastFlights
+    from .radio_playback import RadioPlayback
+    from .flight_history import flight_key
+    replay_dir = getattr(connection, "data_dir", None)
+    if not isinstance(replay_dir, (str, Path)):
+        replay_dir = None
+    past = PastFlights(replay_dir)
+    radio = RadioPlayback(replay_dir)
+    replay_tick = replay_seconds = 0.
     wake_window = None
     share = ShareViewer(connection)
     live_power = LivePower()
@@ -1702,7 +1712,7 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
             draw.rectangle((36, 28, 476, 229), fill=PANEL, outline=CYAN)
             _text(draw, (52, 41), "FLIGHT WALL / " + ("SETTINGS" if settings_open else "CONTROLS"), CYAN)
             if settings_open:
-                draw_options(draw, config, settings_group, settings_row, frame=frame)
+                draw_options(draw, config, settings_group, settings_row, frame=frame, past=past)
             else:
                 for i, line in enumerate((
                     "LEFT/RIGHT BACK/NEXT / TAB NEXT", "SPACE PAUSE / P HOLD 45 SEC",
@@ -1805,6 +1815,12 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
                             reply = event.key == pygame.K_y
                         held_answers.add(event.key)
                     continue
+                if (shared_since is None and not help_open and
+                        (past.active or settings_open and settings_group == PAST_GROUP)
+                        and not (event.type == pygame.KEYDOWN and event.key == pygame.K_g)
+                        and past.handle(event, config, datetime.now(timezone.utc), time.monotonic())):
+                    settings_open = not past.active
+                    continue
                 if event.type == pygame.QUIT:
                     running = False
                 elif event.type == pygame.JOYDEVICEADDED:
@@ -1879,6 +1895,8 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
                         cursor.started_at = time.monotonic()
                         cursor.hold_until = 0
                         cursor.stopped_at = None
+                    elif settings_open and event.key == pygame.K_p:
+                        settings_group, settings_rows, settings_row = PAST_GROUP, (), 0
                     elif event.key == pygame.K_p:
                         automatic = True
                         cursor.hold_until = time.monotonic() + 45
@@ -1991,6 +2009,17 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
                     timer_transition = TimerStripTransition(bool(visible_timers(current_status, wall_now)))
             parked = sleeping
             private_display_ready = couple_photos_display_ready(current_status, config)
+            if not private_display_ready or sleeping or error or not running:
+                past.clear()
+                radio.stop()
+            elif settings_open and settings_group == PAST_GROUP:
+                past.refresh(config, wall_now, now)
+                past.radio_status = radio.status(now)
+                past.radio_summary = (radio.summary(past.flights[past.selected].key, wall_now, now)
+                                      if past.flights else "")
+            if settings_open or help_open or lost_focus or not running:
+                radio.stop()
+                past.stop()
             share_allowed = private_display_ready and not (help_open or settings_open or error
                                                            or current_status.get("demo"))
             info = current_status.get("quick_share")
@@ -2013,6 +2042,8 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
             if not active_call:
                 prompt = answered = None
             if share_allowed and share.active:
+                radio.stop()
+                past.stop()
                 black = False
                 # This is an interruption, never a new slot. Skip deck rendering,
                 # decoder activity, agenda receipts and nearby polling entirely.
@@ -2112,6 +2143,48 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
                 # rebuilding the deck or swapping identical black buffers.
                 clock.tick(8)
                 continue
+            if past.active and not window_focused():
+                past.stop()
+                radio.stop()
+            if past.active:
+                if radio.holding:
+                    past.hold(now)
+                recorded = past.scene(config, wall_now, now)
+                if recorded:
+                    # Replay is a local viewer, never a synthetic backend response.
+                    # The household clock, sleep checks and alerts remain live.
+                    if not replay_tick:
+                        card_transition.cancel()
+                        notes.stop()
+                        highlights.stop()
+                        highlights.clear_thumbnail()
+                        movies.slot(now, False, None, False)
+                        camera_card_active = False
+                    elif not past.paused:
+                        replay_seconds += max(0., now-replay_tick)
+                    replay_tick = now
+                    state = entry_render_state(current_status, config, {"view":"flight_scene"}, wall_now)
+                    state.update(defer_display_overlays=True, scene_elapsed=replay_seconds)
+                    if not config.get("motion_effects", True):
+                        recorded["motion_disabled"] = True
+                        state["scene_elapsed"] = 0.
+                    if screen.gl and not getattr(screen, "scene_unavailable", False):
+                        radio.update(recorded, recorded["history_key"], wall_now, now, past.seek_serial)
+                    else:
+                        radio.stop()
+                    frame = render_frame(state, config, replay_scene=recorded)
+                    frame, _ = add_overlays(frame, state, now, wall_now, permitted=True)
+                    screen.draw(frame, config)
+                    if frame_complete():
+                        break
+                    clock.tick(30 if screen.gl and not past.paused else 8)
+                    continue
+                settings_open = True
+            if replay_tick:
+                radio.stop()
+                replay_tick = replay_seconds = 0.
+                cursor.started_at = now
+                logo_key = None
             static_hours = config.get("static_card_hours", 0)
             note_allowed = share_allowed and not sleeping and running and not lost_focus and window_focused()
             if note_allowed and dismiss_note and dismiss_note == notes.key == cursor.key:
@@ -2179,8 +2252,10 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
                 # Decoder completion, not a slow process start, ends this turn.
                 # Keep automatic arrival priority and manual controls intact.
                 cursor.started_at = now
+            finishing_clip = cursor.key == "flight_scene" and radio.holding
             entries, entry = _select_rotation_entry(entries, cursor, couple_photos, now,
-                                                    automatic and not highlights.active, fallback=original_entries,
+                                                    automatic and not highlights.active and not finishing_clip,
+                                                    fallback=original_entries,
                                                     movies=movies)
             notes.update(entry, cursor.stopped_at is not None)
             if notes.key and notes.status in ("failed", "finished") and cursor.stopped_at is None:
@@ -2257,6 +2332,12 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
             guard = (transition_signature(current_status, config, entries, backend_available, wall_now)
                      if animations_allowed and state["view"] in ANIMATED_VIEWS else None)
             frame = card_transition.render(frame, entry["key"], guard, now, view=state["view"], enabled=animations_allowed)
+            if ("flight_scene" in frame.info and screen.gl and focused and private_display_ready
+                    and not (settings_open or help_open or error or card_transition.active
+                             or getattr(screen, "scene_unavailable", False))):
+                radio.update(frame.info["flight_scene"][0], flight_key(state), wall_now, now)
+            else:
+                radio.stop()
             if card_transition.active:
                 # Do not wipe one cursor into another or leave half a page behind.
                 _deck_progress(ImageDraw.Draw(frame), state, frame)
@@ -2325,6 +2406,7 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
     finally:
         if hasattr(connection, "board_sleeping"):
             connection.board_sleeping = None
+        radio.stop()
         notes.stop()
         if active_call:
             share.dismiss()

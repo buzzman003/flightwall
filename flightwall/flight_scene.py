@@ -255,7 +255,7 @@ def _camera(scene, size, elapsed):
         cuts.append(20.)
         if elapsed >= 20.:
             cuts.append(0.)
-    fade = 1. if parked or rollout or scene.get("paused") or scene.get("hold_seconds") else min(
+    fade = 1. if parked or rollout or scene.get("paused") or scene.get("hold_seconds") or scene.get("history_replay") or scene.get("radio") else min(
         1., .085+min(abs(t-cut) for cut in cuts)/.27)
     return dict(eye=eye, lookV=forward, rightV=right, upV=up,
                 planeX=plane_x, planeY=plane_y, planeZ=rotate(0, 0, 1),
@@ -450,7 +450,7 @@ class FlightSceneRenderer:
         # With only a landing event, the airport centre is a lighting
         # reference. Do not put a model on that point in the mapped field.
         overview = unpositioned(scene)
-        gate = gate_show.plan(scene, elapsed, self.tow)
+        gate = gate_show.plan(scene, elapsed, None if scene.get("history_replay") else self.tow)
         cabin = bool(gate and gate.shot in gate_show.CABIN)
         parked = bool(gate) or scene["phase"] in GATE_PHASES
         bridge = gate.bridge*.24 if gate else 0.
@@ -583,7 +583,11 @@ class FlightSceneRenderer:
         # Do not re-rasterize the label layer at animation frame rate.
         points = scene.get("taxi_points") or ()
         coverage = scene.get("taxi_coverage") or {}
+        radio = scene.get("radio") or {}
+        speed = scene.get("history_speed", 1)
         key = (scene['number'], scene['observed_at'], scene['phase'], scene['weather'],
+               scene.get("history_key"), speed, scene.get("history_paused"), scene.get("history_gap"),
+               int(scene.get("history_elapsed", 0) / max(1, speed/4)), radio.get("id"), radio.get("playing"),
                scene.get("position_source"), scene.get("taxi_replay"), tuple(scene.get("taxi_replays") or ()),
                scene.get("taxi_gap"), scene.get("taxi_bearing"), scene.get("replay_duration"),
                len(points), points[-1]["observed_at"] if points else None,
@@ -603,7 +607,8 @@ class FlightSceneRenderer:
         gl.glBlendFunc(gl.GL_SRC_ALPHA, gl.GL_ONE_MINUS_SRC_ALPHA)
         gl.glColor4f(dim*fade, dim*fade, dim*fade, 1.)
         _quad(gl)
-        _leader(gl, camera, size, elapsed, dim*fade)
+        if not radio:
+            _leader(gl, camera, size, elapsed, dim*fade)
 
     def draw(self, gl, scene, rect, elapsed, brightness):
         previous = int(gl.glGetIntegerv(gl.GL_CURRENT_PROGRAM))
