@@ -205,7 +205,7 @@ def test_gui_effect_runs_at_transition_rate_and_settles_at_exact_new_card(monkey
     pygame = pytest.importorskip("pygame")
     result = gui(monkeypatch, [[], [key(pygame, pygame.K_RIGHT)], [], []], times=[0, .1, .2, .4], gl=gl)
     assert result.frames[1].getpixel((256, 128)) == RED  # Exact start of the reveal.
-    assert result.frames[1].getpixel((480, 241)) == (255, 255, 255)  # Already on the new slot.
+    assert result.frames[1].getpixel((478, 240)) == (255, 255, 255)  # Already on the new slot.
     assert result.caches[1][0] and result.caches[2][0]
     assert active_rate in result.rates[1:]
     assert result.frames[3].getpixel((256, 128)) == GREEN

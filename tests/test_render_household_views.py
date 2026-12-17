@@ -291,15 +291,15 @@ class ShoppingTickerTests(unittest.TestCase):
         self.assertEqual(ImageChops.difference(no_timer, source).getbbox(), (15, 244, 498, 255))
         self.assertEqual(ImageChops.difference(no_timer, image).getbbox(), (209, 0, 303, 32))
 
-    def test_ticker_stops_short_of_the_countdown_on_a_paged_deck(self):
-        for count, index in ((1, 0), (10, 9), (25, 0), (25, 24), (256, 255)):
+    def test_ticker_stops_short_of_the_countdown_as_rows_scroll(self):
+        for count, index in ((1, 0), (10, 9), (14, 13), (15, 14), (26, 25), (29, 0),
+                             (29, 28), (49, 48), (256, 255)):
             with self.subTest(count=count, index=index):
                 state = self.state | {"view": "home", "now": NOW.isoformat(),
                                      "deck_count": count, "deck_index": index, "card_remaining": .5}
                 without = render.render_frame(state | {"shopping_list": {}}, {})
                 with_ticker = render.render_frame(state, {})
-                columns = min(12, 24, count - index // 24 * 24)
-                right = 497 - columns * 8 - 27
+                right = 497 - min(14, count) * 10 - 27
                 self.assertEqual(ImageChops.difference(with_ticker, without).getbbox(), (15, 244, right, 255))
 
     def test_pages_hold_then_advance_without_scrolling(self):

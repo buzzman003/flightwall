@@ -1,22 +1,29 @@
-FLIGHT WALL 0.4.100 — READING THE CARD SQUARES
+FLIGHT WALL 0.4.101 — ANIMATED CARD GUIDE
 
-Read the squares beside the countdown from left to right, then down.
-The white frame follows the current card. Press Left or Right to browse.
-For more than 24 cards the small bars above the squares mark each page.
-The brighter bar marks the current page. Turn off Motion Effects to skip
-the short shine as a card opens.
+Press S for Settings. From Display, press Shift+Tab to see the Icon Legend.
+On a controller, press B and then the left bumper. Turn off Motion Effects
+for still icons. The white frame always marks your current card.
 
-  Aqua and gold         Home
-  Red, white and navy   Flights, maps, trips and Buzz in 3D
-  Lime                  Nearby aircraft
-  Green to magenta      Weather, airport forecasts and radar
-  Gold                  Headlines, council alerts and local events
-  Pink heart            Family plans, messages, activities and meals
-  Violet landscape      Album photos and videos
-  Blue lens             Camera highlights
-  Mint                  Hosting, bookings and guest messages
+Read the icons beside the countdown from left to right, then down. Left and
+Right move one card. Up and Down jump rows in the same column or to the
+nearest available card. With only one row they move back or forward one card.
+On Camera Highlights they select clips. The D-pad works the same way.
+Up to 28 cards fit at once. Longer rotations scroll by a row.
 
-Colors identify topics. Check the weather card itself for current conditions.
+  Aqua house           Home
+  Red and navy jet     Flights, maps, trips and Buzz in 3D
+  Lime radar           Nearby aircraft
+  Magenta cloud        Weather, airport forecasts and radar
+  Gold newspaper       Headlines, local events and council
+  Pink heart           Family plans, messages, activities and meals
+  Violet landscape     Album photos and videos
+  Orange camcorder     Voice and video notes
+  Patrol car           Camera highlights
+  Mint key             Hosting, bookings and guest messages
+
+The cloud stays magenta in all conditions. Read the weather card for flight
+categories. Local Events follows Headlines. Family Next 10 Days, activities,
+snacks and dinner stay together when available.
 
 FLIGHT WALL 0.4.99 — FLIGHT VIEW AND COMPANION
 
@@ -622,7 +629,7 @@ Host Brief, Guest Operations, Currently Staying and Guest Messages now
 rotate together. The brief emphasizes follow-ups and possible same-day turns.
 Currently Staying shows stays of up to 14 nights and skips empty days.
 Guest Messages can show the topic and any action worth checking. Local Events
-follows the family activity pages. A local family correction can restore a
+follows Headlines. A local family correction can restore a
 confirmed Kids Home day while the selected calendar remains fresh.
 
 FLIGHT WALL 0.4.43 — HOST BRIEF AND FAMILY ACTIVITIES

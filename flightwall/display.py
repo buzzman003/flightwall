@@ -26,7 +26,8 @@ from PIL import Image, ImageDraw, ImageOps
 
 from .render import (BASE_SIZE, PANEL, SHOPPING_PIXELS_PER_SECOND, SHOPPING_TEXT_X, SHOPPING_TICKER_TOP, _deck_progress, _text,
                      compose_display_overlays, render_frame, shopping_ticker_names, visible_timers)
-from .rotation_tiles import deck_groups
+from .rotation_tiles import deck_columns, deck_groups, top_row
+from .rotation_icons import present_icons
 from .feeds import parse_time
 from .household_policy import (HOME_BRIEFING_VIEWS, build_rotation, card_visible, family_focus_active, filter_personal_items,
                                home_briefing_sections, household_context, visible_civic_alerts)
@@ -254,6 +255,7 @@ class RotationCursor:
         self.following_arrival = False
         self._event_offset = 0
         self._event_exit = None
+        self._preferred_column = None
         self.reconcile(entries, now)
 
     @staticmethod
@@ -272,6 +274,7 @@ class RotationCursor:
         if self.key in keys:
             self.index = keys.index(self.key)
         else:
+            self._preferred_column = None
             self.index = self._automatic_index(entries, 0) if automatic else 0
             self.started_at = now
             self.stopped_at = now if self.stopped_at is not None else None
@@ -279,6 +282,7 @@ class RotationCursor:
 
     def select(self, entries, index, now):
         if entries:
+            self._preferred_column = None
             self.index = index % len(entries)
             self.key, self.started_at = entries[self.index]["key"], now
             self.stopped_at = now if self.stopped_at is not None else None
@@ -303,6 +307,37 @@ class RotationCursor:
 
     def retreat(self, entries, now):
         self._step(entries, self.index - 1, now, back=True)
+
+    def visible_deck(self, entries):
+        """Use the same eligible slots for row navigation and the on-screen icons."""
+        if not entries or self.stopped_at is not None or entries[self.index].get("manual_only"):
+            return entries
+        return [slot for slot in entries if not slot.get("manual_only")]
+
+    def jump_row(self, entries, direction, now):
+        deck = self.visible_deck(entries)
+        count = len(deck)
+        if count < 2:
+            return
+        columns = deck_columns(count)
+        current = deck.index(entries[self.index])
+        rows = (count + columns - 1) // columns
+        if rows == 1:
+            target = (current + direction) % count
+            column = None
+        else:
+            row, column = divmod(current, columns)
+            # Clamp to the last available slot on a short row, then recover
+            # the intended column when navigating back to a longer row.
+            if current == count - 1 and self._preferred_column is not None:
+                column = self._preferred_column
+            target = ((row + direction) % rows) * columns + column
+            if target < count:
+                column = None
+            else:
+                target = count - 1
+        self._step(entries, entries.index(deck[target]), now, back=direction < 0)
+        self._preferred_column = column
 
     def tick(self, entries, now, automatic=True):
         stopped = not automatic or now < self.hold_until
@@ -368,17 +403,31 @@ def _featured_photos(entries, focus, wall_now):
     rest = [entry for entry in entries if entry["view"] != COUPLE_PHOTOS]
     if focus["mode"] == "only":
         return [dict(album[idx % len(album)], key=f"album-{idx}") for idx in range(2)]
+    def block(slot):
+        view = slot["view"]
+        if view in {"buzz_board", "flight_scene"}:
+            return "buzz"
+        if view in {"home_headlines", "home_events"}:
+            return "news"
+        if (view in {"custody_outlook", "today_activities", "dinner_options"}
+                or (view == "personal" and slot.get("item", {}).get("kind") == "dinner")):
+            return "family"
+        return None
+
     deck = []
+    start = 0
     for i in range(0, len(rest), 3):
-        # An inserted photo must not split a pair of related cards.
-        copy = dict(album[(i//3) % len(album)], key=f"featured-{i}")
-        if deck and ((deck[-1]["view"], rest[i]["view"]) == ("buzz_board", "flight_scene")
-                     or (deck[-1]["view"], rest[i]["view"]) == ("home_events", "home_events")
-                     or (deck[-1]["key"], rest[i]["key"]) == ("dinner_options", "dinner_options:extras")):
-            deck.insert(-1, copy)
-        else:
-            deck.append(copy)
-        deck.extend(rest[i:i+3])
+        # Move the photo ahead of a related run, never between its cards.
+        cut = i
+        current = block(rest[i])
+        while current and cut > start and block(rest[cut - 1]) == current:
+            cut -= 1
+        if cut == start and deck:
+            continue
+        deck.extend(rest[start:cut])
+        deck.append(dict(album[(i // 3) % len(album)], key=f"featured-{i}"))
+        start = cut
+    deck.extend(rest[start:])
     return deck or entries
 
 
@@ -1114,6 +1163,7 @@ def _present_frame(frame, config, size):
             output.paste(source, (left, top))
     else:
         output = _present_card(frame, config, size, viewport)
+        present_icons(output, frame, size)
     for image, (x, y) in _alert_tiles(frame, config, viewport):
         output.paste(image, (x, y))
     if "quick_share" not in frame.info:
@@ -1188,6 +1238,7 @@ def _scene_footer(frame, config, size, scene_height):
     top = frame.height * 7 // 8
     strip = frame.crop((0, top, frame.width, frame.height))
     output = _render_led(strip, config, (width, height // 8))
+    present_icons(output, frame, size, crop_top=height * 7 // 8)
     _present_shopping_scroll(output, strip, config, ticker_top=SHOPPING_TICKER_TOP - top)
     return _dimmed(output.crop((0, scene_height - height * 7 // 8, width, output.height)), config)
 
@@ -1564,6 +1615,7 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
     cursor = RotationCursor(entries, time.monotonic())
     card_transition = CardTransition()
     logo_key, logo_started = None, 0.0
+    deck_top = 0
     analog_navigation = AnalogNavigation()
     couple_photos = LocalPhotoDeck(getattr(connection, "data_dir", None))
     movies = FamilyVideos(getattr(connection, "data_dir", None))
@@ -1626,6 +1678,8 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
 
     def change_setting(direction):
         nonlocal config, error
+        if not settings_rows:
+            return
         name = settings_rows[settings_row]
         value = next_value(config, name, direction)
         save_setting("card_seconds" if name.startswith("timing:") else name, value)
@@ -1636,12 +1690,14 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
         settings_rows, settings_row = GROUPS[settings_group][1], 0
 
     def draw_controls(frame):
+        if error or config.get("guest_mode") is True:
+            frame.info.pop("rotation_strip", None)
         if settings_open or help_open:
             draw = ImageDraw.Draw(frame)
             draw.rectangle((36, 28, 476, 229), fill=PANEL, outline=CYAN)
             _text(draw, (52, 41), "FLIGHT WALL / " + ("SETTINGS" if settings_open else "CONTROLS"), CYAN)
             if settings_open:
-                draw_options(draw, config, settings_group, settings_row)
+                draw_options(draw, config, settings_group, settings_row, frame=frame)
             else:
                 for i, line in enumerate((
                     "LEFT/RIGHT BACK/NEXT / TAB NEXT", "SPACE PAUSE / P HOLD 45 SEC",
@@ -1686,6 +1742,15 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
             on_healthy()
         frames += 1
         return max_frames and frames >= max_frames
+
+    def vertical_step(direction):
+        if help_open:
+            return
+        if cursor.key == CAMERA_HIGHLIGHTS:
+            if camera_card_active:
+                camera_actions.append(pygame.K_DOWN if direction > 0 else pygame.K_UP)
+        else:
+            cursor.jump_row(entries, direction, time.monotonic())
 
     try:
         while running:
@@ -1767,12 +1832,14 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
                     if shared_since is not None:
                         continue
                     if settings_open:
-                        if event.value[1]:
+                        if event.value[1] and settings_rows:
                             settings_row = (settings_row - event.value[1]) % len(settings_rows)
                         if event.value[0]:
                             change_setting(event.value[0])
                     elif event.value[0]:
                         (cursor.advance if event.value[0] > 0 else cursor.retreat)(entries, time.monotonic())
+                    elif event.value[1]:
+                        vertical_step(-event.value[1])
                 elif event.type == pygame.JOYAXISMOTION and event.axis == 0:
                     direction = analog_navigation.direction(getattr(event, "instance_id", getattr(event, "joy", 0)), event.value)
                     if direction and not settings_open and shared_since is None:
@@ -1821,11 +1888,14 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
                             cursor.select(entries, chosen, time.monotonic())
                             automatic = False
                     elif settings_open and event.key in {pygame.K_UP, pygame.K_DOWN}:
-                        settings_row = (settings_row + (1 if event.key == pygame.K_DOWN else -1)) % len(settings_rows)
+                        if settings_rows:
+                            settings_row = (settings_row + (1 if event.key == pygame.K_DOWN else -1)) % len(settings_rows)
                     elif settings_open and event.key in {pygame.K_LEFT, pygame.K_RIGHT, pygame.K_RETURN}:
                         change_setting(-1 if event.key == pygame.K_LEFT else 1)
+                    elif event.key in {pygame.K_UP, pygame.K_DOWN}:
+                        vertical_step(1 if event.key == pygame.K_DOWN else -1)
                     elif (camera_card_active and not (settings_open or help_open)
-                          and event.key in {pygame.K_UP, pygame.K_DOWN, pygame.K_PAGEUP, pygame.K_PAGEDOWN,
+                          and event.key in {pygame.K_PAGEUP, pygame.K_PAGEDOWN,
                                             pygame.K_v, pygame.K_a, pygame.K_b, pygame.K_r}):
                         camera_actions.append(event.key)
                     elif event.key in {pygame.K_LEFT, pygame.K_RIGHT}:
@@ -2121,12 +2191,12 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
                 state["camera_highlights"] = highlights.view(zone) | {"playing": video is not None}
             # Entries have already passed per-frame presence/privacy gates.
             # Priority repeats and individual trip pages are real deck slots.
-            deck = entries
-            if cursor.stopped_at is None and not entry.get("manual_only"):
-                deck = [slot for slot in entries if not slot.get("manual_only")]
+            deck = cursor.visible_deck(entries)
             state["deck_count"] = len(deck)
             state["deck_index"] = next(i for i, slot in enumerate(deck) if slot["key"] == entry["key"])
             state["deck_groups"] = deck_groups(deck)
+            deck_top = top_row(len(deck), state["deck_index"], deck_top)
+            state["deck_top"] = deck_top
             state["card_remaining"] = cursor.remaining(entry, now)
             if showing_movie:
                 state["family_video"] = movies.label()
@@ -2142,6 +2212,7 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
             taxi_replay.update(state, entry, now, requested=taxi_requested,
                                visible=animations_allowed, automatic=automatic and now >= cursor.hold_until)
             weather_motion = animations_allowed and state["view"] in WEATHER_MOTION_VIEWS
+            state["deck_phase"] = int(now * 8) % 24 if animations_allowed else None
             if weather_motion:
                 state["weather_motion_tick"] = int(now * 8)
             if not animations_allowed:
@@ -2182,7 +2253,7 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
             frame = card_transition.render(frame, entry["key"], guard, now, view=state["view"], enabled=animations_allowed)
             if card_transition.active:
                 # Do not wipe one cursor into another or leave half a page behind.
-                _deck_progress(ImageDraw.Draw(frame), state)
+                _deck_progress(ImageDraw.Draw(frame), state, frame)
             draw_controls(frame)
             echo_shopping.add_to_ticker(
                 state, now, wall_now, permitted=private_display_ready and not sleeping

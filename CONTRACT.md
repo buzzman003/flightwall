@@ -1,10 +1,15 @@
-## 0.4.100 Rotation squares
+## 0.4.101 Rotation icons
 
-Derive each square's topic from the final eligible slots in display order.
+Derive each icon's topic from the final eligible slots in display order.
 Include repeated pages and manual navigation as appropriate. Keep topic
 codes local to the GUI. Never send identifiers, titles or hidden categories
 to the footer. Update the white cursor immediately, including during wipes.
 Keep the ring, ticker bounds, fixed LED pitch and motion preference intact.
+The icon strip and Settings legend artwork use display resolution after
+the LED pass. Leave the main layout at 512 x 256. Use identical row geometry
+for keyboard and D-pad jumps, LED fallback tiles and the TV overlay. Keep
+clip selection on Camera Highlights. Group the news with local events and
+the family schedule with meals, even with extra album turns.
 
 ## 0.4.98 Held flight views and Companion
 

@@ -287,5 +287,5 @@ class NotePlayer:
                     draw.rounded_rectangle((left-1, 119-height, left+1, 119+height), 1, fill=color)
             _text(draw, (center, 125 if video else 182), label, GREEN if self.status == "playing" else AMBER,
                   2, align="center")
-        _deck_progress(draw, state)
+        _deck_progress(draw, state, image)
         return image

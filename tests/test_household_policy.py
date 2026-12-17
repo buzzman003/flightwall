@@ -31,11 +31,26 @@ def card_fixture(**extra):
             "published_at": (NOW - timedelta(days=1)).isoformat(), "observed_at": NOW.isoformat(), **extra}
 
 
-def test_host_pages_stay_together_and_events_follow_all_agenda_pages():
+def assert_photos_keep_blocks_together(deck, *blocks):
+    from flightwall.display import COUPLE_PHOTOS, _featured_photos
+
+    photo = {"view": COUPLE_PHOTOS, "key": COUPLE_PHOTOS}
+    focus = {"mode": "more", "until": (NOW + timedelta(hours=1)).isoformat()}
+    boosted = _featured_photos([*deck, photo], focus, NOW)
+    assert [row for row in boosted if row["view"] != COUPLE_PHOTOS] == deck
+    assert sum(row["view"] == COUPLE_PHOTOS for row in boosted) > 1
+    keys = [row["key"] for row in boosted]
+    assert len(set(keys)) == len(keys)
+    for block in blocks:
+        first = keys.index(block[0])
+        assert keys[first:first + len(block)] == block
+
+
+def test_host_news_and_family_pages_stay_in_order_for_both_agenda_days():
     config = DEFAULTS | {"demo": False, "timezone": "America/Chicago", "presence_enabled": True,
                          "home_briefing_enabled": True, "guest_ops_enabled": True,
                          "guest_ops_details_enabled": True, "guest_ops_summary_enabled": True,
-                         "kids_filter_enabled": True}
+                         "kids_filter_enabled": True, "dinner_options_enabled": True}
     now_iso = NOW.isoformat()
     today = NOW.date().isoformat()
     tomorrow = (NOW.date() + timedelta(days=1)).isoformat()
@@ -44,7 +59,7 @@ def test_host_pages_stay_together_and_events_follow_all_agenda_pages():
         "headlines": {"synced": now_iso, "rows": [
             {"date": today, "title": f"Headline {i}", "source": "Test News"} for i in range(3)]},
         "events": {"synced": now_iso, "rows": [
-            {"date": tomorrow, "title": "Concert", "source": "City Events"}]},
+            {"date": tomorrow, "title": f"Concert {i}", "source": "City Events"} for i in range(7)]},
         "guest_ops": detail | {"rows": [
             {"date": tomorrow, "kind": "arrival", "listing": f"Unit {i}"} for i in range(5)]},
         "guest_staying": detail | {"rows": [
@@ -54,6 +69,16 @@ def test_host_pages_stay_together_and_events_follow_all_agenda_pages():
     }
     status = status_fixture() | {"backend_available": True, "home_briefing": briefing,
                                 "presence": {"chris": person("home") | {"last_seen": now_iso}}}
+    status["kids"] = person("home") | {"last_sync": now_iso, "until": (NOW + timedelta(hours=2)).isoformat()}
+    status["flight_watches"] = [{"id": "incoming"}]
+    status["personal_items"] = [{"kind": "appointment", "start": now_iso,
+                                 "end": (NOW + timedelta(hours=1)).isoformat()}]
+    status["dinner_today_selected"] = False
+    status["dinner_options"] = {
+        "status": "ready", "date": today, "generation": "a" * 24, "generated_at": now_iso,
+        "options": [{"number": i, "title": f"Meal {i}", "minutes": 25} for i in range(1, 5)],
+        "extras": [{"number": 5, "title": "Favorite", "minutes": 15}],
+    }
     host = ["guest_summary", "guest_ops:0", "guest_ops:1", "guest_staying:0",
             "guest_staying:1", "guest_messages:0", "guest_messages:1", "guest_messages:2"]
 
@@ -65,18 +90,36 @@ def test_host_pages_stay_together_and_events_follow_all_agenda_pages():
             "activities": [{"title": f"Activity {i}", "start": start.isoformat(),
                             "end": (start + timedelta(hours=1)).isoformat()} for i in range(7)],
         }
-        keys = [entry["key"] for entry in build_rotation(status, config, NOW)]
+        deck = build_rotation(status, config, NOW)
+        keys = [entry["key"] for entry in deck]
         first_host = keys.index(host[0])
-        assert keys[first_host:first_host + len(host)] == host
-        assert keys[first_host + len(host):first_host + len(host) + 2] == ["home_headlines:0", "home_headlines:1"]
-        first_activity = keys.index("today_activities:0")
-        assert keys[first_activity:first_activity + 3] == [
-            "today_activities:0", "today_activities:1", "home_events"]
+        news = ["home_headlines:0", "home_headlines:1", "home_events", "home_events:1"]
+        family = ["custody_outlook", "today_activities:0", "today_activities:1",
+                  "personal:dinner-pending", "dinner_options", "dinner_options:extras"]
+        expected = host + news + family
+        assert keys[first_host:first_host + len(expected)] == expected
+        assert keys.index("flight_watch:incoming") > keys.index(family[-1])
+        assert keys.index("personal:0") > keys.index(family[-1])
+        assert_photos_keep_blocks_together(deck, news, family)
 
-    expired = {entry["view"] for entry in build_rotation(status, config, NOW, static_cards_open=False)}
-    assert {"home", "home_headlines", "home_events"} <= expired
-    assert expired.isdisjoint({"guest_summary", "guest_ops", "guest_staying", "guest_messages",
-                               "guest_calendar", "custody_outlook", "today_activities"})
+    # The static-card timeout hides calendar and hosting pages without hiding the menu.
+    expired = build_rotation(status, config, NOW, static_cards_open=False)
+    remaining = {entry["view"] for entry in expired}
+    assert {"home", "home_headlines", "home_events", "dinner_options"} <= remaining
+    assert any(entry["key"] == "personal:dinner-pending" for entry in expired)
+    assert remaining.isdisjoint({"guest_summary", "guest_ops", "guest_staying", "guest_messages",
+                                 "guest_calendar", "custody_outlook", "today_activities"})
+
+    # Selecting a meal replaces the snack/idea block without pulling appointments into it.
+    status["dinner_today_selected"] = True
+    status["personal_items"].append(status["personal_items"][0] | {"kind": "dinner"})
+    deck = build_rotation(status, config | {"dinner_start": "12:00"}, NOW)
+    keys = [entry["key"] for entry in deck]
+    assert keys[keys.index("today_activities:1") + 1] == "personal:1"
+    assert keys.index("personal:0") > keys.index("personal:1")
+    assert "personal:dinner-pending" not in keys and "dinner_options" not in keys
+    assert_photos_keep_blocks_together(deck, ["custody_outlook", "today_activities:0",
+                                             "today_activities:1", "personal:1"])
 
     briefing["guest_staying"]["rows"] = []
     status.pop("custody_outlook")

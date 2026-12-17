@@ -661,6 +661,14 @@ def build_rotation(status, config, now=None, *, static_cards_open=True):
         count = min(len(briefing["headlines"]["rows"]), MAX_HEADLINES)
         for page in range(math.ceil(count / HEADLINES_PER_PAGE)):
             add("home_headlines", f"home_headlines:{page}", briefing_page=page)
+    if "events" in briefing:
+        count = len(briefing["events"]["rows"])
+        pages = math.ceil(count / LOCAL_EVENTS_PER_PAGE)
+        # Stable slots let the cursor turn pages without resetting the deck
+        # when the GUI rebuilds this list for every frame.
+        for slot in range(min(2, pages)):
+            add("home_events", "home_events" if slot == 0 else "home_events:1",
+                briefing_page=slot, event_slot=slot, event_pages=pages)
     family_cards_open = static_cards_open or family_focus
     if family_cards_open and config.get("custody_outlook_enabled", True) and outlook.get("days"):
         add("custody_outlook")
@@ -670,14 +678,22 @@ def build_rotation(status, config, now=None, *, static_cards_open=True):
             pages = max(1, math.ceil(len(agenda["rows"]) / ACTIVITIES_PER_PAGE))
             for page in range(pages):
                 add("today_activities", f"today_activities:{page}", agenda_page=page)
-    if "events" in briefing:
-        count = len(briefing["events"]["rows"])
-        pages = math.ceil(count / LOCAL_EVENTS_PER_PAGE)
-        # Stable slots let the cursor turn pages without resetting the deck
-        # when the GUI rebuilds this list for every frame.
-        for slot in range(min(2, pages)):
-            add("home_events", "home_events" if slot == 0 else "home_events:1",
-                briefing_page=slot, event_slot=slot, event_pages=pages)
+    # Join snacks and meals to the family calendar without inheriting its timeout.
+    pending = pending_dinner(status, config, now)
+    if pending is not None:
+        add("personal", "personal:dinner-pending", pending)
+    if dinner_options_visible(status, config, now):
+        add("dinner_options")
+        if _has_dinner_extras(status["dinner_options"], config):
+            add("dinner_options", "dinner_options:extras", dinner_page=1)
+    # Preserve the original fallback keys when separating meals from appointments.
+    personal = filter_personal_items(status.get("personal_items"), status, config, now)
+    for index, item in enumerate(personal):
+        if item.get("kind") == "dinner":
+            add("personal", "personal:" + str(item.get("id") or index), item)
+    tomorrow = pending_dinner(status, config, now, tomorrow=True)
+    if tomorrow is not None:
+        add("personal", "personal:tomorrow-dessert", tomorrow)
     if config.get("local_visits_enabled", True):
         for item in _cards(status.get("local_visits")):
             if card_visible("local_visit", item, context, config, now):
@@ -693,18 +709,9 @@ def build_rotation(status, config, now=None, *, static_cards_open=True):
         for start in range(0, len(travel), ROWS_PER_PAGE):
             add("personal_travel", f"personal_travel:{start // ROWS_PER_PAGE}",
                 {"legs": travel[start:start + ROWS_PER_PAGE]})
-    if dinner_options_visible(status, config, now):
-        add("dinner_options")
-        if _has_dinner_extras(status["dinner_options"], config):
-            add("dinner_options", "dinner_options:extras", dinner_page=1)
-    pending = pending_dinner(status, config, now)
-    if pending is not None:
-        add("personal", "personal:dinner-pending", pending)
-    tomorrow = pending_dinner(status, config, now, tomorrow=True)
-    if tomorrow is not None:
-        add("personal", "personal:tomorrow-dessert", tomorrow)
-    for index, item in enumerate(filter_personal_items(status.get("personal_items"), status, config, now)):
-        add("personal", "personal:" + str(item.get("id") or index), item)
+    for index, item in enumerate(personal):
+        if item.get("kind") != "dinner":
+            add("personal", "personal:" + str(item.get("id") or index), item)
     messages = status.get("messages") or {}
     if isinstance(messages, dict) and config.get("messages_enabled") is True and config.get("guest_mode", False) is False:
         for profile, allowed in (("chris", context["chris_home"]), ("lisa", context["private_lisa"])):

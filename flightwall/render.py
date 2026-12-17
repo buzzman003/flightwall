@@ -18,7 +18,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from PIL import Image, ImageDraw
 
 from .timers import COMPLETED_RETENTION
-from .rotation_tiles import draw_tile
+from .rotation_tiles import deck_columns, draw_tile, tile_group, top_row
 from .time_format import format_leave_clock, format_time
 
 BASE_SIZE = (512, 256)
@@ -230,7 +230,7 @@ def _header(draw, state, now, page, *, page_scale=1, page_tracking=0, page_color
 
 def deck_footer_width(state):
     count = state.get("deck_count")
-    return 280 if type(count) is int and 12 < count <= 256 else 360
+    return 280 if type(count) is int and 10 < count <= 256 else 360
 
 
 def _footer(draw, state, view, now, tz, personal_item=None):
@@ -290,15 +290,16 @@ def _deck_position(state):
     if (type(count) is not int or type(index) is not int or not 1 <= count <= 256
             or not 0 <= index < count):
         return None
-    page_start = index // 24 * 24
-    visible = min(24, count - page_start)
-    return page_start, visible, 497 - min(12, visible) * 8
+    columns = deck_columns(count)
+    row = state.get("deck_top", 0)
+    start = top_row(count, index, row if type(row) is int else 0) * columns
+    return start, min(2 * columns, count - start), 497 - columns * 10
 
 
-def _deck_progress(draw, state):
+def _deck_progress(draw, state, image=None):
     """Show the actual eligible rotation, never a fixed list of view types.
 
-    Large decks use 24-slot pages with a short bar per page above the tiles.
+    Two rows slide as a unit. The TV overlays just these icons after LED scaling.
     No keys, names or hidden-card counts are sent to the renderer.
     """
     position = _deck_position(state)
@@ -308,12 +309,14 @@ def _deck_progress(draw, state):
     count, index = state["deck_count"], state["deck_index"]
     groups = state.get("deck_groups")
     categorized = isinstance(groups, (tuple, list)) and len(groups) == count
-    draw.rectangle((300 if count > 12 else left - 4, 234, 498, 254), fill=BG)
-    if categorized and count > 24:
-        pages = (count + 23) // 24
-        for page in range(pages):
-            x = 497 - (pages - page) * 8
-            draw.line((x, 234, x + 4, 234), fill=WHITE if page == page_start // 24 else MUTED)
+    columns = deck_columns(count)
+    top = 234 if count > columns else 239
+    draw.rectangle((300 if count > 10 else left - 22, 234, 498, 254), fill=BG)
+    if image is not None and categorized:
+        icons = tuple(map(tile_group, groups[page_start:page_start + visible]))
+        phase = state.get("deck_phase")
+        image.info["rotation_strip"] = (left, top, columns, icons, index - page_start,
+                                        phase % 24 if type(phase) is int else None)
     remaining = state.get("card_remaining")
     if type(remaining) in (float, int) and math.isfinite(remaining) and 0 <= remaining <= 1:
         ring = (left - 21, 237, left - 7, 251)
@@ -321,8 +324,8 @@ def _deck_progress(draw, state):
         if remaining > 0:
             draw.arc(ring, -90, -90 + 360 * remaining, fill=CYAN, width=2)
     for offset in range(visible):
-        x = left + (offset % 12) * 8
-        y = 237 + (offset // 12) * 10 if count > 12 else 242
+        x = left + (offset % columns) * 10 + 2
+        y = top + (offset // columns) * 10 + 2
         slot = page_start + offset
         if categorized:
             draw_tile(draw, x, y, groups[slot], slot == index, state.get("deck_step"))
@@ -2261,7 +2264,7 @@ def render_frame(state, config, size=BASE_SIZE):
         _details(draw, state, config, now, flight, flights, tz)
     if view not in {"weather", "nearby", "flight_status", "operating_map", "trip_weather", "airport_today", "national_radar", "airport_alerts", "dinner_options", "personal_tracking", "camera_highlights"}:
         _footer(draw, state, view, now, tz, personal_item)
-    _deck_progress(draw, state)
+    _deck_progress(draw, state, image)
     if not state.get("defer_display_overlays") and not state.get("defer_timer_overlay"):
         image = compose_display_overlays(image, state, now, state.get("timer_strip_progress"))
     if tuple(size) != BASE_SIZE:

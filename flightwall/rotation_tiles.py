@@ -1,4 +1,4 @@
-"""Five LED squares per side, with a one-LED selection frame outside the tile."""
+"""Shared rotation layout and the five-pixel fallback for logical previews."""
 
 _GROUPS = {
     "home": ("home",),
@@ -8,13 +8,25 @@ _GROUPS = {
     "nearby": ("nearby",),
     "weather": ("weather", "airport_today", "trip_weather", "national_radar"),
     "news": ("home_headlines", "civic_alert", "home_events"),
-    "family": ("custody_outlook", "today_activities", "dinner_options", "personal", "family_note",
+    "note": ("family_note",),
+    "family": ("custody_outlook", "today_activities", "dinner_options", "personal",
                "chris_agenda", "visit_activity", "message", "inspiration", "health"),
     "album": ("couple_photos",),  # Includes family movies.
     "camera": ("camera_highlights",),
     "host": ("guest_summary", "guest_ops", "guest_staying", "guest_messages", "guest_calendar"),
 }
 _BY_VIEW = {view: group for group, views in _GROUPS.items() for view in views}
+
+
+def deck_columns(count):
+    return min(14, count)
+
+
+def top_row(count, index, previous=0):
+    """Keep both rows steady until the cursor actually leaves the window."""
+    columns = deck_columns(count)
+    row = index // columns
+    return max(0, row - 1, min(previous, row, (count - 1) // columns - 1))
 
 
 def deck_groups(deck):
@@ -28,7 +40,8 @@ _ART = {
     "home":    ("22113 21132 11321 13211 32112", ("167A8C", "26F4FB", "FFCA4E")),
     "flight":  ("11311 11311 13331 13231 32123", ("2355AC", "F8FAFF", "FF2447")),
     "nearby":  ("11123 11231 12311 12111 11111", ("478C1B", "89FD36", "EAFF82")),
-    "weather": ("11122 11222 12223 22234 22344", ("41EE85", "409FFF", "FF474E", "FC50DF")),
+    "weather": ("11211 12321 23332 14141 41411", ("862A85", "DA3AC5", "FF88ED", "FFB5FC")),
+    "note":    ("11111 22212 23222 22212 11111", ("B34317", "FF8545", "FFFFBB")),
     "news":    ("33333 11111 22222 11111 22211", ("C4650B", "FFB323", "FFEA7B")),
     "family":  ("13131 32223 22222 12221 11211", ("701636", "FF5790", "FFB0C8")),
     "album":   ("11111 13111 11121 21222 22222", ("943DDB", "E3A1FF", "FFDE83")),
@@ -49,9 +62,12 @@ def _pixels(pattern, palette, active):
 _TILES = {(group, active): _pixels(*art, active) for group, art in _ART.items() for active in (False, True)}
 
 
+def tile_group(value):
+    return value if isinstance(value, str) and value in _ART else "other"
+
+
 def draw_tile(draw, x, y, group, active, sweep=None):
-    if not isinstance(group, str) or group not in _ART:
-        group = "other"
+    group = tile_group(group)
     if active:
         draw.rectangle((x - 1, y - 1, x + 5, y + 5), outline=(255, 255, 255))
     # One brief diagonal glint, driven by the existing card-entry clock.

@@ -1,12 +1,14 @@
-0.4.100 ROTATION SQUARES
+0.4.101 ANIMATED ROTATION ICONS
 
-Use synthetic rotations to compare flight and weather tiles, mixed groups,
-page boundaries, short last pages and fallback markers. Check arrow keys,
-manual-only nearby slots, private expiry, motion off, the countdown and
-ticker with both display paths. The current card should have one white
-frame, including during a wipe. Confirm color separation and visibility
-from the family's normal seating distance on the actual TV. A desktop
-preview cannot establish its brightness or color calibration.
+Compared synthetic TV frames at 1280 x 720, 1920 x 1080 and 1135 x 641.
+Checked full-frame and cropped 3D footers, dot spacing, brightness, ticker
+clearance, all ten animation loops, still icons and the Settings legend.
+Exercise 26, 29 and 256 slots, a short last row, both arrow directions,
+camera clip selection, manual-only nearby slots and private expiry. Check
+both regular and boosted albums for uninterrupted family and news groups.
+The deck shows only eligible cards. A logical preview retains the small
+fallback markers. Confirm readability at the family's usual TV distance
+in person. Desktop previews cannot establish a TV's color calibration.
 
 0.4.99 LIVE FLIGHT VIEW, TERMINALS AND COMPANION
 
@@ -645,7 +647,7 @@ return to the standard refresh interval.
 
 0.4.44 HOST CARDS AND FAMILY CORRECTIONS
 
-Verify contiguous host pages, Local Events after the activities, 14-night
+Verify contiguous host pages, Local Events after Headlines, 14-night
 Current Stays limits, and message topics and actions in the private TV view.
 Guest message tests use a simulated API and sanitized action codes. Unknown
 messages should prompt a check in Hospitable and voice/maintenance should
