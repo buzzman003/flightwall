@@ -420,9 +420,68 @@ class PersonalStore:
     def _cancel_item(state, item, now):
         item["cancelled"] = True
         item["cancelled_at"] = _iso(now)
+        dinners = state.get("selected_dinners")
+        if item["kind"] == "dinner" and isinstance(dinners, dict):
+            day = str(dinner_meal_date(item))
+            selected = dinners.get(day)
+            if isinstance(selected, dict) and selected.get("id") == item["id"]:
+                del dinners[day]
         for record in state["requests"].values():
             if record["item"]["id"] == item["id"]:
                 record["item"] = copy.deepcopy(item)
+
+    @staticmethod
+    def _selections(state, today):
+        """Optional private index. Older releases round-trip top-level metadata."""
+        from .family_pantry import foods
+
+        rows = state.get("selected_dinners")
+        if not isinstance(rows, dict) or len(rows) > 8:
+            return {}
+        result = {}
+        for stamp, row in rows.items():
+            try:
+                if (not -1 <= (_date(stamp) - today).days <= 6
+                        or not isinstance(row, dict) or set(row) != {"id", "title", "key", "foods"}
+                        or not re.fullmatch("[a-f0-9]{24}", row["id"]) or _title(row["title"]) != row["title"]
+                        or not isinstance(row["foods"], list) or len(row["foods"]) > 40  # 20 lines, up to 2 foods each
+                        or row["foods"] != sorted(foods(row["foods"]))
+                        or (row["key"] is None and row["foods"])
+                        or (row["key"] is not None and not re.fullmatch("[a-f0-9]{24}", row["key"]))):
+                    continue
+                result[stamp] = row
+            except (ValueError, TypeError):
+                continue  # A damaged reminder cannot invalidate unrelated personal cards.
+        return result
+
+    def selected_dinner(self, day: date):
+        """Find one confirmed main even after display expiry. Never reopen that card."""
+        _, zone, *_ = self._context()
+        today = _aware_now().astimezone(zone).date()
+        if type(day) is not date or not -1 <= (day - today).days <= 6:
+            return None
+        with self._locked():
+            state = self._read()
+        selected = self._selections(state, today).get(str(day))
+        # Old selections can survive in the retry ledger. It also records
+        # cancellations made during rollback. A late, already expired create
+        # has a receipt but was never a scheduled dinner.
+        rows = state["items"] + [r["item"] for r in state["requests"].values()]
+        cancelled = {row["id"] for row in rows if row["cancelled"]}
+        choices = {row["id"]: row for row in rows
+                   if row["id"] not in cancelled and dinner_meal_date(row) == day
+                   and _stamp(row["created_at"]) < _stamp(row["display_end"])}
+        if not choices:
+            # Custom meals without request IDs have no receipt after pruning.
+            if selected and selected["key"] is None and not any(row["id"] == selected["id"] for row in rows):
+                return selected
+            return None
+        if len(choices) != 1:
+            return None
+        item = next(iter(choices.values()))
+        if selected and selected["id"] == item["id"] and selected["title"] == item["title"]:
+            return selected
+        return {"id": item["id"], "title": item["title"], "key": None, "foods": []}
 
     def _context(self):
         config = dict(self.config_getter())
@@ -507,7 +566,7 @@ class PersonalStore:
             end_description += " on " + local_end.date().isoformat()
         return f"Added {item['title']} on {local_start.date().isoformat()} at {local_start.strftime('%H:%M')}. It will stay on the display until {end_description}, when the appointment ends."
 
-    def create(self, payload):
+    def create(self, payload, *, recipe=None):
         intent, request_id = self._intent(payload)
         payload_hash = hashlib.sha256(json.dumps(intent, sort_keys=True, ensure_ascii=True, allow_nan=False,
                                                  separators=(",", ":")).encode("utf-8")).hexdigest()
@@ -566,6 +625,21 @@ class PersonalStore:
                 replaced.append(previous["id"])
             if unexpired:
                 state["items"].append(item)
+            today = now.astimezone(zone).date()
+            if "selected_dinners" in state:
+                state["selected_dinners"] = self._selections(state, today)
+            if unexpired and item["kind"] == "dinner" and 0 <= (day - today).days <= 6:
+                # The resolver passes a trusted main separately from the public payload.
+                key, names = None, []
+                if recipe is not None:
+                    from .family_pantry import foods
+                    from .family_planner import recipe_key
+                    if (recipe.get("dessert") or recipe["title"] != item["title"]
+                            or recipe["sides"] != details.get("sides", "")):
+                        raise PersonalError("The recipe does not match this dinner.")
+                    key, names = recipe_key(recipe), sorted(foods(recipe["ingredients"]))
+                state.setdefault("selected_dinners", {})[str(day)] = {
+                    "id": item["id"], "title": item["title"], "key": key, "foods": names}
             # Preserve cancellation rows normally, but they must not prevent
             # capacity from being reused. Request snapshots retain cancellation
             # even when a cancelled row is compacted out of the bounded list.

@@ -1,3 +1,24 @@
+FLIGHT WALL 0.4.106 — YESTERDAY’S DINNER AND RADIO CAPTIONS
+
+Missed “We made this” last night? Open Family table → What’s for dinner?
+on either paired phone or tablet. Expand “Did you make this yesterday?”
+and check the meal name. Choose “No, we didn’t” to dismiss it, or “Yes,
+we made it” and then “Yes, save leftovers” or “No leftovers”. Back lets
+you change your mind before saving. Closing the question leaves it for later.
+
+The reminder uses the board’s local day. It appears only for a selected
+main that still needs an answer. A plan or dessert alone won’t trigger it.
+One answer covers the household. With saved leftovers, see Today’s option
+6 and What’s on hand? → All gone. After the dinner cutoff, tap Today to
+see that menu. Answering late doesn’t extend the usual leftover planning
+window, change today’s selection, add groceries or send another email.
+
+When the live animation returns, it can catch up on the last 15 minutes
+of Airframes captions. “HEARD ON” identifies the channel that carried
+the call when Airframes provides a recognized airport or approach channel.
+The time is UTC. Older calls also show how many minutes ago they aired.
+Past Flights uses the original timestamps. Audio stays on Airframes.
+
 FLIGHT WALL 0.4.105 — AIRFRAMES CAPTIONS
 
 Airframes is optional. With an authorized Airframes key, a matched Delta

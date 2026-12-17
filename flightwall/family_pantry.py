@@ -1,6 +1,7 @@
 """Shared food estimates. Never retain a shopping list, quantities or free text."""
 from collections import Counter
 from datetime import date, timedelta
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -92,6 +93,76 @@ _IDEAS = {
     "guacamole": "Try the extra guacamole on breakfast tacos with scrambled eggs.",
     "vegetables": "Fold extra vegetables into an omelet or a tortilla wrap.",
 }
+
+# Whole dishes stay intact. Even a confirmed main says nothing about sides.
+_DISH_IDEAS = {
+    "enchiladas": "Make enchilada rice bowls. Keep mild and spicy portions separate and let everyone pick their toppings.",
+    "meal": "Stretch the extra portions with a fresh side, or pack them for lunch.",
+}
+
+
+def _dinner_kind(title, names):
+    if re.search(r"\benchiladas\b", title, re.I):
+        return "enchiladas"
+    # A custom title can be a whole, unambiguous food ("Roast turkey").
+    # Never use its words as a list of pantry items to subtract.
+    return _suggestion(names or foods([title], shopping=True)) or "meal"
+
+
+def _receipt(category, key, day):
+    # Dated receipts use the existing private 64-hex cooking ledger. They
+    # never appear among today's recipe keys or in the shopping receipts.
+    return hashlib.sha256(f"{category}/{day}/{key}".encode("ascii")).hexdigest()
+
+
+def _review_status(book, selected, day):
+    stamp = str(day)
+    history = book["made"]
+    for choice in ("skipped", "finished", "extras"):
+        if history.get(_receipt(choice, selected["id"], day)) == stamp:
+            return choice
+    key = selected["key"]
+    if key:
+        if history.get(key) == stamp or history.get(_receipt("cooked", key, day)) == stamp:
+            return "recorded"
+    elif stamp in history.values():
+        # Older and custom cards have no recipe identity. Avoid a second
+        # prompt when the household already logged cooking that evening.
+        return "recorded"
+    return None
+
+
+def _recent_cooking(book, today):
+    yesterday = str(today - timedelta(days=1))
+    return {key: stamp for key, stamp in book["made"].items() if stamp in (str(today), yesterday)}
+
+
+def _encode_dish(book):
+    """Older versions reject the entire pantry on an unfamiliar ingredient.
+
+    Store whole-dish suggestions as a dated cooking receipt. Older readers
+    see no leftover ingredient and can still use all their normal food data.
+    """
+    if len(book["made"]) > 128:
+        raise ValueError
+    if not book["leftovers"] or book["leftovers"][0] not in _DISH_IDEAS:
+        return book
+    kind, stamp = book["leftovers"]
+    if len(book["made"]) >= 128:
+        raise ValueError
+    marker = _receipt("dish", kind, stamp)
+    return book | {"leftovers": None, "made": book["made"] | {marker: stamp}}
+
+
+def _decode_dish(book):
+    for key, stamp in list(book["made"].items()):
+        if len(key) == 64:
+            for kind in _DISH_IDEAS:
+                if key == _receipt("dish", kind, stamp):
+                    del book["made"][key]
+                    if book["leftovers"] is None:
+                        book["leftovers"] = [kind, stamp]
+                    break
 
 
 def _plain(line):
@@ -235,6 +306,7 @@ class Pantry:
                 kind, stamp = book["leftovers"]
                 if kind not in _IDEAS or str(date.fromisoformat(stamp)) != stamp:
                     raise ValueError
+            _decode_dish(book)
             # Older builds counted "quart" as part of the ingredient. Migrate
             # only validated data, and leave browsing strictly read-only.
             new = "vanilla ice cream"
@@ -260,7 +332,7 @@ class Pantry:
             book["batch"] += completed
             book["pending"] = queue[10 * completed:]
         book["revision"] += 1
-        private_json(self.path, book)
+        private_json(self.path, _encode_dish(book))
 
     def refresh_batch(self, today):
         """One consistent, read-only menu snapshot, including active progress."""
@@ -378,7 +450,44 @@ class Pantry:
                 book["verified"].pop(name, None)
             self._save(book, today, confirmed)
 
-    def made(self, key, lines, today, leftovers):
+    def needs_review(self, selected, today):
+        with _LOCK:
+            return _review_status(self._load(), selected, today - timedelta(days=1)) is None
+
+    def review_dinner(self, selected, today, made, leftovers):
+        """Answer once per actual selection. Never replay shopping, mail or dinner actions."""
+        if type(made) is not bool or type(leftovers) is not bool or (leftovers and not made):
+            raise ValueError
+        day = today - timedelta(days=1)
+        stamp = str(day)
+        answer = "extras" if leftovers else "finished" if made else "skipped"
+        with _LOCK:
+            book = self._load()
+            previous = _review_status(book, selected, day)
+            if previous:
+                return previous == answer  # A lost response can be retried safely.
+            history = book["made"] = _recent_cooking(book, today)
+            if len(history) >= 128:
+                raise ValueError
+            history[_receipt(answer, selected["id"], day)] = stamp
+            if made:
+                key = selected["key"]
+                if key and history.get(key) != str(today):
+                    history[key] = stamp
+                names = set(selected["foods"])
+                if not names <= _FOODS:
+                    raise ValueError
+                for name in names - _DRY - _listed(book):
+                    # A purchase, check or skip since the meal takes precedence.
+                    if book["items"].get(name, [None, ""])[1] <= stamp:
+                        book["items"][name] = ["used", stamp]
+                # A late answer must never supersede today's cooking decision.
+                if leftovers and str(today) not in history.values():
+                    book["leftovers"] = [_dinner_kind(selected["title"], names), stamp]
+            self._save(book, today if made else None)
+            return True
+
+    def made(self, key, lines, today, leftovers, *, title=""):
         if type(leftovers) is not bool or not re.fullmatch("[a-f0-9]{24,64}", key):
             raise ValueError
         names = foods(lines)
@@ -386,13 +495,17 @@ class Pantry:
             book = self._load()
             if book["made"].get(key) == str(today):
                 return
-            book["made"] = {k: v for k, v in book["made"].items() if v == str(today)}
+            book["made"] = _recent_cooking(book, today)
+            # The same recipe may legitimately be cooked on consecutive days.
+            if key in book["made"]:
+                day = today - timedelta(days=1)
+                book["made"][_receipt("cooked", key, day)] = book["made"].pop(key)
             if len(book["made"]) >= 128:
                 raise ValueError
             book["made"][key] = str(today)
             for name in names - _DRY - _listed(book):
                 book["items"][name] = ["used", str(today)]
-            kind = _suggestion(names)
+            kind = _dinner_kind(title, names) if title else _suggestion(names)
             book["leftovers"] = [kind, str(today)] if leftovers and kind else None
             self._save(book, today)
 
@@ -452,7 +565,7 @@ class Pantry:
         reminder = book["leftovers"]
         idea = None
         if reminder and 0 <= (today - date.fromisoformat(reminder[1])).days <= 1:
-            idea = _IDEAS[reminder[0]]
+            idea = _IDEAS.get(reminder[0]) or _DISH_IDEAS[reminder[0]]
         estimates = {name: _status(row, today) for name, row in items.items()}
         for name, state in estimates.items():
             if name in listed:
@@ -462,4 +575,4 @@ class Pantry:
         return {"revision": book["revision"], "week": str(start), "checked": len(seen),
                 "due": due, "items": estimates,
                 "matches": matches[:3], "idea": idea,
-                "made": [key for key, stamp in book["made"].items() if stamp == str(today)]}
+                "made": [key for key, stamp in book["made"].items() if len(key) == 24 and stamp == str(today)]}

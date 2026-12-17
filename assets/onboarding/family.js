@@ -26,6 +26,7 @@ function clearPage() {
   $('editor').close();
   for(const id of ['route','flightDetails','ideas','meals','focus','zone','weekRows','favoriteRows','favoriteCount','planCount','favoriteStatus']) $(id).replaceChildren();
   $('favorites').open=$('planner').open=false;
+  drawYesterday(null);
   $('pantry').open=false;$('pantry').hidden=true;pantryDirty=checkingPantry=false;
   pantryAnswers.clear();weeklyAnswers.clear();pantryPage=[];pantryFeedback='';pantryBatch=0;
   clearTimeout(pickTimer);pickAttempts=0;
@@ -565,6 +566,63 @@ function drawBuzz(b) {
     }
   } else $('flightDetails').append(node('span','A current flight schedule is needed for this view.'));
 }
+function drawYesterday(meal) {
+  const panel=$('yesterdayDinner');
+  // Preserve an open question through periodic refreshes and date-tab changes.
+  const ref=meal ? meal.date+'/'+meal.id : '';
+  if(ref && panel.dataset.ref===ref)return;
+  panel.dataset.ref=ref;
+  panel.open=false;
+  panel.hidden=!meal;
+  panel.replaceChildren();
+  if(!meal)return;
+
+  const heading=node('summary','');
+  const label=node('span','Did you make this yesterday?');
+  label.append(node('strong',meal.title));
+  heading.append(label);
+  const question=node('div',''), status=node('p','');
+  status.setAttribute('role','status');
+  panel.append(heading,question,status);
+  function ask(leftoverStep) {
+    const buttons=node('div','');
+    buttons.className='grid';
+    status.textContent='';
+    if(leftoverStep) {
+      buttons.append(control('Yes, save leftovers',()=>save(true,true),'primary'),
+                     control('No leftovers',()=>save(true,false)));
+      question.replaceChildren(node('strong','Any leftovers?'),buttons,
+        control('Back',()=>ask(false),'link'));
+    } else {
+      buttons.append(control('Yes, we made it',()=>ask(true),'primary'),
+                     control('No, we didn’t',()=>save(false,false)));
+      question.replaceChildren(buttons);
+    }
+    if(panel.open)buttons.firstChild.focus({preventScroll:true});
+  }
+  async function save(made,leftovers) {
+    if(busy || !question.isConnected)return;
+    busy=true;
+    for(const button of question.querySelectorAll('button'))button.disabled=true;
+    status.textContent='Saving…';
+    try {
+      const result=await listRequest('apply',{action:'yesterday_dinner',date:meal.date,dinner:meal.id,
+        made,leftovers,confirm:true,id:newId()});
+      if(!result.saved)throw Error('Flight Wall didn’t confirm your answer. Please try again.');
+    } catch(e) {
+      if(question.isConnected) {
+        status.textContent=e.message;
+        for(const button of question.querySelectorAll('button'))button.disabled=false;
+      }
+      return;
+    } finally {busy=false;}
+    if(!question.isConnected)return;
+    drawYesterday(null);
+    tell(!made?'Skipped yesterday’s meal.':leftovers?'Saved yesterday’s leftovers.':'Made yesterday · No leftovers.');
+    await refresh();
+  }
+  ask(false);
+}
 function draw(next) {
   if(data && (data.person!==next.person || data.session.device!==next.session.device)) clearPage();
   const previous=data;
@@ -582,6 +640,7 @@ function draw(next) {
   updateCountdown();
   $('zone').textContent='Board time · '+next.timezone.replaceAll('_',' ');
   drawBuzz(next.buzz);
+  drawYesterday(next.yesterdayDinner);
   $('meals').replaceChildren();
   const summaryDates=[next.today,next.tomorrow];
   if(!summaryDates.includes(next.menuDate))summaryDates.push(next.menuDate);

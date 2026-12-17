@@ -3,6 +3,7 @@ from datetime import datetime, timedelta
 from io import BytesIO
 from pathlib import Path
 
+from .airframes import channel_label
 from .flight_radio import RadioCache, logo, _load
 
 
@@ -105,12 +106,13 @@ class RadioPlayback:
             self.stop()
             return
         stamp = datetime.fromisoformat(scene["now"]) if replay else now
+        lookback = timedelta(minutes=15 if self.airframes else 5)
         if self.session != (key, replay, serial):
             self.stop()
             self.session = key, replay, serial
             # At high speed the first rendered frame may already be several
             # seconds into the recording. Include the opening call on restart.
-            lead = 1 if replay else 300
+            lead = 1 if replay else lookback.total_seconds()
             if replay and scene.get("history_elapsed", 0) <= 5:
                 lead += max(0., scene.get("history_elapsed", 0))
             self.after = stamp-timedelta(seconds=lead)
@@ -136,12 +138,15 @@ class RadioPlayback:
                 if uid in self.played or (not replay and uid in self.live_seen):
                     continue
                 moment = datetime.fromisoformat(row["at"])
-                if not self.after <= moment <= stamp or not replay and now-moment > timedelta(minutes=5):
+                if not self.after <= moment <= stamp or (not replay and now-moment > lookback):
                     continue
                 data = None if self.airframes else self.cache.sound(key, row)
                 self.channel = _play(data) if data else None
                 self.until = tick + (2.5 if self.channel else 5.)
                 self.row = row
+                if self.airframes:
+                    self.row = dict(row, channel=channel_label(row.get("frequency")),
+                                    age_minutes=None if replay else (now-moment)//timedelta(minutes=1))
                 self.played.add(uid)
                 if not replay:
                     if len(self.live_seen) >= 600:

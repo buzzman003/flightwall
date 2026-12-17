@@ -13,7 +13,7 @@ from PIL import Image
 from .config import private_json
 from .flight_history import FlightHistory, flight_key
 from .radio_provider import RadioProvider
-from .airframes import AirframesClient
+from .airframes import AirframesClient, channel_label
 
 KEY = re.compile("[a-f0-9]{32}")
 MAX_WAV = 12_000_000
@@ -70,6 +70,7 @@ class RadioCache:
         if not KEY.fullmatch(key) or self.path.is_symlink():
             return
         rows = self.rows(key, now)
+        before = len(rows)
         seen = {r["id"] for r in rows}
         for clip in clips:
             uid = sha256(clip.id.encode()).hexdigest()[:32]
@@ -84,7 +85,11 @@ class RadioCache:
                              source="Airframes.io" if airframes else "Enhanced Radar",
                              audio=has_audio, controller=None if airframes else bool(clip.controller),
                              text=" ".join(clip.text.split())[:240]))
-        if rows:
+            if airframes and channel_label(clip.frequency):
+                rows[-1]["frequency"] = clip.frequency
+        # Overlapping searches often return only prior calls. Pruning runs
+        # separately, so do not rewrite an unchanged index on each poll.
+        if len(rows) > before:
             private_json(self.path / (key+".json"), sorted(rows, key=lambda row: row["at"]))
 
     def sound(self, key, row):
@@ -131,13 +136,16 @@ class FlightRecorder:
         self.worker = None
         self.next_poll = self.next_cleanup = 0.
         self.latest = None
-        self.session_start = None
+        self._session = None
 
-    def _fetch_airframes(self, key, ident, now, start):
+    def _fetch_airframes(self, session, now):
         """Caption search only. No links, audio retrieval, pilot ID or fallback purchase."""
         try:
+            key, ident, start = session
             clips = self.airframes.poll(ident, now)
-            if self.latest == key and self.airframes.enabled:
+            # Object identity distinguishes successive sessions of the same
+            # leg even if the clock repeats during a guest-mode transition.
+            if self.airframes.enabled and self._session is session:
                 # The server can return up to an hour of the same flight
                 # number. Never cross a leg boundary or a privacy break.
                 fresh = [c for c in clips if start <= c.received_at <= now]
@@ -179,7 +187,7 @@ class FlightRecorder:
                 self.cache.prune(self.history.retained_keys(now), now)
         if (not selected or config.get("demo") is not False or config.get("guest_mode") is not False
                 or config.get("flightaware_enabled") is not True):
-            self.latest = None
+            self.latest = self._session = None
             return
         state = dict(snapshot=snapshot, operating_flight=selected, operating_status=provider,
                      operating_live=feeds.live, config=config,
@@ -201,10 +209,10 @@ class FlightRecorder:
             phase = "airborne"
         key = flight_key(state)
         if not key or not ident:
-            self.latest = None
+            self.latest = self._session = None
             return
-        if self.latest != key:
-            self.session_start = now
+        if self._session is None or self._session[:2] != (key, ident):
+            self._session = (key, ident, now)
         self.latest = key
         if stamp < self.next_poll or self.worker and self.worker.is_alive():
             return
@@ -214,7 +222,7 @@ class FlightRecorder:
         if (self.root/"airframes.key").is_file() or (self.root/"airframes.key").is_symlink():
             if self.airframes.enabled:
                 self.worker = threading.Thread(target=self._fetch_airframes,
-                                               args=(key, ident, now, self.session_start),
+                                               args=(self._session, now),
                                                name="flightwall-airframes-radio", daemon=True)
                 self.worker.start()
             return

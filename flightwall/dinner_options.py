@@ -593,7 +593,10 @@ class DinnerOptions:
                     available = pantry.on_hand(target)
                 except (OSError, ValueError, TypeError, KeyError, OverflowError, RecursionError):
                     available = ()
-                self._leftover_picks[target] = kind, leftover_recipe(target, kind, shown, available)
+                idea = leftover_recipe(target, kind, shown, available)
+                if kind == "enchiladas" and idea["title"] == "Enchilada rice bowls":
+                    idea["image_data"] = _cookbook_image("Green chile chicken enchiladas")
+                self._leftover_picks[target] = kind, idea
             extra.append(copy.deepcopy(self._leftover_picks[target][1]))
         for row in extra:
             binding = f"{target}/{row['number']}/{recipe_key(row)}"
@@ -973,7 +976,7 @@ class DinnerOptions:
             if option.get("dessert"):
                 result = self._select_dessert(option, _day(current["date"]), zone, now, payload["request_id"])
             else:
-                result = self.personal.create(chosen)
+                result = self.personal.create(chosen, recipe=option)
             if not option.get("dessert") and (option.get("image_data") or option["title"] in PHOTOS):
                 try:
                     image = option.get("image_data") or _cookbook_image(option["title"])

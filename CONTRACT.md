@@ -1,3 +1,26 @@
+## 0.4.106 Yesterday’s dinner and radio captions
+
+Only paired family browsers can answer for the previous board-local date.
+Bind the prompt to the uncancelled selected main, independently of the menu
+currently open. Preserve the original dinner display interval. Draft plans,
+desserts, expired-on-arrival writes and ambiguous records cannot start a
+reminder. Preserve at most eight date slots in the private personal store
+on write, from yesterday through the next six days. Use canonical food
+names from the selected recipe, never a regenerated menu or inferred sides.
+
+Both cooking decisions and any leftover declaration require an explicit
+answer. The first complete answer wins for the household. An identical
+retry is harmless. Keep the original meal date on estimates and protect
+newer purchases, active lists and today’s cooking. Never reselect dinner,
+email the recipe, update shopping or call a model for a check-in. Whole
+dishes use dated opaque cooking receipts that prior pantry readers accept.
+
+Accept an Airframes result only in the same uninterrupted operating session.
+Keep only validated public channel codes with the existing private captions.
+The channel describes where a call was heard and cannot establish what the
+pilot tuned. Catch up for up to 15 minutes on the live card. Never infer
+an audio recording ID from a transcript ID. Keep signed URLs out of storage.
+
 ## 0.4.105 Airframes captions and data link
 
 Only an owner-installed private airframes.key enables these two additional

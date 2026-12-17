@@ -76,10 +76,26 @@ def test_only_recent_exact_captions_no_audio(service, tmp_path):
     assert first.id != second.id and first.id.startswith("airframes-")
     assert not first.wav and first.controller is None and first.channel_id == 0
     assert first.text == "Delta 123, radio check" and first.callsign == "DAL123"
+    assert air.channel_label(first.frequency) == "KSFO  TWR  120.500 MHz"
     get.assert_called_once_with("transcripts", dict(callsign="DAL123", hours=1, limit=100), KEY)
     ledger = (tmp_path / "airframes-usage.json").read_text()
     assert all(s not in ledger for s in (KEY, "DAL123", "radio check", "example"))
     assert obj.poll("DAL123", NOW + timedelta(seconds=30))[0].id == first.id
+
+
+def test_approach_control_labels_preserve_letter_and_number_facility_codes():
+    assert air.channel_label("tracon:D21:APP:126225") == "D21  APP  126.225 MHz"
+    assert air.channel_label("tracon:PCT:APP:119700") == "PCT  APP  119.700 MHz"
+    assert not air.channel_label("tracon:D21:GND:121750")
+
+
+@pytest.mark.parametrize("raw", [None, [], "https://example.invalid", "airport:KATL:GND:999999",
+                                 "airport:KATL:TEST:121750", "airport:KATL:TWR:118100?secret"])
+def test_unknown_channels_leave_no_reference_but_keep_matched_caption(service, raw):
+    obj, get = service
+    get.return_value = 200, {}, dict(data=[transcript(frequencyId=raw)])
+    caption, = obj.poll("DAL123", NOW)
+    assert caption.frequency == "" and caption.text == "Delta 123, radio check"
 
 
 def test_exact_hex_receiver_time_and_minimal_metadata(service, tmp_path):

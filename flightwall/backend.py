@@ -1149,6 +1149,7 @@ class Runtime:
             "companion_photo_focus": self.set_photo_focus,
             "companion_key": self.dinner_options._key,
             "companion_meals": self.personal.list_items,
+            "companion_selected_dinner": self.personal.selected_dinner,
             "companion_dinner_options": self.dinner_options.companion_dinner_options,
             "companion_select_option": lambda payload: self.select_dinner_option(payload, companion=True),
             "companion_recipe": self.recipe_mail.selection_status,

@@ -1,3 +1,30 @@
+0.4.106 YESTERDAY’S DINNER AND RADIO CAPTIONS
+
+Offline tests use synthetic meals and clocks. Coverage includes the local
+midnight and daylight-saving boundary, expired selections, a replaced
+main, cancelled meals, custom meals, recipes, desserts, retry and stale
+answers across paired household sessions, shopping and mail isolation,
+and preservation of newer pantry confirmations. The previous version's
+pantry reader could read and edit synthetic data after both kinds of save.
+Offline Chrome checks at 320, 390 and 768 CSS pixels used simulated replies,
+including a failed save and retry. A separate two-browser check routed
+requests through the local companion handler with a temporary household.
+After one save, both sessions showed Enchilada rice bowls as option 6 and
+the second session lost its prompt on refresh. Physical phones, iPads and
+the live Batocera installation still need verification after release.
+The leftover recipe's reheating temperature follows the FoodSafety.gov
+chart for leftovers, checked December 17, 2026.
+https://www.foodsafety.gov/food-safety-charts/safe-minimum-internal-temperatures
+
+On December 17, 2026, both read-only endpoint checks from Batocera returned
+HTTP 200 using placeholder filters with 0.4.105 running. A separate Delta
+sample returned 11 tagged captions. The observed airport and approach
+channel formats are covered by local tests. None of the 11 transcript IDs
+had the documented recording ID format. No audio was requested. A match
+on an actual household operating leg and live TV rendering of 0.4.106
+remain untested. Synthetic tests cover held cards, delay, replay, duplicate
+polls and a guest-mode interruption while a request is in progress.
+
 0.4.105 OPTIONAL AIRFRAMES CONNECTION
 
 Offline tests cover the published Airframes API response shapes, source

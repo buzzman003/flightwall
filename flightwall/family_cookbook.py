@@ -193,6 +193,32 @@ _BY_TITLE = {meal.title: meal for meal in _MAINS}
 
 def leftover_recipe(day, kind, shown, on_hand=()):
     """Prefer declared leftovers, then pantry matches, with rotating ties."""
+    if kind == "enchiladas":
+        # Keep a prepared dish together instead of inferring spare raw ingredients.
+        title = "Enchilada rice bowls"
+        if title.casefold() not in shown:
+            return dict(number=6, title=title, servings=8, minutes=25, image_data=None,
+                        sides="If you have enchiladas • Lime rice and a toppings bar",
+                        ingredients=["8 leftover enchiladas", "2 cups dry rice", "2 limes",
+                                     "Optional: salsa", "Optional: shredded cheese",
+                                     "Optional: sour cream", "Optional: sliced avocado"],
+                        steps=["Check how many portions are left and scale the rice to match.",
+                               "Cook rice following the package directions and fold in lime juice.",
+                               "Keep mild and spicy enchiladas separate. Reheat leftovers to 165°F throughout.",
+                               "Spoon rice into bowls. Top each with an enchilada and pass any toppings separately."])
+    if kind in ("meal", "enchiladas"):
+        # A custom meal may have no ingredient list. Offer a complete companion
+        # dish without inventing what was in the main or which sides remain.
+        pairings = ("Garden tortellini soup", "Tomato basil grilled cheese", "Red lentil and tomato soup",
+                    "Margherita naan flatbreads", "Loaded potato leek soup", "Spinach and feta quesadillas",
+                    "Crispy mozzarella pita pizzas")
+        start = day.toordinal() % len(pairings)
+        meal = next(_BY_TITLE[name] for name in pairings[start:] + pairings[:start] if name.casefold() not in shown)
+        return dict(number=6, title=meal.title, servings=8, minutes=meal.minutes, image_data=None,
+                    sides="Pair with leftover portions • " + meal.sides,
+                    ingredients=list(meal.ingredients),
+                    steps=["Serve smaller portions alongside any extra dinner servings. "
+                           "When reheating leftovers, check for 165°F throughout before serving.", *meal.steps])
     start = day.toordinal() % len(_REUSE)
     choices = _REUSE[start:] + _REUSE[:start]
     choices = [row for row in choices if row[1].casefold() not in shown]

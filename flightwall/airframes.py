@@ -80,6 +80,20 @@ def _reset(headers, status, stamp):
     return until
 
 
+def channel_label(frequency):
+    """Show the channel that heard a caption. Never infer the tuned radio."""
+    if not isinstance(frequency, str) or len(frequency) > 32:
+        return ""
+    match = re.fullmatch(r"(?:airport:([A-Z][A-Z0-9]{3})|tracon:([A-Z][A-Z0-9]{2})):"
+                         r"(GND|TWR|DEP|APP|RAMP|CLD|DEL|CTR):([0-9]{6})", frequency)
+    if not match:
+        return ""
+    airport, tracon, service, khz = match.groups()
+    if not 118000 <= int(khz) < 137000 or (tracon and service not in ("APP", "DEP")):
+        return ""
+    return f"{airport or tracon}  {service}  {khz[:3]}.{khz[3:]} MHz"
+
+
 def _heard(value, now):
     try:
         if isinstance(value, str) and len(value) <= 48:
@@ -210,7 +224,9 @@ class AirframesClient:
             text = "".join(ch for ch in text if ch.isprintable())[:192].strip()
             if text:
                 uid = "airframes-" + sha256(str(ident).encode("utf-8", "replace")).hexdigest()[:32]
-                matches[uid] = Clip(uid, callsign, heard, 0, None, text)
+                frequency = row.get("frequencyId")
+                matches[uid] = Clip(uid, callsign, heard, 0, None, text,
+                                    frequency=frequency if channel_label(frequency) else "")
         return sorted(matches.values(), key=lambda clip: clip.received_at)
 
     def messages(self, icao, now):

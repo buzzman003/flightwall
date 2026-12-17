@@ -50,6 +50,8 @@ class Clip:
     controller: bool | None
     text: str = field(repr=False)
     wav: bytes = field(default=b"", repr=False)
+    # Optional public channel from a transcript, never a receiver ID or URL.
+    frequency: str = ""
 
 
 class _Unavailable(Exception):

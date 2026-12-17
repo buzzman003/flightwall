@@ -25,6 +25,7 @@ def phone(tmp_path):
               "health": ["private"], "personal_items": ["private"], "presence": ["private"],
               "home_briefing": {"name": "private"}, "dinner_options": {}}
     calls = {"get_display_status": lambda: status, "companion_meals": runtime.personal.list_items,
+             "companion_selected_dinner": runtime.personal.selected_dinner,
              "companion_photo_focus": runtime.set_photo_focus, "companion_key": lambda: "synthetic",
              "companion_recipe": runtime.recipe_mail.selection_status,
              "companion_checklist": runtime.recipe_shopping.checklist,

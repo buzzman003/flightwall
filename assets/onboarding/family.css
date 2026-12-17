@@ -179,6 +179,20 @@ dialog::backdrop{background:#030810bb}#sub{overflow-wrap:anywhere}#code{font:20p
 .pantryPick{width:100%;text-align:left;margin:4px 0;background:#173448;border-color:#356775}
 .pantryPick small,.pantryPick span{display:block;color:#94dfc6;font-size:13px}
 .pantryPick span{font-weight:400;color:#bed1e8}
+#yesterdayDinner{background:linear-gradient(110deg,#10343e,#12283b);border:1px solid #377679;border-radius:14px;margin:0 0 14px;padding:0 14px}
+#yesterdayDinner summary{display:flex;align-items:center;justify-content:space-between;gap:10px;color:#96e6d5;font-weight:650;font-size:14px;margin:0;padding:13px 0;overflow-wrap:anywhere}
+#yesterdayDinner summary::-webkit-details-marker{display:none}
+#yesterdayDinner summary strong{display:block;margin-top:4px;color:var(--ink);font-size:17px;line-height:1.25}
+#yesterdayDinner summary:after{content:'';flex:none;width:8px;height:8px;border:solid #96e6d5;border-width:0 2px 2px 0;transform:rotate(45deg);margin:0 4px 4px}
+#yesterdayDinner[open] summary:after{transform:rotate(225deg);margin:4px 4px 0}
+#yesterdayDinner summary:focus-visible{outline:2px solid var(--cyan);outline-offset:3px}
+#yesterdayDinner>div{border-top:1px solid #377679;padding:12px 0}
+#yesterdayDinner .grid{margin:0}
+#yesterdayDinner strong+.grid{margin-top:10px}
+#yesterdayDinner .link{display:block;margin:4px auto -6px;min-width:88px}
+#yesterdayDinner p{margin:0 0 12px;font-size:14px;color:var(--sun)}
+#yesterdayDinner p:empty{display:none}
+@media(max-width:370px){#yesterdayDinner .grid{grid-template-columns:1fr}}
 .leftovers,.cooked{padding:12px;background:#1a3449;border-radius:12px;font-size:14px}
 .leftovers strong,.cooked strong{color:var(--sun)}
 .leftovers p,.cooked .wide{margin:0}

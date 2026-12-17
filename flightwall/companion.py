@@ -241,6 +241,13 @@ class Companion:
                                   if recipe_key(row) == key), (recipe, key))
         return recipe, {"date": body["date"], "option": match["number"], "generation": generation}
 
+    def _selected_yesterday(self, config, today):
+        selected = self.callbacks.get("companion_selected_dinner")
+        if (not callable(selected) or config.get("personal_enabled") is not True
+                or config.get("dinner_options_enabled") is not True):
+            return None
+        return selected(today - timedelta(days=1))
+
     def _state(self, person, config, now, include_images, menu_day=None):
         board = self.callbacks["get_display_status"]()
         if board.get("snapshot", {}).get("demo") is not False:
@@ -298,7 +305,15 @@ class Companion:
             except (ValueError, TypeError, KeyError, OSError, OverflowError):
                 pass  # Estimates are optional, including when the private file needs repair.
         pantry_pick = None
+        yesterday = None
         if pantry is not None:
+            try:
+                selected = self._selected_yesterday(config, day)
+                if selected and self.pantry.needs_review(selected, day):
+                    yesterday = {"date": str(day - timedelta(days=1)),
+                                 "id": selected["id"], "title": selected["title"]}
+            except (OSError, ValueError, TypeError, KeyError, OverflowError):
+                pass  # An unavailable history should not hide today's menu.
             from .pantry_pick import PantryPick
             try:
                 batch, _, progress = self.pantry.refresh_batch(day)
@@ -314,7 +329,7 @@ class Companion:
         return {"person": person, "today": str(day), "tomorrow": str(day + timedelta(days=1)),
                 "alexaShoppingCount": len(alexa_items) if alexa_items is not None else None,
                 "pantryPick": pantry_pick,
-                "pantry": pantry,
+                "pantry": pantry, "yesterdayDinner": yesterday,
                 "media": family_media.summary(self.parent.data_dir, person, config.get("couple_photos_enabled") is True),
                 **picks, "desserts": library["desserts"] if library else {},
                 "dates": [str(day + timedelta(days=i)) for i in range(7)], "library": library,
@@ -354,12 +369,27 @@ class Companion:
             else:
                 raise ValueError
             return {"saved": True}
+        if action == "yesterday_dinner":
+            if (set(fields) != {"date", "dinner", "made", "leftovers"}
+                    or type(fields["made"]) is not bool or type(fields["leftovers"]) is not bool
+                    or (fields["leftovers"] and not fields["made"])):
+                raise ValueError
+            config = self.parent.config_getter()
+            today = datetime.now(ZoneInfo(config["timezone"])).date()
+            selected = self._selected_yesterday(config, today)
+            if (not selected or fields["date"] != str(today - timedelta(days=1))
+                    or fields["dinner"] != selected["id"]):
+                raise SetupError("Yesterday’s dinner changed. Refresh to see the latest meal.")
+            if not self.pantry.review_dinner(selected, today, fields["made"], fields["leftovers"]):
+                raise SetupError("This dinner was already answered. Refresh to see the latest plan.")
+            return {"saved": True}
         if action == "made":
             leftovers = fields.pop("leftovers")
             recipe, _ = self._resolve_recipe(fields, now)
             if fields["date"] != str(now.date()) or recipe.get("dessert"):
                 raise ValueError
-            self.pantry.made(recipe_key(recipe), recipe["ingredients"], now.date(), leftovers)
+            self.pantry.made(recipe_key(recipe), recipe["ingredients"], now.date(), leftovers,
+                             title=recipe["title"])
             return {"saved": True}
         if action in ("ingredient", "ingredients", "gathered", "reopen"):
             index = fields.pop("index") if action in ("ingredient", "ingredients") else None

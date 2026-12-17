@@ -25,9 +25,11 @@ disable any separate Enhanced Radar opt-in first, revoke this key in the
 Airframes account and remove the private airframes.key file.
 
 The ATC lookup checks the active operating callsign every 30 seconds.
-It accepts recent exact callsign tags and shows a caption for five seconds
-when the flight illustration is on screen. Pausing the live rotation
-continues to listen. Replays read saved captions for the selected track.
+From 0.4.106, the live illustration catches up on exact matches heard in
+the last 15 minutes of eligible tracking. Each caption appears for five
+seconds. Pausing the live rotation continues to listen. The public airport
+or approach channel, when supported, describes where the call was heard.
+Only the live view adds a relative age. Replays use the original time.
 No speaker attribution is available. A missing, mistaken or delayed tag,
 radio coverage or a data-link handoff can leave gaps. No flight decisions
 should rely on this display. When digital activity is enabled, the separate
@@ -38,6 +40,15 @@ Combined local ceilings are 500 requests/hour and 5,000/day. Account limits
 and server retry instructions can further reduce those rates.
 https://docs.airframes.io/api/openapi.yaml
 https://docs.airframes.io/api/licensing/
+
+Archive playback remains on Airframes. The documented callsign transcript
+search goes back at most 168 hours. The separate transmission archive
+uses frequency and time, or a recording ID. A transcript ID alone does
+not establish a recording match. The service documents 180-day audio
+retention for ordinary stored calls and temporary one-hour playback links.
+Neither feature guarantees coverage or grants permission to copy calls.
+https://docs.airframes.io/docs/platform/atc/
+https://app.airframes.io/terms/atc
 
 0.4.104   FLIGHT REPLAY AND RADIO
 

@@ -294,9 +294,17 @@ def _callsign_panel(base, draw, item, x, y, u, text):
     airframes = item.get("source") == "Airframes.io"
     role = "CALLSIGN MATCH" if airframes else "ATC" if item["controller"] else "AIRCRAFT"
     source = "AUDIO" if item["playing"] else "TEXT"
-    text(x,y+u(21),f'{source}   /   {role}   /   {item["at"][11:19]} UTC',16,AQUA,bold=True)
+    heading = f'{source}   /   {role}   /   {item["at"][11:19]} UTC'
+    age = item.get("age_minutes")
+    if airframes and age:
+        heading += f"   /   {age} MIN AGO"
+    text(x,y+u(21),heading,16,AQUA,bold=True)
     if airframes:
         text(x+width-u(36),y+u(21),"https://airframes.io",16,AQUA,"rm")
+        if item.get("channel"):
+            draw.rounded_rectangle((x-u(18),y-u(37),x+u(315),y-u(3)),u(10),
+                                   fill=(4,17,34,245),outline=AQUA)
+            text(x,y-u(20),"HEARD ON   /   "+item["channel"],15,ICE,bold=True)
     else:
         mark = item["logo"].copy()
         mark.thumbnail((u(135),u(25)),Image.Resampling.LANCZOS)
