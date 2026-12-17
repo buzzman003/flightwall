@@ -7,6 +7,7 @@ import re
 import threading
 import time
 
+from .airframes import AirframesClient
 from .config import private_json
 from .flight_alerts import MAX_STATUS_AGE, operating_ident, stamp, valid_us_registration
 from .taxi_display import taxi_enabled
@@ -17,6 +18,8 @@ MAX_STARTS = 8
 MAX_BYTES = 64_000_000
 MAX_SECONDS = 3 * 3600
 PROTOCOLS = ("ACARS", "VDL2", "HFDL")
+AIRFRAMES_INTERVAL = 60
+_SOURCES = ("ADSB.lol", "Airframes.io", "ADSB.lol + Airframes.io")
 # Only plain, non-actionable categories. In particular H1 doesn't identify ATC.
 # https://www.hoka.it/oldweb/tech_info/systems/acarslabel.htm
 _TOPICS = {
@@ -112,6 +115,36 @@ def _observation(frame, key, start, now):
     return at, protocol.upper(), label
 
 
+def _airframes_observation(row, key, start, now):
+    """Apply the same flight, tail, time and topic checks to a REST result."""
+    if not isinstance(row, dict) or row.get("error") not in (None, 0):
+        return None
+    source = row.get("sourceType")
+    if not isinstance(source, str):
+        return None
+    protocol = {"acars": "acars", "vdl": "vdl2", "vdl2": "vdl2", "hfdl": "hfdl"}.get(source.lower())
+    if not protocol:
+        return None
+    flight = row.get("flight")
+    if flight is not None and not isinstance(flight, dict):
+        return None
+    calls = [row.get("flightNumber")]
+    if flight:
+        calls.extend(flight.get(k) for k in ("flight", "flightIcao", "flightIata"))
+    calls = [value for value in calls if value not in (None, "")]
+    if not calls or any(_call(value) != _call(key.callsign) for value in calls):
+        return None
+    address = _address(key.registration)
+    sides = [isinstance(row.get(k), str) and row[k].upper() == address for k in ("fromHex", "toHex")]
+    direction = row.get("linkDirection")
+    if sum(sides) != 1 or direction not in (None, "", "downlink" if sides[0] else "uplink"):
+        return None
+    return _observation({"type": "message", "protocol": protocol, "ts": row.get("timestamp"),
+                         "label": row.get("label"),
+                         "aircraft": {"callsign": calls[0], "reg": row.get("tail"), "icao": address}},
+                        key, start, now)
+
+
 def _reserve(path, now, reserve):
     """Reserve the stream's worst case before connecting. Never persist content."""
     try:
@@ -151,12 +184,25 @@ class Datalink:
         self._closed = False
         self._seen = set()
         self._next = 0.
+        self._airframes = AirframesClient(data_dir)
+        self._airframes_worker = self._airframes_lease = None
+        self._airframes_seen = set()
+        self._airframes_next = 0.
 
-    def _reset(self):
+    def _stop_stream(self):
         if self._lease:
             self._lease.set()
-        self._window = None
         self._seen.clear()
+
+    def _stop_airframes(self):
+        if self._airframes_lease:
+            self._airframes_lease.set()
+        self._airframes_seen.clear()
+
+    def _reset(self):
+        self._stop_stream()
+        self._stop_airframes()
+        self._window = None
 
     def close(self):
         with self._lock:
@@ -179,6 +225,42 @@ class Datalink:
 
     def _prune(self, now):
         self._seen = {item for item in self._seen if 0 <= (now - item[0]).total_seconds() < WINDOW}
+        self._airframes_seen = {item for item in self._airframes_seen
+                                if 0 <= (now - item[0]).total_seconds() < WINDOW}
+
+    def _run_airframes(self, lease, window, now):
+        """One bounded request. Discard a response after any change of eligibility."""
+        try:
+            if lease.is_set():
+                return
+            rows = self._airframes.messages(_address(window.key.registration), now)
+            if lease.is_set() or not self._airframes.enabled:
+                return
+            items = {item for row in rows
+                     if (item := _airframes_observation(row, window.key, min(window.clocks.values()), now))}
+            with self._lock:
+                if (lease is not self._airframes_lease or lease.is_set() or not self._window
+                        or self._window.key != window.key):
+                    return
+                self._airframes_seen.update(items)
+                if len(self._airframes_seen) > 999:
+                    self._airframes_seen = set(sorted(self._airframes_seen)[-999:])
+        except Exception:
+            pass  # No payloads, account diagnostics or identifiers in logs.
+
+    def _poll_airframes(self, window, fetched, now):
+        if not self._airframes.enabled:
+            self._stop_airframes()
+            return
+        if (time.monotonic() < self._airframes_next
+                or self._airframes_worker and self._airframes_worker.is_alive()):
+            return
+        self._airframes_next = time.monotonic() + AIRFRAMES_INTERVAL
+        self._airframes_lease = _Lease()
+        self._airframes_lease.renew(fetched, now)
+        self._airframes_worker = threading.Thread(target=self._run_airframes,
+            args=(self._airframes_lease, window, now), name="flightwall-link-airframes", daemon=True)
+        self._airframes_worker.start()
 
     def _run(self, key, lease, backoff):
         try:
@@ -198,15 +280,28 @@ class Datalink:
         """One publisher in the normal polling loop. No network I/O on this thread."""
         try:
             window = _identity(config, flight, private, now)
+        except Exception:
+            window = None
+        try:
             key = key_reader() if window else None
-            with self._lock:
-                if self._closed or not key or not window:
-                    self._reset()
+        except Exception:
+            key = None
+        with self._lock:
+            if self._closed or not window:
+                self._reset()
+                return
+            if self._window and self._window.key != window.key:
+                self._reset()
+            self._window = window
+            self._prune(now)
+            try:
+                self._poll_airframes(window, private["fetched_at"], now)
+            except Exception:
+                self._stop_airframes()
+            try:
+                if not key:
+                    self._stop_stream()
                     return
-                if self._window and self._window.key != window.key:
-                    self._reset()
-                self._window = window
-                self._prune(now)
                 if self._worker and self._worker.is_alive():
                     if not self._lease.is_set():
                         self._lease.renew(private["fetched_at"], now)
@@ -221,9 +316,8 @@ class Datalink:
                 self._worker = threading.Thread(target=self._run, args=(key, self._lease, backoff),
                                                 name="flightwall-datalink", daemon=True)
                 self._worker.start()
-        except Exception:
-            with self._lock:
-                self._reset()
+            except Exception:
+                self._stop_stream()
                 self._next = time.monotonic() + 120
 
     def snapshot(self, config, flight, private, now):
@@ -231,12 +325,32 @@ class Datalink:
         with self._lock:
             if not window or not self._window or window.key != self._window.key:
                 return None
-            fresh = [item for item in self._seen if 0 <= (now - item[0]).total_seconds() < WINDOW
-                     and item[0].timestamp() >= min(window.clocks.values())]
+            start = min(window.clocks.values())
+
+            def recent(items):
+                return {item for item in items if 0 <= (now - item[0]).total_seconds() < WINDOW
+                        and item[0].timestamp() >= start}
+
+            primary, secondary = recent(self._seen), recent(self._airframes_seen)
+            # Receiver timestamp precision varies. Do not double-count a report
+            # from both networks with the same protocol, topic and UTC second.
+            def signature(item):
+                return (item[0].replace(microsecond=0), *item[1:])
+
+            reported = {signature(item) for item in primary}
+            fresh = list(primary)
+            for item in sorted(secondary, reverse=True):
+                token = signature(item)
+                if token not in reported:
+                    fresh.append(item)
+                    reported.add(token)
             if not fresh:
                 return None
+            if len(fresh) > 999:
+                fresh = sorted(fresh)[-999:]
             latest, protocol, label = max(fresh)
-            return {"source": "ADSB.lol", "flight_id": window.key.flight_id,
+            source = _SOURCES[2] if primary and secondary else _SOURCES[1] if secondary else _SOURCES[0]
+            return {"source": source, "flight_id": window.key.flight_id,
                     "provider_flight_id": window.key.provider_id, "protocol": protocol, "label": label,
                     "count": len(fresh), "observed_at": latest.isoformat(),
                     "oldest_at": min(fresh)[0].isoformat()}
@@ -248,7 +362,7 @@ def for_scene(state, config, phase, now):
     if (not row or not isinstance(row, dict) or not isinstance(status, dict)
             or config.get("datalink_enabled") is not True or not taxi_enabled(config)
             or phase not in {"taxi_out", "airborne", "rollout", "taxi_in"}
-            or row.get("source") != "ADSB.lol" or row.get("flight_id") != status.get("flight_id")
+            or row.get("source") not in _SOURCES or row.get("flight_id") != status.get("flight_id")
             or row.get("provider_flight_id") != status.get("provider_flight_id")
             or row.get("protocol") not in PROTOCOLS or type(row.get("count")) is not int
             or not 1 <= row["count"] <= 999 or not isinstance(row.get("label"), str)
@@ -265,6 +379,8 @@ def for_scene(state, config, phase, now):
         return None
     result = dict(count=row["count"], age_minutes=int((now - latest).total_seconds() // 60),
                   protocol=row["protocol"], label=row["label"], direction="unknown")
+    if row["source"] != "ADSB.lol":
+        result["source"] = row["source"]
     # During a pause the oldest member can expire before the next snapshot.
     # Only the newest is provably fresh. Do not present an outdated total or
     # expose a message history just to recompute it between backend polls.

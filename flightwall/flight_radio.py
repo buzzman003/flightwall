@@ -13,6 +13,7 @@ from PIL import Image
 from .config import private_json
 from .flight_history import FlightHistory, flight_key
 from .radio_provider import RadioProvider
+from .airframes import AirframesClient
 
 KEY = re.compile("[a-f0-9]{32}")
 MAX_WAV = 12_000_000
@@ -57,12 +58,15 @@ class RadioCache:
             raw = _load(self.path / (key+".json"), MAX_INDEX) or []
             return [row for row in raw if isinstance(row, dict) and KEY.fullmatch(row["id"])
                     and isinstance(row["text"], str) and 0 <= len(row["text"]) <= 240
-                    and type(row["audio"]) is bool and type(row["controller"]) is bool
+                    and type(row["audio"]) is bool
+                    and ((row.get("source") == "Airframes.io" and row["controller"] is None and not row["audio"])
+                         or (row.get("source", "Enhanced Radar") == "Enhanced Radar"
+                             and type(row["controller"]) is bool))
                     and now-LIFE < datetime.fromisoformat(row["at"]) <= now]
         except (OSError, TypeError, KeyError, ValueError, RecursionError, OverflowError):
             return []
 
-    def append(self, key, ident, clips, now):
+    def append(self, key, ident, clips, now, *, airframes=False):
         if not KEY.fullmatch(key) or self.path.is_symlink():
             return
         rows = self.rows(key, now)
@@ -72,12 +76,13 @@ class RadioCache:
             if (uid in seen or clip.callsign != ident or len(rows) >= 850 or
                     not now-LIFE < clip.received_at <= now):
                 continue
-            has_audio = bool(clip.wav) and len(clip.wav) <= MAX_WAV
+            has_audio = not airframes and bool(clip.wav) and len(clip.wav) <= MAX_WAV
             if has_audio:
                 private_json(self.path / f"{key}-{uid}.audio", base64.b64encode(clip.wav).decode("ascii"))
             seen.add(uid)
             rows.append(dict(id=uid, at=clip.received_at.astimezone(timezone.utc).isoformat(),
-                             audio=has_audio, controller=bool(clip.controller),
+                             source="Airframes.io" if airframes else "Enhanced Radar",
+                             audio=has_audio, controller=None if airframes else bool(clip.controller),
                              text=" ".join(clip.text.split())[:240]))
         if rows:
             private_json(self.path / (key+".json"), sorted(rows, key=lambda row: row["at"]))
@@ -121,10 +126,29 @@ class FlightRecorder:
         self.root = Path(root)
         self.history = FlightHistory(root)
         self.provider = RadioProvider(root)
+        self.airframes = AirframesClient(root)
         self.cache = RadioCache(root)
         self.worker = None
         self.next_poll = self.next_cleanup = 0.
         self.latest = None
+        self.session_start = None
+
+    def _fetch_airframes(self, key, ident, now, start):
+        """Caption search only. No links, audio retrieval, pilot ID or fallback purchase."""
+        try:
+            clips = self.airframes.poll(ident, now)
+            if self.latest == key and self.airframes.enabled:
+                # The server can return up to an hour of the same flight
+                # number. Never cross a leg boundary or a privacy break.
+                fresh = [c for c in clips if start <= c.received_at <= now]
+                if fresh:
+                    self.cache.append(key, ident, fresh, now, airframes=True)
+                path = self.root / "airframes-status.json"
+                status = str(self.airframes.status)[:42]
+                if status != _load(path, 512):
+                    private_json(path, status)
+        except Exception:
+            return
 
     def _fetch(self, key, ident, now, phase):
         try:
@@ -179,10 +203,21 @@ class FlightRecorder:
         if not key or not ident:
             self.latest = None
             return
+        if self.latest != key:
+            self.session_start = now
         self.latest = key
         if stamp < self.next_poll or self.worker and self.worker.is_alive():
             return
         self.next_poll = stamp+30
+        # Airframes takes precedence even when its key is invalid or its
+        # network is down. Never buy unrelated Enhanced Radar links on error.
+        if (self.root/"airframes.key").is_file() or (self.root/"airframes.key").is_symlink():
+            if self.airframes.enabled:
+                self.worker = threading.Thread(target=self._fetch_airframes,
+                                               args=(key, ident, now, self.session_start),
+                                               name="flightwall-airframes-radio", daemon=True)
+                self.worker.start()
+            return
         if not self.provider.enabled or logo(self.root) is None:
             return
         self.worker = threading.Thread(target=self._fetch, args=(key, ident, now, phase),

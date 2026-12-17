@@ -1,4 +1,15 @@
-FLIGHT WALL 0.4.104 — PAST FLIGHTS
+FLIGHT WALL 0.4.105 — AIRFRAMES CAPTIONS
+
+Airframes is optional. With an authorized Airframes key, a matched Delta
+operating leg can show recent radio captions in the 3D illustration.
+The label CALLSIGN MATCH does not identify the speaker. Press S then P
+to see counts and replay past flights with captions. Audio stays on the
+Airframes site. The separate ADSB.lol feed still works without Airframes.
+Digital activity combines recent matched ACARS, VDL2 and HFDL observations.
+Data from Airframes.io and its community of feeders (https://airframes.io).
+See docs/FEEDS.txt for setup, restrictions and how to disconnect.
+
+PAST FLIGHTS
 
 Press S, then P on the TV to open Past Flights. Select a leg with Up or
 Down and press Enter or A. Change speed with Up or Down (1x to 128x).

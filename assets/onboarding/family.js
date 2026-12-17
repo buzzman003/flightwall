@@ -551,7 +551,12 @@ function drawBuzz(b) {
     if(flight) {
       const call='DAL'+flight[1];
       const details=node('p','For paid Airframes Follow, enter '+call+
-        ' on their site. Coverage varies. You may hear other aircraft on the same frequency.');
+        ' on their site. Coverage varies. You may hear other aircraft on the same frequency. Data from ');
+      const credit=node('a','Airframes.io and its community of feeders');
+      credit.href='https://airframes.io/';
+      credit.target='_blank';
+      credit.rel='noopener noreferrer';
+      details.append(credit);
       details.className='hint';
       const radio=control('Open Airframes ATC · '+call+' ↗',()=>{
         window.open('https://atc.airframes.io/', '_blank', 'noopener,noreferrer');

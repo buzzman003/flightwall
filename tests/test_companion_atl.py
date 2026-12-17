@@ -18,13 +18,14 @@ const window={open(...args){opens.push(args);}};
 const fetch=()=>assert.fail('External feed requested during display');
 const details={replaceChildren(){children.length=0;},append(...els){children.push(...els);}};
 const $=id=>id==='flightDetails'?details:{};
-const line=()=>{},node=(tag,text)=>({tag,text}),control=(label,click)=>({label,click});
+const line=()=>{},node=(tag,text)=>({tag,text,append(el){this.credit=el;}}),control=(label,click)=>({label,click});
 const flight={number:'DL1234',origin:'NAS',destination:'ATL',phase:'planned'};
 for(const route of [flight,{...flight,origin:'ATL',destination:'VPS'}]){
   drawBuzz(route);
   assert.equal(children.length,4);
   assert.match(children[0].label,/Listen at ATL/);
   assert.match(children[1].text,/receiver is online/);
+  assert.equal(children[3].credit.href,"https://airframes.io/");
   assert.deepEqual(opens,[]);
   children[0].click();
   assert.deepEqual(opens.pop(),['https://atc.airframes.io/airports/katl/','_blank','noopener,noreferrer']);

@@ -47,7 +47,7 @@ class Clip:
     callsign: str
     received_at: datetime
     channel_id: int
-    controller: bool
+    controller: bool | None
     text: str = field(repr=False)
     wav: bytes = field(default=b"", repr=False)
 

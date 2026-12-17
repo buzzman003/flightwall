@@ -1,3 +1,19 @@
+## 0.4.105 Airframes captions and data link
+
+Only an owner-installed private airframes.key enables these two additional
+read-only requests. Never ask for credentials on the TV, through the
+companion or in chat. A configured Airframes key takes precedence over
+Enhanced Radar, including bad keys, outages and throttling. No automated
+likes, stream capture, audio URLs or audio files from Airframes.
+
+Only exact operating callsign matches may reach the TV, tagged with the
+correct source and no inferred speaker role. Cache recent radio captions
+only inside the local replay store. The independent message query discards
+message bodies immediately. Merge only validated activity metadata in
+memory after matching the active operating window, callsign and aircraft.
+Recheck lease and source eligibility after network I/O. Data from
+[Airframes.io and its community of feeders](https://airframes.io).
+
 ## 0.4.104 Local operating replay and optional radio
 
 The TV reads private operating-replay.json directly. Never serve replay

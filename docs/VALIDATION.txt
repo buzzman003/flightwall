@@ -1,3 +1,14 @@
+0.4.105 OPTIONAL AIRFRAMES CONNECTION
+
+Offline tests cover the published Airframes API response shapes, source
+filtering, HTTP limits, shared throttling, key removal, expiry, mixed
+providers, preserving ADSB.lol, caption-only replay, separation of speaker
+roles, on-screen credit and no purchase on API failure. Test data are
+synthetic. A private setup tool can confirm endpoint access on the owner's
+account. A successful check with no results does not prove reception,
+callsign tagging, complete coverage or a real match in the air. No paid
+subscription, audio license or active account is part of this release.
+
 0.4.104 LOCAL REPLAY AND OPTIONAL CALLSIGN AUDIO
 
 Synthetic tracks cover roster checks, exclusions, two-flight rotation,

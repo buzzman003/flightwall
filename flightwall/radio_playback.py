@@ -28,6 +28,7 @@ class RadioPlayback:
         self.channel = self.row = self.mark = self.session = None
         self.next_check = self.until = self.tick = 0.
         self.enabled = False
+        self.airframes = False
         self.caption = "ATC OFF / SETUP NEEDED"
         self.rows = []
         self.played = set()
@@ -42,9 +43,15 @@ class RadioPlayback:
             self._counts.clear()
             self._count_at = tick + 5.
         if key not in self._counts:
-            rows = self.cache.rows(key, now)
-            self._counts[key] = f'MATCHED TRANSMISSIONS  {len(rows)}   /   SAVED AUDIO  {sum(r["audio"] for r in rows)}'
+            rows = self._rows(key, now)
+            self._counts[key] = (f'MATCHED CAPTIONS  {len(rows)}   /   AUDIO ON AIRFRAMES ONLY'
+                                 if self.airframes else
+                                 f'MATCHED TRANSMISSIONS  {len(rows)}   /   SAVED AUDIO  {sum(r["audio"] for r in rows)}')
         return self._counts[key]
+
+    def _rows(self, key, now):
+        return [r for r in self.cache.rows(key, now)
+                if (r.get("source") == "Airframes.io") == self.airframes]
 
     def status(self, tick):
         if self.root and tick >= self.next_check:
@@ -52,6 +59,19 @@ class RadioPlayback:
             self.enabled = False
             self.caption = "ATC OFF / SETUP NEEDED"
             try:
+                path = self.root/"airframes.key"
+                selected = path.is_file() or path.is_symlink()
+                if selected != self.airframes:
+                    self.stop()
+                    self._counts.clear()
+                    self.airframes = selected
+                if selected:
+                    self.mark = None
+                    self.enabled = not path.is_symlink() and 0 < path.stat().st_size <= 512
+                    result = _load(self.root/"airframes-status.json", 512)
+                    msg = result[:25].upper() if isinstance(result, str) else "WAITING FOR FLIGHT"
+                    self.caption = "AIRFRAMES / "+msg if self.enabled else "AIRFRAMES / CHECK KEY"
+                    return self.caption
                 cfg = _load(self.root/"radio-provider.json", 2048)
                 if (isinstance(cfg, dict) and cfg.get("enabled") is True
                         and cfg.get("family_use_approved") is True
@@ -96,7 +116,7 @@ class RadioPlayback:
             self.after = stamp-timedelta(seconds=lead)
             self.read_at = -1.
         if tick >= self.read_at:
-            self.rows = self.cache.rows(key, now)
+            self.rows = self._rows(key, now)
             self.read_at = tick + (30 if replay else 2)
         paused = scene.get("history_paused")
         if self.row:
@@ -118,7 +138,7 @@ class RadioPlayback:
                 moment = datetime.fromisoformat(row["at"])
                 if not self.after <= moment <= stamp or not replay and now-moment > timedelta(minutes=5):
                     continue
-                data = self.cache.sound(key, row)
+                data = None if self.airframes else self.cache.sound(key, row)
                 self.channel = _play(data) if data else None
                 self.until = tick + (2.5 if self.channel else 5.)
                 self.row = row

@@ -259,8 +259,14 @@ def _radio_inset(draw, scene, x, y, u, text, *, attributed):
     text(mid, y+u(113), total, 16, ICE, "mm")
     text(left, y+u(144), protocol, 17, AQUA)
     text(right, y+u(144), "LABEL "+label if label else "UNCLASSIFIED", 15, AQUA, "rm")
-    credit = "SENDER UNKNOWN" if attributed else "ADSB.lol   /   ODbL 1.0"
-    text(mid, y+u(171), credit, 14, (171, 197, 208), "mm")
+    source = link.get("source","ADSB.lol")
+    if "Airframes.io" in source:
+        text(mid,y+u(162),"Airframes.io and its community of feeders",11,ICE,"mm")
+        credit = "ADSB.lol / ODbL 1.0" if "ADSB.lol" in source else "https://airframes.io"
+        text(mid,y+u(179),credit,13,AQUA,"mm")
+    else:
+        credit = "SENDER UNKNOWN" if attributed else "ADSB.lol   /   ODbL 1.0"
+        text(mid, y+u(171), credit, 14, (171, 197, 208), "mm")
 
 
 def _history_bar(draw, scene, x, y, u, text):
@@ -285,12 +291,16 @@ def _callsign_panel(base, draw, item, x, y, u, text):
     width = u(706)
     draw.rounded_rectangle((x,y,x+width,y+u(132)),u(14),fill=(4,17,34,245),outline=AQUA)
     x += u(18)
-    role = "ATC" if item["controller"] else "AIRCRAFT"
+    airframes = item.get("source") == "Airframes.io"
+    role = "CALLSIGN MATCH" if airframes else "ATC" if item["controller"] else "AIRCRAFT"
     source = "AUDIO" if item["playing"] else "TEXT"
     text(x,y+u(21),f'{source}   /   {role}   /   {item["at"][11:19]} UTC',16,AQUA,bold=True)
-    mark = item["logo"].copy()
-    mark.thumbnail((u(135),u(25)),Image.Resampling.LANCZOS)
-    base.alpha_composite(mark,(x+width-u(36)-mark.width,y+u(21)-mark.height//2))
+    if airframes:
+        text(x+width-u(36),y+u(21),"https://airframes.io",16,AQUA,"rm")
+    else:
+        mark = item["logo"].copy()
+        mark.thumbnail((u(135),u(25)),Image.Resampling.LANCZOS)
+        base.alpha_composite(mark,(x+width-u(36)-mark.width,y+u(21)-mark.height//2))
     font = _font(u(21))
     limit = width-u(36)
     message = item["text"] or "Radio transmission"
@@ -310,8 +320,9 @@ def _callsign_panel(base, draw, item, x, y, u, text):
         text(x,y+u(54+i*26),line+("..." if i and message else ""),21)
         if not message:
             break
-    text(x,y+u(111),"Data provided by Enhanced Radar.",14,ICE)
-    text(x+limit,y+u(111),"Automated transcript may contain errors. For display only.",14,GOLD,"rm")
+    credit = "Airframes.io and its community of feeders" if airframes else "Data provided by Enhanced Radar."
+    text(x,y+u(111),credit,14,ICE)
+    text(x+limit,y+u(111),"Automatic caption may be wrong. For display only.",14,GOLD,"rm")
 
 
 def hud(scene, size, inside, night, *, shot=None):

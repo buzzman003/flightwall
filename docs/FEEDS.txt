@@ -1,5 +1,44 @@
 OPTIONAL LIVE FLIGHTS, NEARBY TRAFFIC AND WEATHER
 
+0.4.105   AIRFRAMES PRO
+
+Data from Airframes.io and its community of feeders at https://airframes.io
+Check reception and plan eligibility before paying. The companion opens
+the provider's own website. Its Follow feature can tune to different
+channels and includes other traffic. For ATC audio, listen or replay there.
+The standard subscription does not authorize copying those recordings
+elsewhere. Flight Wall does not request audio URLs, save recordings from
+Airframes, identify speakers, imitate voices, or like or share calls.
+
+For the optional caption and message feeds, sign in to
+https://app.airframes.io/user/settings/api-keys and use a dedicated read-only
+key if available. Use the owner's private Windows Setup-Airframes.cmd tool
+if supplied. Paste only into the hidden terminal prompt. Both the message
+and paid transcript checks must pass before you type SAVE. No key belongs
+in the browser companion, release archive, screenshot, logs or chat.
+Manual alternative for an administrator with permission to send the active
+callsign and aircraft hex to Airframes: put the key alone in airframes.key
+under Flight Wall's private data directory (owner only, 0700 directory and
+0600 regular file). Presence of this key selects Airframes. A rejected
+key or outage never triggers an Enhanced Radar purchase. To disconnect,
+disable any separate Enhanced Radar opt-in first, revoke this key in the
+Airframes account and remove the private airframes.key file.
+
+The ATC lookup checks the active operating callsign every 30 seconds.
+It accepts recent exact callsign tags and shows a caption for five seconds
+when the flight illustration is on screen. Pausing the live rotation
+continues to listen. Replays read saved captions for the selected track.
+No speaker attribution is available. A missing, mistaken or delayed tag,
+radio coverage or a data-link handoff can leave gaps. No flight decisions
+should rely on this display. When digital activity is enabled, the separate
+aircraft query checks at most once a minute during eligible movement.
+Only recent metadata contributes to the cockpit inset. ACARS bodies are
+never cached or shown. Neither source supplies a verified tuned frequency.
+Combined local ceilings are 500 requests/hour and 5,000/day. Account limits
+and server retry instructions can further reduce those rates.
+https://docs.airframes.io/api/openapi.yaml
+https://docs.airframes.io/api/licensing/
+
 0.4.104   FLIGHT REPLAY AND RADIO
 
 Flight Wall records eligible operating flights while its backend is running
