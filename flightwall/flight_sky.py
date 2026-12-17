@@ -400,7 +400,7 @@ varying float localZ;
 uniform vec3 eye, rightV, upV, lookV, planeX, planeY, planeZ;
 uniform vec3 localOffset;
 uniform float bridgeAngle, cabin, spin;
-uniform vec2 fov;
+uniform vec2 fov, lean;
 void main(){
     mat3 orient=mat3(planeX,planeY,planeZ);
     vec3 pos=gl_Vertex.xyz, n=gl_Normal;
@@ -409,6 +409,18 @@ void main(){
         mat2 turn=mat2(c,s,-s,c);
         pos.xy=turn*pos.xy;
         n.xy=turn*n.xy;
+    }
+    if (lean.y!=0.) {
+        float c=cos(lean.y), s=sin(lean.y);
+        mat2 bank=mat2(c,s,-s,c);
+        pos.yz=bank*pos.yz;
+        n.yz=bank*n.yz;
+    }
+    if (lean.x!=0.) {
+        float c=cos(lean.x), s=sin(lean.x);
+        mat2 yaw=mat2(c,-s,s,c);
+        pos.xz=yaw*pos.xz;
+        n.xz=yaw*n.xz;
     }
     if (bridgeAngle>0.) {
         float c=cos(bridgeAngle), s=sin(bridgeAngle);

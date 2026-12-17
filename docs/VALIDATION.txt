@@ -1,3 +1,24 @@
+0.4.108 LIVE RADIO LISTENING
+
+Synthetic tests exercise the complete link from the caption index through
+the active scene to a simulated HDMI output. They cover numeric roster
+entries, day boundaries, missing and duplicate matches, switched flights,
+revoked consent, late responses, replay exclusion and cancellation. They
+check that audio, signed URLs and receiver IDs stay out of the index.
+
+On the target mini PC a known provider caption matched a unique archive
+call and its full 2.66 seconds decoded in memory. The new output path
+drained a silent HDMI sample. A second silent check confirmed the audio
+client closed when cancelled. The owner previously heard the manual
+radio test. These checks cannot establish operating-day coverage or
+audibility of an automatically selected call on a future flight.
+
+Gate animation checks use synthetic schedules for both 737 variants.
+Windows OpenGL checks include daytime and night views and the clearance
+between the fan camera and the forward baggage loader. Tests cover
+single inserts, quiet turns, the private banner and the January cutoff.
+These checks do not establish native frame rate on the mini PC.
+
 0.4.107 NEARBY ROUTES AND DIGITAL MESSAGES
 
 Tests use synthetic targets, receiver timestamps and HTTP responses.

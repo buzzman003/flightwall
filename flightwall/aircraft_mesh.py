@@ -24,6 +24,7 @@ _DOWN = (0, -1, 0)
 # length difference (42.10 - 39.47 m) in the aft cabin.
 FORWARD_PLUG = 1.57
 _AFT_PLUG = 1.06
+_FAN_CENTER = (4.67, -1.91, -6.27)
 
 
 def _sub(a, b):
@@ -217,8 +218,7 @@ def _lettering(out, sign):
     shape(_NAVY, (5., 1), (5.17, 1), (5.57, 0), (5.37, 0))
 
 
-def _cabin(out, sign, short):
-    _lettering(out, sign)
+def _windows(short):
     exits = (-2.92, -1.91) if short else (-2.92, -1.91, 9.19)
     for j in range(55):
         z = -15.05+j*.505
@@ -226,6 +226,12 @@ def _cabin(out, sign, short):
             continue
         if min(abs(z-door) for door in exits) < .48:
             continue
+        yield z
+
+
+def _cabin(out, sign, short):
+    _lettering(out, sign)
+    for z in _windows(short):
         _hatch(out, sign, _SILVER, z, .272, .288, .402, .009)
         _hatch(out, sign, _GLASS, z, .272, .242, .35, .019)
         _hatch(out, sign, (.31, .435, .576), z, .37, .176, .069, .029, .032)
@@ -333,16 +339,18 @@ def _tailplane(out, sign):
         _foil(out, a, b, sign, profile)
 
 
+# Each section gives span station, dihedral, leading edge, chord and
+# half-depth. The trailing edge stays straight inboard of the break.
+_WING = ((1.26, -1.13, -4.84, 6.81, .52), (2.14, -1.06, -4.25, 6.22, .475),
+         (4.22, -.88, -2.82, 4.79, .37), (5.64, -.73, -1.90, 3.87, .32),
+         (7.2, -.56, -1.083, 3.50, .26), (9.25, -.305, 0., 3., .226),
+         (11.14, -.07, 1., 2.55, .185), (12.18, .069, 1.55, 2.30, .158),
+         (14.62, .372, 2.84, 1.71, .129), (16.02, .558, 3.58, 1.37, .092),
+         (16.59, .64, 3.88, 1.25, .078))
+
+
 def _wing(parts, sign):
     out = parts["body"]
-    # Each section gives span station, dihedral, leading edge, chord and
-    # half-depth. The trailing edge stays straight inboard of the break.
-    stations = ((1.26, -1.13, -4.84, 6.81, .52), (2.14, -1.06, -4.25, 6.22, .475),
-                (4.22, -.88, -2.82, 4.79, .37), (5.64, -.73, -1.90, 3.87, .32),
-                (7.2, -.56, -1.083, 3.50, .26), (9.25, -.305, 0., 3., .226),
-                (11.14, -.07, 1., 2.55, .185), (12.18, .069, 1.55, 2.30, .158),
-                (14.62, .372, 2.84, 1.71, .129), (16.02, .558, 3.58, 1.37, .092),
-                (16.59, .64, 3.88, 1.25, .078))
     aluminum = (.877, .892, .93)
     mid = (.695, .735, .793)
     fixed = ((.15, .84, aluminum), (.32, 1., aluminum), (.538, .828, _STEEL),
@@ -364,7 +372,7 @@ def _wing(parts, sign):
                  (.953, -.27, aluminum), (1.044, -.586, _SILVER), (.74, -.25, _DARK))
     slat = ((-.06, -.86, _SILVER), (-.036, -.19, _SILVER), (.067, .59, _SILVER),
             (.123, .705, _DARK), (.012, -.385, mid), (-.045, -1.11, _SILVER))
-    for a, b in zip(stations, stations[1:]):
+    for a, b in zip(_WING, _WING[1:]):
         flapped = 2.14 <= a[0] < 12.18
         slatted = 5.64 <= a[0] < 16.02
         _foil(out, a, b, sign, fixed)
@@ -424,35 +432,43 @@ def _wing(parts, sign):
                        w(a, 0, face), w(a, 1, face), w(b, 1, face), w(b, 0, face))
             for t, color in ((0, _SILVER), (1, _BLUE)):
                 _panel(out, color, (0, 0, 2*t-1), w(a, t, 1), w(b, t, 1), w(b, t, -1), w(a, t, -1))
+    # Split forward and aft lenses so the steady color stays visible in
+    # profile and never disappears behind the flashing white tip light.
     x = sign*16.96
-    _rod(parts["red" if sign < 0 else "green"], (1, .077, .07) if sign < 0 else (.08, 1, .37),
-         (x, .755, 4.041), (x, .755, 4.26), .096)
-    _rod(parts["strobe"], _WHITE, (x, .755, 5.17), (x, .755, 5.38), .088)
+    nav = parts["red" if sign < 0 else "green"]
+    color = (1., .035, .02) if sign < 0 else (.015, 1., .235)
+    _rod(nav, color, (x, .755, 4.01), (x, .755, 4.36), .148, .16)
+    _rod(nav, _WHITE, (x, .755, 4.003), (x, .755, 4.014), .055)
+    _rod(parts["strobe"], _WHITE, (x, .755, 5.11), (x, .755, 5.44), .16, .18)
     _rod(parts["landing"], (1., .948, .797), (sign*2.63, -.97, -4.063), (sign*2.63, -.97, -3.79), .15)
 
 
-def _fan(out, sign):
-    x, y = 4.67*sign, -1.91
-    stations = ((-6.48, .985), (-6.45, 1.028), (-6.31, 1.081), (-5.97, 1.136),
-                (-5.39, 1.143), (-4.22, 1.062), (-4.17, 1.063), (-3.73, 1.007),
-                (-3.10, .863), (-2.97, .81))
+def _nacelle(out, x, y):
+    stations = ((-5.97, 1.136), (-5.39, 1.143), (-4.22, 1.062), (-4.17, 1.063),
+                (-3.73, 1.007), (-3.10, .863), (-2.97, .81))
     _skin(out, [(z, r, r, y) for z, r in stations], x,
-          lambda i: (_SILVER if i < 2 else _STEEL if i in (5, 8) else _BLUE), flat=True)
+          lambda i: _STEEL if i in (2, 5) else _BLUE, flat=True)
     def hub(z):
         return x, y, z
     _rod(out, _STEEL, hub(-3.17), hub(-2.23), .69, .52, 24)
     _rod(out, _BLACK, hub(-2.29), hub(-2.18), .49, .46, 24)
     _rod(out, _STEEL, hub(-2.27), hub(-1.53), .34, .054, 18)
-    _rod(out, _SILVER, hub(-6.536), hub(-6.402), .96, .991, 40)
-    _rod(out, _BLACK, hub(-6.552), hub(-6.487), .879, .9, 40)
-    for j in range(22):
-        def blade(t, r):
-            angle = tau*(j+t)/22
-            return x+cos(angle)*r, y+sin(angle)*r, -6.57
-        _panel(out, (.246, .28, .344), (0, 0, -1), blade(0, .17), blade(.71, .85),
-               blade(1.26, .845), blade(.63, .17))
-    _rod(out, _DARK, hub(-6.574), hub(-6.76), .215, .065, 18)
-    _rod(out, _SILVER, hub(-6.755), hub(-6.781), .065, .047)
+    # A rolled inlet connects the flat chin to a circular duct. Recess the
+    # rotor behind the lip so the near side occludes it in profile.
+    _rod(out, _BLACK, hub(-6.01), hub(-5.98), .882, sides=48)
+    rim = ((-5.97, 1.136, 1., _BLUE), (-6.31, 1.081, 1., _SILVER),
+           (-6.48, 1.014, .78, _WHITE), (-6.523, .933, .42, _SILVER),
+           (-6.493, .865, .07, _STEEL), (-6.41, .851, 0., _DARK),
+           (-6.0, .873, 0., _BLACK))
+    def lip(row, k):
+        z, r, flat, _ = row
+        c, s = cos(tau*k/48), sin(tau*k/48)
+        return x+r*c, y+r*(s-.69*flat*min(0., s+.78)), z
+    for j in range(48):
+        for a, b in zip(rim, rim[1:]):
+            dr, dz = b[1]-a[1], b[0]-a[0]
+            normal = -dz*cos(tau*j/48), -dz*sin(tau*j/48), dr
+            _panel(out, a[3], normal, lip(a, j), lip(a, j+1), lip(b, j+1), lip(b, j))
     # Sculpted pylon rises from the rear of the nacelle into the wing.
     for side in (-1, 1):
         p = x+side*.177
@@ -460,6 +476,34 @@ def _fan(out, sign):
                (p, -.67, -.52), (p, -1.40, -2.4), (p, -1.37, -5.12))
     _panel(out, _WHITE, _UP, (x-.177, -.896, -5.42), (x+.177, -.896, -5.42),
            (x+.177, -.476, -3.50), (x-.177, -.476, -3.50))
+
+
+def _rotor():
+    """One local mesh shared by both engines, spinning about the Z axis."""
+    out = []
+    front = (0., 0., -1.)
+    # Twist and sweep each blade from its broad root to a thinner tip.
+    # The polished leading edge picks up a moving highlight as it turns.
+    radii = (.21, .355, .535, .70, .83)
+    for j in range(22):
+        def blade(r, chord):
+            fraction = (r-.21)/.62
+            angle = tau*(j+.72*fraction**2+chord*(.93-.21*fraction))/22
+            return r*cos(angle), r*sin(angle), (chord-.35)*(.128-.061*fraction)
+        for r, tip in zip(radii, radii[1:]):
+            for a, b, color in ((0., .106, _SILVER), (.106, .54, _STEEL), (.54, 1., _DARK)):
+                _panel(out, color, front, blade(r, a), blade(r, b), blade(tip, b), blade(tip, a))
+    _rod(out, _BLACK, (0., 0., .06), (0., 0., -.195), .26, .056, 36)
+    # White paint follows the cone all the way to the spinner's nose.
+    def spiral(t, edge):
+        r = .056+.172*t+edge*(.016+.015*t)
+        angle = 1.24*tau*t
+        return r*cos(angle), r*sin(angle), -.202+1.25*max(0., r-.056)
+    for j in range(56):
+        a, b = j/56, (j+1)/56
+        _panel(out, _WHITE, front, spiral(a, -1), spiral(a, 1), spiral(b, 1), spiral(b, -1))
+    _rod(out, _WHITE, (0., 0., -.209), (0., 0., -.193), .051, sides=16)
+    return out
 
 
 def _undercarriage(out):
@@ -489,8 +533,75 @@ def _undercarriage(out):
             _rod(out, _DARK, axle(1.04), axle(1.072), radius*.195)
 
 
-def aircraft_parts(aircraft_type="B739") -> dict[str, list[tuple[float, ...]]]:
-    """Build once. Body includes both wings, engines, tail and all cabin trim."""
+def _shorten(vertices):
+    # Remove straight cabin sections between windows. Keep cockpit,
+    # tail, doors, windows, overwing exits and gear at original scale.
+    for i, (x, y, z, *attributes) in enumerate(vertices):
+        if z < -7.5 or z > 7.5:
+            vertices[i] = (x, y, z + (FORWARD_PLUG if z < 0 else -_AFT_PLUG), *attributes)
+
+
+_HOLIDAY_COLORS = ((1., .023, .047), (1., .55, .019), (.008, .922, .235),
+                   (.015, .412, 1.), (.89, .071, .64))
+_HOLIDAY_GROUPS = tuple(f"holiday_{j}" for j in range(12))
+_FAN_RATES = {"gate_in": .31, "gate_out": .31, "taxi_in": 1.66, "taxi_out": 1.66,
+              "rollout": 2.35}
+
+
+def moving_parts(variant):
+    """Bake a reusable fan and paired runs of lights for each side of the jet."""
+    short = variant == "B738"
+    groups = [[] for _ in _HOLIDAY_GROUPS]
+    windows = tuple(_windows(short))
+    for j, z in enumerate(windows):
+        group = groups[j*len(groups)//len(windows)]
+        color = _HOLIDAY_COLORS[j % len(_HOLIDAY_COLORS)]
+        for sign in (-1, 1):
+            # Light the glass inside its existing metallic seal. A small
+            # glint at the crown keeps the windows distinct in close-ups.
+            _hatch(group, sign, color, z, .272, .232, .339, .043)
+            _hatch(group, sign, _WHITE, z, .376, .105, .042, .052, .019)
+    if short:
+        for group in groups:
+            _shorten(group)
+
+    # Follow the wing's sweep and dihedral out to the last slat. Keep the
+    # tips clear for the separate red and green navigation lights.
+    wing = _WING[1:-1]
+    wing_groups = groups[-(len(wing)-1):]
+    for j, (group, a, b) in enumerate(zip(wing_groups, wing, wing[1:])):
+        for k in range(3):
+            t = (k+.5)/3
+            x, y, z, chord, h = (u+t*(v-u) for u, v in zip(a, b))
+            color = _HOLIDAY_COLORS[(3*j+k) % len(_HOLIDAY_COLORS)]
+            for sign in (-1, 1):
+                p = sign*x, y+.77*h, z+.17*chord
+                neck = p[0], p[1]+.123, p[2]
+                _rod(group, color, p, neck, .116, .108, 8)
+                _rod(group, color, neck, (p[0], p[1]+.182, p[2]), .108, .044, 8)
+    return {"fan": _rotor(), **dict(zip(_HOLIDAY_GROUPS, groups))}
+
+
+def motion_poses(variant, elapsed, phase, night, holiday_progress):
+    """Yield mesh, local translation, Z rotation (radians) and emission.
+
+    The variant changes the baked window positions only. Speeds are for
+    legible animation at TV frame rates, independent of actual engine data.
+    """
+    rate = _FAN_RATES.get(phase, 3.32)
+    x, y, z = _FAN_CENTER
+    for sign in (-1, 1):
+        angle = (rate*elapsed + sign*.84) % tau
+        yield "fan", (sign*x, y, z), angle, .37 if night else .07
+    for j, name in enumerate(_HOLIDAY_GROUPS):
+        if holiday_progress*len(_HOLIDAY_GROUPS) <= j:
+            break
+        glow = (1.08 if night else .63) + .115*sin(2.1*elapsed-j*.73)
+        yield name, (0., 0., 0.), 0., glow
+
+
+def aircraft_parts(aircraft_type="B739", *, moving=False) -> dict[str, list[tuple[float, ...]]]:
+    """Build once. Omit the baked rotors when drawing the moving parts."""
     batches = {name: [] for name in ("body", "gear", "stowed", "flaps", "departure", "slats", "red", "green",
                                       "beacon", "strobe", "landing")}
     body = batches["body"]
@@ -503,16 +614,15 @@ def aircraft_parts(aircraft_type="B739") -> dict[str, list[tuple[float, ...]]]:
         _tailplane(body, sign)
         _fin(body, sign)
         _rod(batches["beacon"], (1, .055, .03), (0, sign*1.95, -2.32),
-             (0, sign*2.096, -2.32), .125, .088)
+             (0, sign*2.156, -2.32), .173, .128)
     _undercarriage(batches["gear"])
     if short:
-        # Remove straight cabin sections between windows. Keep cockpit,
-        # tail, doors, windows, overwing exits and gear at original scale.
-        for vertices in (body, batches["gear"]):
-            for i, (x, y, z, *attributes) in enumerate(vertices):
-                if z < -7.5 or z > 7.5:
-                    vertices[i] = (x, y, z + (FORWARD_PLUG if z < 0 else -_AFT_PLUG), *attributes)
+        _shorten(body)
+        _shorten(batches["gear"])
+    rotor = () if moving else _rotor()
+    x, y, z = _FAN_CENTER
     for sign in (-1, 1):
         _wing(batches, sign)
-        _fan(body, sign)
+        _nacelle(body, sign*x, y)
+        body.extend((sign*x+u, y+v, z+w, *attributes) for u, v, w, *attributes in rotor)
     return batches

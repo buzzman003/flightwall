@@ -1650,12 +1650,15 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
     taxi_replay = TaxiReplay()
     from .past_flights import PastFlights
     from .radio_playback import RadioPlayback
+    from .airframes_listen import live_leg
     from .flight_history import flight_key
     replay_dir = getattr(connection, "data_dir", None)
     if not isinstance(replay_dir, (str, Path)):
         replay_dir = None
     past = PastFlights(replay_dir)
     radio = RadioPlayback(replay_dir)
+    from .gate_show import family_name
+    greeting_name = family_name(replay_dir)
     replay_tick = replay_seconds = 0.
     wake_window = None
     share = ShareViewer(connection)
@@ -1681,6 +1684,7 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
             # The physical hide button works even during a network failure.
             guest_hide_latch = True
             config[name] = True
+            radio.stop()
         try:
             connection.settings({name: value})
             config[name] = value
@@ -1931,6 +1935,9 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
                         except Exception:
                             error = "REFRESH NOT QUEUED / CONNECTION LOST"
             now = time.monotonic()
+            if radio.listen and (not running or lost_focus or not window_focused() or settings_open
+                                 or help_open or cursor.key != "flight_scene" or guest_hide_latch):
+                radio.stop()
             if notes.key and (cursor.key != notes.key or not window_focused()):
                 notes.stop()  # Stop before a potentially blocking status request.
             idle_poll = (parked and not (active_call or wake_requested or wake_window or help_open or settings_open)
@@ -2333,9 +2340,16 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
                      if animations_allowed and state["view"] in ANIMATED_VIEWS else None)
             frame = card_transition.render(frame, entry["key"], guard, now, view=state["view"], enabled=animations_allowed)
             if ("flight_scene" in frame.info and screen.gl and focused and private_display_ready
-                    and not (settings_open or help_open or error or card_transition.active
+                    and running and backend_available
+                    and not (sleeping or lost_focus or guest_hide_latch or settings_open or help_open or error or card_transition.active
                              or getattr(screen, "scene_unavailable", False))):
-                radio.update(frame.info["flight_scene"][0], flight_key(state), wall_now, now)
+                scene = frame.info["flight_scene"][0]
+                departure = live_leg(state, scene, config) if cursor.key == "flight_scene" and max_frames is None else None
+                if departure and greeting_name and scene.get("phase") in ("gate_out", "gate_in"):
+                    scene["holiday_family"] = greeting_name
+                else:
+                    scene.pop("holiday_family", None)
+                radio.update(scene, flight_key(state), wall_now, now, live_departure=departure)
             else:
                 radio.stop()
             if card_transition.active:

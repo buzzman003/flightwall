@@ -4,7 +4,7 @@ import math
 
 import pytest
 
-from flightwall import gate_show as show, gate_cabin, gate_ramp, gate_friends
+from flightwall import gate_show as show, gate_cabin, gate_ramp, gate_friends, gate_performers
 from test_gate_graphics import _scene, NOW
 
 
@@ -31,10 +31,11 @@ def test_still_and_replayed_views_have_no_turnaround():
 
 @pytest.mark.parametrize("variant", ["B738", "B739"])
 def test_director_positions_and_choreography(variant):
-    meshes = gate_cabin.parts(variant) | gate_ramp.parts(variant) | gate_friends.parts(variant)
+    meshes = (gate_cabin.parts(variant) | gate_ramp.parts(variant) |
+              gate_friends.parts(variant) | gate_performers.parts(variant))
     seen = set()
     for delta in (3560, 3000, 1720, 560, 230, 152, 65, -10, -28, -112, -260):
-        for i in range(9):
+        for i in range(24):
             for t in (1., 5., 8., 12., 15., 20.):
                 now = NOW+timedelta(minutes=i, seconds=t)
                 scene = dict(_scene("gate_out" if delta > 0 else "gate_in"), now=now.isoformat(),
@@ -51,3 +52,55 @@ def test_director_positions_and_choreography(variant):
                 if gate.shot == "Stowaway":
                     assert "ramp_bays" in posed and not any(k.startswith("ramp_bag") for k in posed)
     assert seen >= show.CLOSEUPS - {"Pushback"}
+
+
+def test_one_surprise_per_turn_with_quiet_turns_and_a_clear_fan():
+    base = _scene("gate_out")
+    found = set()
+    quiet = 0
+    for i in range(56):
+        shots = set()
+        for t in (0, 4.3, 8, 10.5, 12, 15, 18.5, 19, 21, 22.9):
+            elapsed = i*23+t
+            now = NOW+timedelta(seconds=elapsed)
+            scene = dict(base, now=now.isoformat(), ground_event_at=(NOW+timedelta(minutes=34)).isoformat())
+            gate = show.plan(scene, elapsed, night=True)
+            if gate.shot in show.SURPRISES:
+                shots.add(gate.shot)
+                assert t >= 18.5
+            if gate.shot == "Fan detail":
+                assert not any(z < 0 and (name == "ramp_loader" or name.startswith("ramp_bag"))
+                               for name, (_, _, z) in show.poses(gate))
+        assert len(shots) <= 1
+        found.update(shots)
+        quiet += not shots
+    assert quiet == 14 and found == show.SURPRISES
+
+
+def test_seasonal_window_and_private_greeting(tmp_path):
+    from flightwall.config import private_json
+    assert not show.family_name(tmp_path)
+    private_json(tmp_path/"gate-greeting.json", {"family": "Sky"})
+    family = show.family_name(tmp_path)
+    assert family == "Sky"
+    private_json(tmp_path/"gate-greeting.json", {"family": "X"*100})
+    assert not show.family_name(tmp_path)
+    scene = dict(_scene("gate_out"), holiday_family=family)
+    banner = lambda s: show.banner(s, "At the stand")
+    assert banner(scene) == "Merry Christmas, Sky family!"
+    for key in ("preview", "taxi_replay", "history_replay"):
+        assert not banner(dict(scene, **{key: True}))
+    assert not show.banner(scene, "Pushback")
+    assert not banner(dict(scene, phase="taxi_out"))
+    for phase, delta, expected in (("gate_out", -301, False), ("gate_out", -300, True),
+                                   ("gate_in", 299, True), ("gate_in", 300, False)):
+        instant = NOW + timedelta(seconds=delta)
+        assert bool(banner(dict(_scene(phase), holiday_family=family, now=instant.isoformat()))) == expected
+    assert show.lighting(scene, None) == 1
+    gate = show.plan(scene, 1)._replace(shot="Light crew")
+    assert show.lighting(scene, gate._replace(shot_time=0)) < show.lighting(scene, gate) < 1
+    for stamp, active in (("2027-01-06T05:59:59+00:00", True), ("2027-01-06T06:00:00+00:00", False),
+                          ("2026-12-01T05:59:59+00:00", False), ("invalid", False)):
+        sample = dict(scene, now=stamp, ground_event_at=stamp)
+        assert bool(show.lighting(sample, None)) == active
+        assert bool(banner(sample)) == active

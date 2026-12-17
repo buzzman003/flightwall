@@ -1,3 +1,30 @@
+FLIGHT WALL 0.4.108 — RADIO ON THE LIVE FLIGHT
+
+With private listening enabled for the day, the 3D flight card can play
+recent Airframes radio calls over HDMI. A call can be up to 15 minutes
+old when the animation comes back. Leave rotation paused on this card
+to keep listening. Move to another card to stop. No audio is saved.
+
+Look for AUDIO, the time in UTC and the channel above the caption.
+CALLSIGN MATCH means the call mentioned the flight. It might be the
+controller or another speaker. If the recording is missing or uncertain
+you can still read the caption. Past Flights replays captions only for
+Airframes. For coverage, limits and opt-in instructions see docs/FEEDS.txt.
+
+At the gate, watch for a surprise near the end of a 23-second turn.
+The cast takes turns. Some turns just show the normal ramp and cabin.
+The 737-800 and 737-900 have moving fan blades and a new engine close-up.
+Holiday lights run December 1 through January 5, Central time. All ramp
+activity, engine motion and lighting are illustrative.
+
+To opt in to a family greeting, place gate-greeting.json in the private
+data directory with owner-only permissions (0600), then restart the
+display. Example contents are {"family":"Sky"}. Use up to 16 letters,
+spaces, hyphens or apostrophes, starting with a letter. The greeting
+appears in wide shots during the final five minutes before expected
+departure and the first five minutes after gate arrival, on eligible
+live flights only. Remove the file and restart to turn it off.
+
 FLIGHT WALL 0.4.107 — NEARBY AIRPORT PAIRS
 
 On Nearby, look beside the distance for an airport pair such as ATL>PHL.
@@ -17,7 +44,7 @@ daily cap and final reserve for flight tracking still apply. See docs/FEEDS.txt.
 
 On operating flights, both networks still contribute digital messages.
 Airframes takes priority for duplicates. The TV shows activity and
-captions. For radio audio, use the Airframes listening link.
+captions. For manual listening, use the Airframes link.
 
 FLIGHT WALL 0.4.106 — YESTERDAY’S DINNER AND RADIO CAPTIONS
 
@@ -36,17 +63,17 @@ window, change today’s selection, add groceries or send another email.
 
 When the live animation returns, it can catch up on the last 15 minutes
 of Airframes captions. “HEARD ON” identifies the channel that carried
-the call when Airframes provides a recognized airport or approach channel.
+the call on recognized airport, approach, departure and center channels.
 The time is UTC. Older calls also show how many minutes ago they aired.
-Past Flights uses the original timestamps. Audio stays on Airframes.
+Past Flights uses the original timestamps and does not store audio.
 
 FLIGHT WALL 0.4.105 — AIRFRAMES CAPTIONS
 
 Airframes is optional. With an authorized Airframes key, a matched Delta
 operating leg can show recent radio captions in the 3D illustration.
 The label CALLSIGN MATCH does not identify the speaker. Press S then P
-to see counts and replay past flights with captions. Audio stays on the
-Airframes site. The separate ADSB.lol feed still works without Airframes.
+to see counts and replay past flights with captions. The separate ADSB.lol
+feed still works without Airframes.
 Digital activity combines recent matched ACARS, VDL2 and HFDL observations.
 Data from Airframes.io and its community of feeders (https://airframes.io).
 See docs/FEEDS.txt for setup, restrictions and how to disconnect.

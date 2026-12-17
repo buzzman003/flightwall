@@ -1,10 +1,11 @@
-"""On-device, display-only audio queue. Never requests a link during playback."""
+"""On-device radio queue. Archive listening is confined to an opted-in live scene."""
 from datetime import datetime, timedelta
 from io import BytesIO
 from pathlib import Path
 
 from .airframes import channel_label
-from .flight_radio import RadioCache, logo, _load
+from .airframes_listen import LiveCall
+from .flight_radio import RadioCache, callsign, logo, _load
 
 
 def _play(wav):
@@ -26,6 +27,7 @@ class RadioPlayback:
         self.root = Path(root) if root else None
         self.cache = RadioCache(root) if root else None
         self.live_seen = set()
+        self.listen = None
         self.channel = self.row = self.mark = self.session = None
         self.next_check = self.until = self.tick = 0.
         self.enabled = False
@@ -45,7 +47,7 @@ class RadioPlayback:
             self._count_at = tick + 5.
         if key not in self._counts:
             rows = self._rows(key, now)
-            self._counts[key] = (f'MATCHED CAPTIONS  {len(rows)}   /   AUDIO ON AIRFRAMES ONLY'
+            self._counts[key] = (f'MATCHED CAPTIONS  {len(rows)}   /   CAPTION REPLAY ONLY'
                                  if self.airframes else
                                  f'MATCHED TRANSMISSIONS  {len(rows)}   /   SAVED AUDIO  {sum(r["audio"] for r in rows)}')
         return self._counts[key]
@@ -87,6 +89,9 @@ class RadioPlayback:
         return self.caption
 
     def stop(self):
+        if self.listen:
+            self.listen.stop()
+            self.listen = None
         if self.channel is not None:
             self.channel.stop()
         self.channel = self.row = self.session = None
@@ -97,7 +102,7 @@ class RadioPlayback:
     def holding(self):
         return self.row is not None
 
-    def update(self, scene, key, now, tick, serial=None):
+    def update(self, scene, key, now, tick, serial=None, *, live_departure=None):
         """Mutate only the local HUD. Pausing the live rotation still listens."""
         scene.pop("radio", None)
         self.status(tick)
@@ -121,6 +126,10 @@ class RadioPlayback:
             self.rows = self._rows(key, now)
             self.read_at = tick + (30 if replay else 2)
         paused = scene.get("history_paused")
+        ident = (callsign(scene.get("number")) if self.airframes and live_departure
+                 and serial is None and not replay and not paused else None)
+        if self.listen and not self.listen.advance(live_departure, ident, now):
+            self.listen = None
         if self.row:
             if paused:
                 self.until += max(0., tick-self.tick)
@@ -129,7 +138,7 @@ class RadioPlayback:
             else:
                 if self.channel:
                     self.channel.unpause()
-                if tick >= self.until and not (self.channel and self.channel.get_busy()):
+                if tick >= self.until and not self.listen and not (self.channel and self.channel.get_busy()):
                     self.row = self.channel = None
         self.tick = tick
         if not self.row and not paused:
@@ -147,6 +156,8 @@ class RadioPlayback:
                 if self.airframes:
                     self.row = dict(row, channel=channel_label(row.get("frequency")),
                                     age_minutes=None if replay else (now-moment)//timedelta(minutes=1))
+                    if ident:
+                        self.listen = LiveCall.begin(self.root, live_departure, ident, row, now)
                 self.played.add(uid)
                 if not replay:
                     if len(self.live_seen) >= 600:
@@ -154,4 +165,5 @@ class RadioPlayback:
                     self.live_seen.add(uid)
                 break
         if self.row:
-            scene["radio"] = dict(self.row, playing=bool(self.channel), logo=self.mark)
+            playing = bool(self.channel or (self.listen and self.listen.playing.is_set()))
+            scene["radio"] = dict(self.row, playing=playing, logo=self.mark)

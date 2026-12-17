@@ -1,7 +1,7 @@
 """Read-only Airframes Pro client. See https://docs.airframes.io/api/openapi.yaml.
 
-No audio, station identities or ACARS contents are needed. Auth is separate
-from all other providers. Only request counters and retry times go to disk.
+This client fetches metadata only. Archive links stay in memory and are
+never logged. Only request counters and retry times go to disk.
 Credit Airframes.io and its community of feeders wherever results appear.
 """
 from datetime import datetime, timedelta, timezone
@@ -25,16 +25,18 @@ from .shopping import _file_lock
 _UTC = timezone.utc
 _AGE = timedelta(minutes=15)
 _USAGE = "airframes-usage.json"
-_NEARBY_RETRY = "airframes-nearby-retry.json"
+_RETRY_FILES = {"nearby": "airframes-nearby-retry.json",
+                "transmissions": "airframes-transmissions-retry.json"}
 _LOCK = Lock()
 _MAX_BYTES = 1_500_000
 _HOURLY, _DAILY = 500, 5000
 # At 20 s for captions and 60 s for messages, reserve an hour of priority
 # requests in the hourly budget and four hours in the daily budget.
-_RESERVE_HOUR, _RESERVE_DAY = 240, 960
+_RESERVE_DAY = 960
+# Archive lookups also yield to the 90-second nearby feed (40 per hour).
 _ROUTES = {"messages": "/v1/messages", "transcripts": "/v1/atc/transcripts",
-           "nearby": "/v1/flights/live"}
-_INTERVAL = {"messages": 60, "transcripts": 20, "nearby": 90}
+           "nearby": "/v1/flights/live", "transmissions": "/v1/atc/transmissions"}
+_INTERVAL = {"messages": 60, "transcripts": 20, "nearby": 90, "transmissions": 3}
 _HEX = re.compile("[A-Fa-f0-9]{6}")
 _FIELDS = ("sourceType", "linkDirection", "fromHex", "toHex", "timestamp",
            "tail", "flightNumber", "label")
@@ -93,14 +95,30 @@ def channel_label(frequency):
     """Show the channel that heard a caption. Never infer the tuned radio."""
     if not isinstance(frequency, str) or len(frequency) > 32:
         return ""
-    match = re.fullmatch(r"(?:airport:([A-Z][A-Z0-9]{3})|tracon:([A-Z][A-Z0-9]{2})):"
+    match = re.fullmatch(r"(?:airport:([A-Z][A-Z0-9]{3})|tracon:([A-Z][A-Z0-9]{2})|artcc:(Z[A-Z]{2})):"
                          r"(GND|TWR|DEP|APP|RAMP|CLD|DEL|CTR):([0-9]{6})", frequency)
     if not match:
         return ""
-    airport, tracon, service, khz = match.groups()
-    if not 118000 <= int(khz) < 137000 or (tracon and service not in ("APP", "DEP")):
+    airport, tracon, center, service, khz = match.groups()
+    if (not 118000 <= int(khz) < 137000 or (tracon and service not in ("APP", "DEP"))
+            or (center and service != "CTR")):
         return ""
-    return f"{airport or tracon}  {service}  {khz[:3]}.{khz[3:]} MHz"
+    return f"{airport or tracon or center}  {service}  {khz[:3]}.{khz[3:]} MHz"
+
+
+def archive_binding(feed, frequency, heard, callsign, text):
+    """Opaque cross-check for a single tagged caption. Never save a receiver ID.
+
+    The transcript and recording APIs use unrelated IDs. Give the existing
+    local caption a deterministic ID from fields that both endpoints provide,
+    including the full text before the TV length limit.
+    """
+    if (not isinstance(feed, str) or not 0 < len(feed) <= 200 or not feed.isprintable()
+            or not channel_label(frequency) or not isinstance(text, str) or not 0 < len(text) <= 8192):
+        return None
+    values = ["airframes-call-v1", feed, frequency, heard.astimezone(_UTC).isoformat(),
+              callsign, " ".join(text.split())]
+    return "airframes-" + sha256(json.dumps(values, ensure_ascii=True).encode()).hexdigest()[:32]
 
 
 def _heard(value, now):
@@ -136,10 +154,27 @@ def _usage(directory, stamp):
     return usage
 
 
-def _nearby_retry(directory):
+def _limits(endpoint, stamp):
+    # The ledger already includes earlier polls. Only reserve the polls
+    # still possible before the next UTC hour, rounding up per source.
+    if endpoint not in ("nearby", "transmissions"):
+        return _HOURLY, _DAILY
+    seconds = 3600 - stamp % 3600
+    sources = ("messages", "transcripts")
+    daily = _DAILY - _RESERVE_DAY
+    if endpoint == "transmissions":
+        sources += ("nearby",)
+        daily -= 40 * 24
+    reserved = sum(1 + (seconds - 1) // _INTERVAL[source] for source in sources)
+    return _HOURLY - reserved, daily
+
+
+def _retry(directory, usage, endpoint):
     # 0.4.106 rejects any unknown key in the shared ledger on rollback.
+    if endpoint not in _RETRY_FILES:
+        return usage[endpoint]
     try:
-        deadline = read_private_exchange(directory, _NEARBY_RETRY, 64)
+        deadline = read_private_exchange(directory, _RETRY_FILES[endpoint], 64)
     except FileNotFoundError:
         return 0
     if type(deadline) not in (int, float) or not isfinite(deadline) or deadline < 0:
@@ -148,8 +183,8 @@ def _nearby_retry(directory):
 
 
 def _set_retry(directory, usage, endpoint, deadline):
-    if endpoint == "nearby":
-        private_json(directory / _NEARBY_RETRY, deadline)
+    if endpoint in _RETRY_FILES:
+        private_json(directory / _RETRY_FILES[endpoint], deadline)
     else:
         usage[endpoint] = int(deadline)
 
@@ -202,13 +237,11 @@ class AirframesClient:
             path = self.root / _USAGE
             with _file_lock(self.root, ".airframes.lock", _LOCK):
                 usage = _usage(self.root, stamp)
-                nearby = endpoint == "nearby"
-                daily = _DAILY - _RESERVE_DAY if nearby else _DAILY
-                hourly = _HOURLY - _RESERVE_HOUR if nearby else _HOURLY
+                hourly, daily = _limits(endpoint, stamp)
                 if usage["daily"] >= daily or usage["hourly"] >= hourly:
                     self.status = "quota"
                     return []
-                retry = _nearby_retry(self.root) if nearby else usage[endpoint]
+                retry = _retry(self.root, usage, endpoint)
                 if observed < max(usage["blocked"], retry):
                     self.status = "backoff"
                     return []
@@ -236,7 +269,7 @@ class AirframesClient:
                         return []
                     if usage["blocked"]:
                         private_json(path, usage)
-                    rows = data["data"] if endpoint == "transcripts" else data
+                    rows = data["data"] if endpoint in ("transcripts", "transmissions") else data
                     if not isinstance(rows, list) or len(rows) > params["limit"]:
                         raise ValueError
                 except Exception:
@@ -293,9 +326,28 @@ class AirframesClient:
             if text:
                 uid = "airframes-" + sha256(str(ident).encode("utf-8", "replace")).hexdigest()[:32]
                 frequency = row.get("frequencyId")
+                if tags == [callsign]:
+                    uid = archive_binding(row.get("feedId"), frequency, heard, callsign, raw) or uid
                 matches[uid] = Clip(uid, callsign, heard, 0, None, text,
                                     frequency=frequency if channel_label(frequency) else "")
         return sorted(matches.values(), key=lambda clip: clip.received_at)
+
+    def transmissions(self, frequency, heard, now):
+        """Transient archive candidates for one recent caption. Caller must
+        verify the exact transmission before using any playback link.
+        """
+        try:
+            if (not channel_label(frequency) or not isinstance(heard, datetime)
+                    or not isinstance(now, datetime) or heard.utcoffset() is None or now.utcoffset() is None):
+                raise ValueError
+            heard, now = heard.astimezone(_UTC), now.astimezone(_UTC)
+            if not timedelta(0) <= now - heard < _AGE:
+                raise ValueError
+            before = (heard + timedelta(seconds=6)).isoformat().replace("+00:00", "Z")
+        except (ValueError, TypeError, OverflowError):
+            self.status = "invalid transmission"
+            return []
+        return self._rows("transmissions", dict(frequency=frequency, before=before, limit=25), now)
 
     def messages(self, icao, now):
         """Transient attribution metadata only. Caller must verify the operating leg."""

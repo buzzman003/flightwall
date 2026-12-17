@@ -1,3 +1,17 @@
+## 0.4.108 Direct listening during the operating animation
+
+Audio from Airframes is off by default. Only the focused local live scene
+may request one recent call for a verified Delta operating flight. Require
+an owner-installed private day grant, current authorization, a fresh leg
+and an unambiguous receiver, frequency, time, single callsign and full
+transcript match. Skip uncertain results, expired grants, demo, guests,
+deadheads, history, taxi replay and previews. Reserve shared API capacity
+for tracking and captions before archive metadata. Never send the API key
+to audio storage. Use a bounded in-memory buffer, only the local default
+HDMI sink and a fresh display acknowledgement before starting speech.
+Stop on exit or loss of eligibility. Never persist, log, forward or include
+audio or signed links in status, replay, exports or releases.
+
 ## 0.4.107 Regional airport pairs and message priority
 
 The private Airframes key plus nearby enrichment opt-in enables a single
@@ -51,7 +65,7 @@ Only an owner-installed private airframes.key enables these two additional
 read-only requests. Never ask for credentials on the TV, through the
 companion or in chat. A configured Airframes key takes precedence over
 Enhanced Radar, including bad keys, outages and throttling. No automated
-likes, stream capture, audio URLs or audio files from Airframes.
+likes, stream capture, stored audio URLs or audio files from Airframes.
 
 Only exact operating callsign matches may reach the TV, tagged with the
 correct source and no inferred speaker role. Cache recent radio captions

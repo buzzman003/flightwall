@@ -403,11 +403,14 @@ class FlightSceneRenderer:
         from .flight_terminal import ramp_parts
         if variant == self.variant and (not at_gate or self.props):
             return
-        meshes = aircraft_parts(variant) | ramp_parts(variant)
+        from .aircraft_mesh import moving_parts
+        animated = moving_parts(variant)
+        meshes = aircraft_parts(variant, moving=True) | ramp_parts(variant) | animated
         props = {}
         if at_gate:
-            from . import gate_ramp, gate_cabin, gate_friends
-            props = gate_ramp.parts(variant) | gate_cabin.parts(variant) | gate_friends.parts(variant)
+            from . import gate_ramp, gate_cabin, gate_friends, gate_performers
+            props = (gate_ramp.parts(variant) | gate_cabin.parts(variant)
+                     | gate_friends.parts(variant) | gate_performers.parts(variant))
         gl.glBindBuffer(gl.GL_ARRAY_BUFFER, self.model)
         data = array("f")
         parts = {}
@@ -416,6 +419,7 @@ class FlightSceneRenderer:
             data.extend(value for vertex in vertices for value in vertex)
         gl.glBufferData(gl.GL_ARRAY_BUFFER, len(data)*4, data.tobytes(), gl.GL_STATIC_DRAW)
         self.parts, self.props = parts, set(props)
+        self.motion = frozenset(animated)
         self.variant = variant
 
     def _uniform(self, gl, program, name, *values):
@@ -450,7 +454,9 @@ class FlightSceneRenderer:
         # With only a landing event, the airport centre is a lighting
         # reference. Do not put a model on that point in the mapped field.
         overview = unpositioned(scene)
-        gate = gate_show.plan(scene, elapsed, None if scene.get("history_replay") else self.tow)
+        sun = _sun(lat, lon, scene["now"])
+        night = sun[1] < .04
+        gate = gate_show.plan(scene, elapsed, None if scene.get("history_replay") else self.tow, night=night)
         cabin = bool(gate and gate.shot in gate_show.CABIN)
         parked = bool(gate) or scene["phase"] in GATE_PHASES
         bridge = gate.bridge*.24 if gate else 0.
@@ -485,7 +491,6 @@ class FlightSceneRenderer:
                           planeX=(1.,0.,0.), planeY=(0.,1.,0.), planeZ=(0.,0.,1.),
                           fov=(width,width*size[1]/size[0]), drift=(0.,0.), shot=gate.shot)
             inside, gear, fade = False, True, 1.
-        sun = _sun(lat, lon, scene["now"])
         dim = max(.05, min(brightness, 1.))
         scale = (1./(111195*max(.1, math.cos(math.radians(lat)))), -1./111195)
         strips = [] if overview else _runway_vectors(scene, scale)
@@ -542,10 +547,11 @@ class FlightSceneRenderer:
                     and scene["remaining_miles"] < 14 else "departure")
             self._uniform(gl, self.jet, "cabin", float(cabin))
             self._uniform(gl, self.jet, "spin", 0.)
+            self._uniform(gl, self.jet, "lean", 0., 0.)
             self._uniform(gl, self.jet, "bridgeAngle", 0.)
             self._uniform(gl, self.jet, "localOffset", 0., 0., gate.push if gate else 0.)
             for name, indices in self.parts.items():
-                if cabin or name in self.props:
+                if cabin or name in self.props or name in self.motion:
                     continue
                 if name in {"jetbridge", "cones", "baggage", "warning"} and not parked:
                     continue
@@ -560,18 +566,37 @@ class FlightSceneRenderer:
                     self._uniform(gl, self.jet, "localOffset", 0., 0., 0.)
                 elif name in {"baggage", "warning"}:
                     self._uniform(gl, self.jet, "localOffset", tug[0], 0., tug[1])
-                pulse = {"red": 1., "green": 1., "beacon": 5. if flash < .16 else 0.,
+                if name == "strobe" and not (.55 < flash < .66 or .79 < flash < .89):
+                    continue
+                pulse = {"red": 1.15, "green": 1.15, "beacon": 3.5 if flash < .16 else -.25,
                          "warning": 4. if elapsed % .85 < .25 else .4,
-                         "strobe": 5. if .55 < flash < .66 or .79 < flash < .89 else -.4,
+                         "strobe": 4.,
                          "landing": 2.}.get(name, 0.)
                 self._uniform(gl, self.jet, "emission", pulse)
                 gl.glDrawArrays(gl.GL_TRIANGLES, *indices)
                 if name == "jetbridge":
                     self._uniform(gl, self.jet, "bridgeAngle", 0.)
+            if not cabin:
+                from .aircraft_mesh import motion_poses
+                progress = gate_show.lighting(scene, gate)
+                clock = 0. if scene.get("motion_disabled") else elapsed
+                for name, (x, y, z), spin, glow in motion_poses(self.variant, clock, scene["phase"], night, progress):
+                    self._uniform(gl, self.jet, "spin", spin)
+                    self._uniform(gl, self.jet, "emission", glow)
+                    self._uniform(gl, self.jet, "localOffset", x, y, z + (gate.push if gate else 0.))
+                    gl.glDrawArrays(gl.GL_TRIANGLES, *self.parts[name])
             if gate:
+                from . import gate_performers
                 for name, offset in gate_show.poses(gate):
                     spin = 1.1*gate.shot_time if name.startswith("friend_spin_") else 0.
-                    glow = .52 if name.startswith(("friend_lights", "friend_spin_lights", "cabin_glow")) else 0.
+                    lean = (0., 0.)
+                    if name.startswith("performer_"):
+                        spin = gate_performers.spin(name, gate.shot_time)
+                        lean = gate_performers.yaw_bank(name, gate.shot_time)
+                    glow = .52 if name.startswith(("friend_lights", "friend_spin_lights", "cabin_glow", "performer_glow")) else 0.
+                    if night and name.startswith("performer_"):
+                        glow = max(glow, .19)
+                    self._uniform(gl, self.jet, "lean", *lean)
                     self._uniform(gl, self.jet, "spin", spin)
                     self._uniform(gl, self.jet, "emission", glow)
                     self._uniform(gl, self.jet, "localOffset", *offset)
@@ -599,7 +624,8 @@ class FlightSceneRenderer:
                scene["latitude"], scene["longitude"], scene["heading_degrees"], scene["altitude_feet"],
                scene["groundspeed_knots"], scene["origin"], scene["destination"], scene["weather_station"],
                scene.get("gate_origin"), scene.get("gate_destination"), scene.get("aircraft_type"),
-               tuple(sorted((scene.get("datalink") or {}).items())), camera["shot"])
+               tuple(sorted((scene.get("datalink") or {}).items())), camera["shot"],
+               gate_show.banner(scene, camera["shot"]))
         if self.last_overlay != key:
             _upload(gl, self.overlay, hud(scene, size, inside, sun[1] < .04, shot=camera["shot"]))
             self.last_overlay = key

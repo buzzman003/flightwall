@@ -1,5 +1,29 @@
 OPTIONAL LIVE FLIGHTS, NEARBY TRAFFIC AND WEATHER
 
+0.4.108   PRIVATE LISTENING FOR ONE OPERATING DAY
+
+Requires access to both Airframes transcript and transmission searches.
+Only enable where authorized under the provider's terms. With the TV
+using local HDMI sound and an airframes.key installed as described below,
+create airframes-live-listen.json beside the key in the private data
+directory (owner only, mode 0600). Replace YYYY-MM-DD with the scheduled
+departure day and use the home's IANA timezone. For example
+
+{"schema":1,"operating_day":"YYYY-MM-DD","timezone":"America/Chicago"}
+
+Both departure and current local date must match. Delete the file to
+turn listening off early. No restart is needed. A call that has already
+appeared on the live card will not repeat just because the card returns.
+
+The TV checks for a single unambiguous call in the last 15 minutes.
+It uses the Airframes frequency archive, including supported US Center
+channels. Audio links are temporary and the decoder buffer is discarded
+after each call. No forwarding or saving audio for Past Flights. The
+animation waits for the call to finish unless you leave the card.
+No clip over 25 seconds, merged recording, ambiguous transcript, unsupported
+source or failed request plays. Coverage, automatic captions, credits and
+receiver delay can all affect which calls are heard. For entertainment only.
+
 0.4.107   NEARBY ROUTES
 
 With nearby_enrichment_enabled and a private airframes.key, the focused
@@ -28,8 +52,9 @@ Check reception and plan eligibility before paying. The companion opens
 the provider's own website. Its Follow feature can tune to different
 channels and includes other traffic. For ATC audio, listen or replay there.
 The standard subscription does not authorize copying those recordings
-elsewhere. Flight Wall does not request audio URLs, save recordings from
-Airframes, identify speakers, imitate voices, or like or share calls.
+elsewhere. Only opt-in direct listening requests temporary audio links.
+Flight Wall does not save Airframes recordings, identify speakers, imitate
+voices, or like or share calls.
 
 For the optional caption and message feeds, sign in to
 https://app.airframes.io/user/settings/api-keys and use a dedicated read-only
@@ -57,12 +82,14 @@ should rely on this display. When digital activity is enabled, the separate
 aircraft query checks at most once a minute during eligible movement.
 Only recent metadata contributes to the cockpit inset. ACARS bodies are
 never cached or shown. Neither source supplies a verified tuned frequency.
-Combined local ceilings are 500 requests/hour and 5,000/day. Account limits
+Combined local ceilings are 500 requests/hour and 5,000/day. Each archive
+lookup reserves room for remaining nearby, caption and datalink checks
+until the next UTC hour. Daily reserves remain in effect. Account limits
 and server retry instructions can further reduce those rates.
 https://docs.airframes.io/api/openapi.yaml
 https://docs.airframes.io/api/licensing/
 
-Archive playback remains on Airframes. The documented callsign transcript
+Archive storage remains on Airframes. The documented callsign transcript
 search goes back at most 168 hours. The separate transmission archive
 uses frequency and time, or a recording ID. A transcript ID alone does
 not establish a recording match. The service documents 180-day audio

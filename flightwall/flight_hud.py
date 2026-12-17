@@ -431,7 +431,20 @@ def hud(scene, size, inside, night, *, shot=None):
     place = None if grounded or arriving else _place(here, scene.get("observed_at"))
     local = grounded or arriving or (distance_miles(here,scene[near+"_lonlat"]) < 19
              and height is not None and height <= 5000)
-    from .gate_show import CLOSEUPS, CAMEOS
+    from .gate_show import CLOSEUPS, SURPRISES, banner
+    greeting = banner(scene, shot)
+    if greeting and not radio:
+        cx = round(.42*w)
+        cy = max(u(132), round(h*scene.get("top_reserved_fraction", 0))+u(55))
+        width = round(_font(u(28)).getlength(greeting)/2)+u(30)
+        d.rounded_rectangle((cx-width,cy-u(26),cx+width,cy+u(26)),u(21),
+                            fill=(6,35,47,232),outline=GOLD,width=max(1,u(2)))
+        for sign in (-1,1):
+            x = cx+sign*(width-u(15))
+            for i, color in enumerate((GOLD, (255,99,101), AQUA)):
+                y = cy+u(10*(i-1))
+                d.ellipse((x-u(3),y-u(3),x+u(3),y+u(3)),fill=color)
+        text(cx,cy,greeting,28,ICE,"mm",True)
     closeup = surface and shot in CLOSEUPS
     detail = None
     if replay:
@@ -442,8 +455,8 @@ def hud(scene, size, inside, night, *, shot=None):
         base.alpha_composite(detail,(right-detail.width,h-u(110)-detail.height))
     elif closeup and not radio:
         y = h-u(145)
-        color = GOLD if shot in CAMEOS else AQUA
-        heading = "RAMP SURPRISE" if shot in CAMEOS else "TURNAROUND"
+        color = GOLD if shot in SURPRISES else AQUA
+        heading = "RAMP SURPRISE" if shot in SURPRISES else "TURNAROUND"
         width = max(u(228), _font(u(25)).getlength(shot.upper())+u(40))
         d.rounded_rectangle((left,y-u(35),left+width,y+u(35)),u(11),fill=INK,outline=color)
         text(left+u(17),y-u(15),heading,14,color,bold=True)

@@ -85,10 +85,11 @@ def test_cooldown_survives_restart_midnight_and_other_feeds(service, tmp_path):
 @pytest.mark.parametrize("key,count", [("daily", 4040), ("hourly", 260)])
 def test_nearby_yields_to_operating_flights(service, tmp_path, key, count):
     client, get = service
-    ledger = air._usage(tmp_path, int(NOW.timestamp()))
+    start = NOW.replace(minute=0, second=0, microsecond=0)
+    ledger = air._usage(tmp_path, int(start.timestamp()))
     ledger[key] = count
     private_json(tmp_path / "airframes-usage.json", ledger)
-    assert not client.nearby(*REGION, NOW) and client.status == "quota"
+    assert not client.nearby(*REGION, start) and client.status == "quota"
     get.assert_not_called()
     get.return_value = 200, {}, dict(data=[])
     client.poll("DAL123", NOW)

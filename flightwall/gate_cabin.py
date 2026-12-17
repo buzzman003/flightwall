@@ -32,6 +32,8 @@ _ENTRY = 2.45
 _WALK_STEPS = 12
 _WAVE_STEPS = 9
 _WALK_SPEED = .84
+_PILOT = (.738, 0., .162)
+_SKIN = (1., .756, .579)
 
 
 def _box(mesh, color, x, y, z, width, height, depth):
@@ -186,9 +188,9 @@ def _seat_bank(mesh, first):
                 _box(mesh, _BLUE, x-sign*width/2, .709, .022, .074, .013, .412)
 
 
-def _pilot(mesh):
+def _pilot(mesh, arms):
     # Friendly proportions. The waving forearm pivots on the near elbow.
-    skin, hair = (1., .756, .579), (.235, .126, .084)
+    skin, hair = _SKIN, (.235, .126, .084)
     _box(mesh, _INK, 0., .875, 0., .37, .217, .235)
     for s in (-1, 1):
         _rod(mesh, _INK, (s*.086, .86, 0.), (s*.116, .064, .018), .10, .066)
@@ -222,9 +224,9 @@ def _pilot(mesh):
         for i, bit in enumerate(row):
             if bit == "1":
                 _front(mesh, _LIGHT, -.129+(7-i)*.007, 1.35-j*.007, -.213, .007, .007)
-    _rod(mesh, skin, (.278, 1.238, -.041), (.281, 1.012, -.091), .067, .038)
-    _oval(mesh, skin, .281, .969, -.096, .047, .072, .042)
-    _rod(mesh, skin, (-.277, 1.243, -.041), (-.325, 1.171, -.092), .067, .058)
+    _rod(arms, skin, (.278, 1.238, -.041), (.281, 1.012, -.091), .067, .038)
+    _oval(arms, skin, .281, .969, -.096, .047, .072, .042)
+    _rod(arms, skin, (-.277, 1.243, -.041), (-.325, 1.171, -.092), .067, .058)
     # Short side part, high forehead and moustache. No portrait texture.
     _oval(mesh, skin, 0., 1.663, -.028, .146, .185, .143, 24, 14)
     _oval(mesh, hair, 0., 1.727, .017, .152, .142, .136, 18, 10)
@@ -246,7 +248,7 @@ def _pilot(mesh):
 
 
 def _wave(mesh, n):
-    skin = (1., .756, .579)
+    skin = _SKIN
     t = .29*(n*2/(_WAVE_STEPS-1)-1)-.21
     def point(distance, side=0., depth=0.):
         return (-.325+sin(t)*distance+cos(t)*side, 1.171+cos(t)*distance-sin(t)*side,
@@ -340,10 +342,12 @@ def _greeting(mesh):
 
 def parts(aircraft_type):
     """Geometry shared over one animation loop and all occupancy changes."""
-    model = {"cabin_shell": [], "cabin_glow": [], "cabin_pilot": []}
+    from . import gate_guests
+    model = {"cabin_shell": [], "cabin_glow": [], "cabin_pilot": [], "cabin_pilot_arms": []}
     _shell(model["cabin_shell"], model["cabin_glow"], _layout(aircraft_type)[2])
-    _pilot(model["cabin_pilot"])
+    _pilot(model["cabin_pilot"], model["cabin_pilot_arms"])
     model["cabin_pilot"] = _greeting(model["cabin_pilot"])
+    model["cabin_pilot_arms"] = _greeting(model["cabin_pilot_arms"])
     for n in range(_WAVE_STEPS):
         hand = []
         _wave(hand, n)
@@ -361,7 +365,7 @@ def parts(aircraft_type):
         stride = model.setdefault(f"cabin_legs_exit_{k}", [])
         _stride(stride, tau*k/_WALK_STEPS)
         model[f"cabin_legs_board_{k}"] = _reverse(stride)
-    return model
+    return model | gate_guests.parts()
 
 
 def _occupancy(arriving, seconds):
@@ -370,17 +374,12 @@ def _occupancy(arriving, seconds):
     return min(1., max(0., fraction))
 
 
-def poses(aircraft_type, arriving, seconds, elapsed):
-    """Instanced rows, seated passengers, a moving queue and a waving pilot."""
-    first, main, end = _layout(aircraft_type)
+def _interior(aircraft_type, arriving, seconds, reserve_seat=False):
+    first, main, _ = _layout(aircraft_type)
     fullness = _occupancy(arriving, seconds)
     walking = 0 < fullness < 1
     yield "cabin_shell", _ORIGIN
     yield "cabin_glow", _ORIGIN
-    pilot = (.738, 0., .162)
-    yield "cabin_pilot", pilot
-    wave = round((_WAVE_STEPS-1)*(.5+.5*sin(5.7*elapsed)))
-    yield f"cabin_wave_{wave}", pilot
     z = _ENTRY
     for row in range(first+main):
         premium = row < first
@@ -391,7 +390,7 @@ def poses(aircraft_type, arriving, seconds, elapsed):
         for s in (-1, 1):
             for column, x in enumerate(_seats(premium)):
                 # Far window occupants disappear behind the intervening rows.
-                if row > 7 and column:
+                if (row > 7 and column) or (reserve_seat and row == 0 and s > 0 and not column):
                     continue
                 seat = row*6 + 2*column + (s > 0)
                 order = ((seat*41 + 29) % 191 + 1)/192
@@ -403,8 +402,18 @@ def poses(aircraft_type, arriving, seconds, elapsed):
                 if order < fullness:
                     yield f"cabin_seated_{(seat*17+row*3)%len(_TRAVELLERS)}", (s*x, .521, -.056+z)
         z += _FIRST_PITCH if premium else _MAIN_PITCH
-    if not walking:
+
+
+def poses(aircraft_type, arriving, seconds, elapsed):
+    """Instanced rows, seated passengers, a moving queue and a waving pilot."""
+    yield from _interior(aircraft_type, arriving, seconds)
+    yield "cabin_pilot", _PILOT
+    yield "cabin_pilot_arms", _PILOT
+    wave = round((_WAVE_STEPS-1)*(.5+.5*sin(5.7*elapsed)))
+    yield f"cabin_wave_{wave}", _PILOT
+    if not 0 < _occupancy(arriving, seconds) < 1:
         return
+    end = _layout(aircraft_type)[2]
     direction = "exit" if arriving else "board"
     sign = -1 if arriving else 1
     # Spacing includes the roller bag. The front door turns to port, never
@@ -418,6 +427,18 @@ def poses(aircraft_type, arriving, seconds, elapsed):
         lift = .017*(1.+cos(2*tau*step))
         yield f"cabin_legs_{direction}_{round(step*_WALK_STEPS)%_WALK_STEPS}", (x, 0., z)
         yield f"cabin_{direction}_{i%len(_TRAVELLERS)}", (x+.011*sin(tau*step), .875+lift, z)
+
+
+def guest_poses(name, variant, arriving, seconds, t):
+    """Keep the gate clock's seated passengers, with the aisle clear for the insert."""
+    from . import gate_guests
+    yield from _interior(variant, arriving, seconds, reserve_seat=name == "Seat inspector")
+    yield from gate_guests.poses(name, t)
+
+
+def guest_camera(name, variant, arriving, seconds, t):
+    from . import gate_guests
+    return gate_guests.camera(name, t)
 
 
 def camera(aircraft_type, arriving, seconds, elapsed):
