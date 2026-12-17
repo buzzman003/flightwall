@@ -1,5 +1,26 @@
 OPTIONAL LIVE FLIGHTS, NEARBY TRAFFIC AND WEATHER
 
+0.4.107   NEARBY ROUTES
+
+With nearby_enrichment_enabled and a private airframes.key, the focused
+Nearby card checks /v1/flights/live at most once every 90 seconds. One
+110 NM circle around a whole-degree location covers the local view. The
+service can infer the general region. The request contains neither the
+exact home pin nor a list of aircraft. Larger display radii can extend past
+this circle. No regional request runs in demo, guest mode, on duty, while
+both adults are Away, or during configured paid quiet hours. Quotas reserve
+headroom for ATC captions and the operating flight's message activity.
+
+Airframes.io and its community of feeders (https://airframes.io) supply
+datalink reports. For coverage details see
+https://docs.airframes.io/docs/platform/decoded-data/
+An airport pair describes a reported flight, not a filed routing or
+clearance. A fresh ADSB.lol target may have no recent datalink report.
+FlightAware's separate nearby budget only applies to the metered fallback
+inside the ring. Turn off nearby_enrichment_enabled for positions alone.
+The two networks may timestamp the same ACARS transmission differently.
+Their activity counts use protocol, label and UTC second to merge reports.
+
 0.4.105   AIRFRAMES PRO
 
 Data from Airframes.io and its community of feeders at https://airframes.io
@@ -358,18 +379,22 @@ views have limited geographic detail; close runway references are not charts.
 Actual surface/taxi display depends on provider ground-position coverage.
 Neither a roster nor a phone report is substituted for an aircraft position.
 
-Optional nearby origin/destination metadata requires the separately configured
-AeroAPI key and flightaware_enabled setting. After reviewing paid use, enable:
+For the optional metered fallback, configure the AeroAPI key separately and
+enable flightaware_enabled. After reviewing paid use, an example local limit is:
 
    /userdata/roms/ports/.data/flightwall/flightwall config --set nearby_enrichment_monthly_limit_usd 1 --set nearby_enrichment_enabled true >/dev/null
 
-This shares the existing $5 application request budget; its additional subcap
-is at most $1 or 20% of the monthly allowance, plus a low daily sublimit. One
-lookup per five minutes, cached results and operating-first polling protect
-the owner's flight allowance. Unique association and freshness are mandatory.
-Unavailable, ambiguous or missing routes stay ROUTE N/A. It is not a provider-
-account-wide hard spending limit. Set any of the above boolean choices to
-false with the same local command to disable that connection/preference.
+Choose 0 through 5 dollars. Up to $2 uses at most 20% of the existing
+monthly app total. An explicit higher limit uses at most half. All prior
+reservations count. A rollback to an older release sees $0 for extended
+limits and saving settings there removes the extension.
+
+At most one lookup every five minutes, 20 per UTC day or 20% of the daily
+request budget, whichever is less. At $0.005 per single result set, 20
+requests cost an estimated $0.10, so the daily guard can stop lookups long
+before the monthly ceiling. Nearby stops at 80% of the total monthly budget
+to protect operating flights. This only governs requests from this app.
+Use a zero allowance to keep Airframes pairs without metered lookups.
 
 REFERENCE DOCUMENTATION
 

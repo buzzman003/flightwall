@@ -378,10 +378,56 @@ def _aircraft_thumbnail_box(index, outer_count=0):
     return 454, 80 + index * 54, 38, 30
 
 
+def _outer_aircraft_table(draw, outer, routes, radius, now):
+    """Keep all ten rows and their photos aligned, even with long ICAO pairs."""
+    from .render import AMBER, CYAN, LINE, MUTED, WHITE, _text, _width
+
+    _text(draw, (326, 60), f"{radius:g}-30 MI / NEAREST {len(outer)}", AMBER, max_width=166)
+    matched = [i for i, route in enumerate(routes) if route]
+    # With routes, the right-hand column holds either an airport pair or
+    # type and altitude. Rotate the displaced details below the map, keeping
+    # the actual routes visible continuously beside their aircraft.
+    focus = matched[int(now.timestamp()) // 4 % len(matched)] if matched else None
+    headings = (((323, "ID", "left"), (405, "MI", "right"), (469, "ROUTE / FT", "right"))
+                if matched else ((324, "ID", "left"), (386, "TYPE", "left"),
+                                 (436, "MI", "right"), (470, "FT", "right")))
+    for x, title, align in headings:
+        _text(draw, (x, 74), title, MUTED, align=align)
+    draw.line((324, 82, 492, 82), fill=LINE)
+    if matched:
+        draw.line((407, 73, 407, 218), fill=LINE)
+    empty = f"NO AIRCRAFT INSIDE {radius:g} MI"
+    _text(draw, (15, 209), empty, CYAN, max_width=295)
+    for index, ((distance, row), route) in enumerate(zip(outer, routes)):
+        y = _outer_aircraft_row_y(index, len(outer))
+        aircraft = _aircraft_type(row)
+        label = _aircraft_label(row, route)
+        altitude = row.get("altitude")
+        altitude = str(round(altitude)) if _number(altitude) and -2000 <= altitude <= 100000 else "N/A"
+        if not matched:
+            _text(draw, (324, y), label, WHITE, max_width=60)
+            if aircraft:
+                _text(draw, (386, y), aircraft, MUTED, max_width=24)
+            _text(draw, (436, y), f"{distance:.1f}", CYAN, align="right")
+            _text(draw, (471, y), altitude, WHITE, align="right", max_width=35)
+            continue
+        _text(draw, (323, y), label, AMBER if index == focus else WHITE, max_width=54)
+        _text(draw, (405, y), f"{distance:.1f}", WHITE, align="right")
+        if route:
+            _text(draw, (469, y), f"{route['origin']}>{route['destination']}", CYAN, align="right")
+            if index == focus:
+                details = " ".join(part for part in (label, aircraft, altitude, "FT") if part)
+                _text(draw, (310, 209), details, AMBER, align="right", max_width=288 - _width(empty))
+        else:
+            if aircraft:
+                _text(draw, (410, y), aircraft, MUTED, max_width=24)
+            _text(draw, (469, y), altitude, WHITE, align="right", max_width=35)
+
+
 def render_nearby(draw, image, state, config, now):
     from .aircraft_icons import representative_photo, thumbnail
     from .render import AMBER, CYAN, LINE, MUTED, PANEL, WHITE, _dt, _header, _text, _width
-    from .flight_alerts import NEARBY_ROUTE_MAX_AGE, fresh_nearby_route
+    from .flight_alerts import NEARBY_ROUTE_MAX_AGE, SOURCE as FLIGHTAWARE, fresh_nearby_route
     _header(draw, state, now, "NEARBY AIRCRAFT")
     rows, radius = _nearby_rows(state, config, now)
     outer = _nearby_outer_rows(state, config, now, radius) if not rows else []
@@ -408,23 +454,16 @@ def render_nearby(draw, image, state, config, now):
             label_x = min(293, max(20, x + 6))
             label_y = min(189, max(72, y - 8))
             _text(draw, (label_x, label_y), str(index + 1), AMBER, 2)
-    route_shown = False
-    for index, (distance, row) in enumerate((outer or rows[:3])):
-        y = _outer_aircraft_row_y(index, len(outer)) if outer else (60 + index * 54)
+    displayed = outer or rows[:3]
+    enabled = config.get("nearby_enrichment_enabled") is True and not config.get("guest_mode")
+    routes = [fresh_nearby_route(row, now) if enabled else None for _, row in displayed]
+    sources = {route["source"] for route in routes if route}
+    if outer:
+        _outer_aircraft_table(draw, outer, routes, radius, now)
+    for index, ((distance, row), route) in enumerate(zip(rows[:3], routes)):
+        y = 60 + index * 54
         aircraft = _aircraft_type(row)
-        route = fresh_nearby_route(row, now) if config.get("nearby_enrichment_enabled") is True else None
         label = _aircraft_label(row, route)
-        if outer:
-            # Ten legible one-line rows retain the identifying fields. Full
-            # received telemetry stays on the priority inner-aircraft panels.
-            _text(draw, (324, y), label, WHITE, max_width=60)
-            if aircraft:
-                _text(draw, (386, y), aircraft, MUTED, max_width=24)
-            _text(draw, (436, y), f"{distance:.1f}", CYAN, align="right")
-            altitude = row.get("altitude")
-            altitude = str(round(altitude)) if _number(altitude) and -2000 <= altitude <= 100000 else "N/A"
-            _text(draw, (471, y), altitude, WHITE, align="right", max_width=35)
-            continue
         type_width = 6 * len(aircraft) + 5 if aircraft else 0
         scale = 2 if _width(label, 2) <= 166 - type_width else 1
         _text(draw, (320, y + 4), str(index + 1), AMBER)
@@ -438,29 +477,21 @@ def render_nearby(draw, image, state, config, now):
             image.paste(icon, _aircraft_thumbnail_box(index)[:2], icon)
         route_label = f"{distance:.1f} MI"
         if route:
-            route_shown = True
             route_label = f"{route['origin']}>{route['destination']} {route_label}"
-        elif config.get("nearby_enrichment_enabled") is True:
+        elif enabled:
             checked = _dt(row.get("route_checked_at"))
             outcome = row.get("route_outcome")
             if checked and 0 <= (now - checked).total_seconds() <= NEARBY_ROUTE_MAX_AGE:
                 if outcome == "empty_response":
-                    route_shown = True
+                    sources.add(FLIGHTAWARE)
                     route_label += " / NO RESULT"
                 elif outcome in ("no_verified_match", "ambiguous", "incomplete_response"):
-                    route_shown = True
+                    sources.add(FLIGHTAWARE)
                     route_label += " / NO MATCH"
         _text(draw, (326, y + 18), route_label, CYAN, max_width=detail_width)
         _text(draw, (326, y + 29), altitude, WHITE, max_width=detail_width)
         _text(draw, (326, y + 40), "GS " + speed + " / TRK " + track, MUTED, max_width=detail_width)
-    if outer:
-        _text(draw, (326, 60), f"{radius:g}-30 MI / NEAREST {len(outer)}", AMBER, max_width=166)
-        for x, title, align in ((324, "ID", "left"), (386, "TYPE", "left"),
-                                (436, "MI", "right"), (470, "FT", "right")):
-            _text(draw, (x, 74), title, MUTED, align=align)
-        draw.line((324, 82, 492, 82), fill=LINE)
-        _text(draw, (23, 210), f"NO AIRCRAFT INSIDE {radius:g} MI", CYAN, max_width=280)
-    elif not rows:
+    if not displayed:
         status = state.get("nearby_status")
         if config.get("nearby_enabled") is not True or state.get("demo", config.get("demo", False)):
             status = "off"
@@ -481,5 +512,15 @@ def render_nearby(draw, image, state, config, now):
             reason = "SET LOCATION/RADIUS"
         _text(draw, (326, 135), reason, MUTED, max_width=166)
     draw.line((14, 232, 498, 232), fill=LINE)
-    if route_shown:
+    if any(row.get("source") == "ADSB.lol" for _, row in displayed):
+        _text(draw, (116, 40), "ADSB.lol / ODbL 1.0", MUTED)
+    if "Airframes.io" in sources:
+        _text(draw, (15, 220), "Airframes.io and its community of feeders", MUTED)
+        _text(draw, (497, 40), "https://airframes.io", MUTED, align="right")
+        if FLIGHTAWARE in sources:
+            _text(draw, (361, 40), "ROUTES / FLIGHTAWARE", MUTED, align="right")
+            _text(draw, (367, 40), "+", MUTED)
+        else:
+            _text(draw, (372, 40), "ROUTES /", MUTED, align="right")
+    elif FLIGHTAWARE in sources:
         _text(draw, (497, 40), "ROUTES / FLIGHTAWARE", MUTED, align="right")

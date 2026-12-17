@@ -1,3 +1,24 @@
+FLIGHT WALL 0.4.107 — NEARBY AIRPORT PAIRS
+
+On Nearby, look beside the distance for an airport pair such as ATL>PHL.
+The first code is the origin and the second is the destination. The list
+outside the circle can show routes too. A missing pair means Flight Wall
+couldn't verify both airports. An aircraft can still have a flight plan.
+
+ADSB.lol supplies the moving targets. With nearby route enrichment on and
+an Airframes key installed, Flight Wall checks Airframes.io and its
+community of feeders first (https://airframes.io). It uses the existing
+FlightAware allowance only for unresolved aircraft inside the circle.
+No additional keys are needed if both providers are already set up.
+
+The optional FlightAware nearby allowance still defaults to $1 per month.
+Owners can now select up to $5 inside their existing total. The dedicated
+daily cap and final reserve for flight tracking still apply. See docs/FEEDS.txt.
+
+On operating flights, both networks still contribute digital messages.
+Airframes takes priority for duplicates. The TV shows activity and
+captions. For radio audio, use the Airframes listening link.
+
 FLIGHT WALL 0.4.106 — YESTERDAY’S DINNER AND RADIO CAPTIONS
 
 Missed “We made this” last night? Open Family table → What’s for dinner?

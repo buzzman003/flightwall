@@ -75,10 +75,25 @@ def test_explicit_nearby_increase_allows_exactly_one_more_lookup(tmp_path, limit
 def test_nearby_budget_ceiling_applies_even_if_setting_validation_is_bypassed(tmp_path):
     previous = ledger()
     save(tmp_path, previous)
-    settings = config(flightaware_monthly_limit_usd=10, nearby_enrichment_monthly_limit_usd=2.001)
+    settings = config(flightaware_monthly_limit_usd=10, nearby_enrichment_monthly_limit_usd=5.001)
     with patch("flightwall.feeds.utcnow", return_value=NOW), pytest.raises(PaidLimitError) as error:
         FlightFeeds(tmp_path)._allow_paid_request(settings, LOOKUP, purpose="nearby")
     assert error.value.reason == "usage_unknown" and read(tmp_path) == previous
+
+
+@pytest.mark.parametrize("total,cap", [(10, 5000), (15, 5000), (5, 2500)])
+def test_extended_nearby_respects_half_the_total_and_prior_spending(tmp_path, total, cap):
+    save(tmp_path, ledger(nearby_reserved_milliusd=cap-5, reserved_milliusd=cap+125))
+    feed = FlightFeeds(tmp_path)
+    settings = config(flightaware_monthly_limit_usd=total, nearby_enrichment_monthly_limit_usd=5)
+    with patch("flightwall.feeds.utcnow", return_value=NOW):
+        feed._allow_paid_request(settings, LOOKUP, purpose="nearby")
+        with pytest.raises(PaidLimitError) as error:
+            feed._allow_paid_request(settings, LOOKUP, purpose="nearby")
+        assert error.value.reason == "nearby_limit"
+        feed._allow_paid_request(settings, POSITION)
+    assert read(tmp_path)["nearby_reserved_milliusd"] == cap
+    assert read(tmp_path)["reserved_milliusd"] == cap+140
 
 
 def test_nearby_stops_at_eighty_percent_total_and_does_not_use_final_operating_reserve(tmp_path):

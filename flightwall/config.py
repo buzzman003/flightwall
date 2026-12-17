@@ -15,7 +15,10 @@ from .card_preferences import CARD_DEFAULTS
 DEFAULT_DATA_DIR = "/userdata/system/configs/flightwall"
 DEFAULT_INSTALL_DIR = "/userdata/roms/ports/.data/flightwall"
 FLIGHTAWARE_MAX_MONTHLY_LIMIT_USD = 15
-FLIGHTAWARE_MAX_NEARBY_MONTHLY_LIMIT_USD = 2
+FLIGHTAWARE_MAX_NEARBY_MONTHLY_LIMIT_USD = 5
+LEGACY_NEARBY_MAX_USD = 2
+_NEARBY_LIMIT = "nearby_enrichment_monthly_limit_usd"
+_EXTENDED_LIMIT = "nearby_enrichment_monthly_limit_usd_v2"
 DINNER_MAX_MONTHLY_LIMIT_USD = 10
 DEFAULT_TEXT_MODEL = "gpt-5.4-mini-2026-03-17"
 DEFAULTS = {
@@ -317,6 +320,31 @@ def validate(key, value):
     return value
 
 
+def _read_config(path):
+    saved = json.loads(path.read_text())
+    if not isinstance(saved, dict):
+        raise ValueError("configuration must be an object")
+    result = dict(DEFAULTS)
+    for key, value in saved.items():
+        if key in DEFAULTS:
+            result[key] = validate(key, value)
+    if _EXTENDED_LIMIT in saved and result[_NEARBY_LIMIT] == 0:
+        extended = validate(_NEARBY_LIMIT, saved[_EXTENDED_LIMIT])
+        if extended <= LEGACY_NEARBY_MAX_USD:
+            raise ValueError("Invalid extended nearby allowance")
+        result[_NEARBY_LIMIT] = extended
+    return result
+
+
+def _disk_config(candidate):
+    # Older signed applications reject the entire config above $2. Leave
+    # them a valid zero-dollar fallback on rollback. Their next save drops
+    # the extension, so re-upgrading cannot silently restore a larger cap.
+    if candidate[_NEARBY_LIMIT] > LEGACY_NEARBY_MAX_USD:
+        return candidate | {_NEARBY_LIMIT: 0, _EXTENDED_LIMIT: candidate[_NEARBY_LIMIT]}
+    return candidate
+
+
 class ConfigStore:
     def __init__(self, data_dir):
         self.data_dir = Path(data_dir)
@@ -327,12 +355,7 @@ class ConfigStore:
         self._config = dict(DEFAULTS)
         if self.path.exists():
             try:
-                saved = json.loads(self.path.read_text())
-                if not isinstance(saved, dict):
-                    raise ValueError("configuration must be an object")
-                for key, value in saved.items():
-                    if key in DEFAULTS:
-                        self._config[key] = validate(key, value)
+                self._config = _read_config(self.path)
             except (OSError, ValueError, TypeError) as exc:
                 raise ValueError(f"Cannot load {self.path}: {exc}") from None
         else:
@@ -343,11 +366,7 @@ class ConfigStore:
         with self.lock:
             stamp = self.path.stat().st_mtime_ns
             if stamp != self._mtime:
-                saved = json.loads(self.path.read_text())
-                candidate = dict(DEFAULTS)
-                for key, value in saved.items():
-                    if key in DEFAULTS:
-                        candidate[key] = validate(key, value)
+                candidate = _read_config(self.path)
                 self._config, self._mtime = candidate, stamp
             return dict(self._config)
 
@@ -377,7 +396,7 @@ class ConfigStore:
                 raise ValueError("Set an update manifest URL and trusted public key before enabling updates")
             if candidate["nearby_enabled"] and (candidate["home_latitude"] is None or candidate["home_longitude"] is None):
                 raise ValueError("Set your home latitude and longitude before enabling nearby traffic")
-            private_json(self.path, candidate)
+            private_json(self.path, _disk_config(candidate))
             self._config = candidate
             self._mtime = self.path.stat().st_mtime_ns
         return self.public() if remote else self.get()

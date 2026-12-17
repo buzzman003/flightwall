@@ -9,6 +9,7 @@ from email.utils import parsedate_to_datetime
 from hashlib import sha256
 from http.client import HTTPSConnection
 import json
+from math import isfinite
 from pathlib import Path
 import re
 from threading import Lock
@@ -24,13 +25,21 @@ from .shopping import _file_lock
 _UTC = timezone.utc
 _AGE = timedelta(minutes=15)
 _USAGE = "airframes-usage.json"
+_NEARBY_RETRY = "airframes-nearby-retry.json"
 _LOCK = Lock()
 _MAX_BYTES = 1_500_000
 _HOURLY, _DAILY = 500, 5000
-_ROUTES = {"messages": "/v1/messages", "transcripts": "/v1/atc/transcripts"}
+# At 20 s for captions and 60 s for messages, reserve an hour of priority
+# requests in the hourly budget and four hours in the daily budget.
+_RESERVE_HOUR, _RESERVE_DAY = 240, 960
+_ROUTES = {"messages": "/v1/messages", "transcripts": "/v1/atc/transcripts",
+           "nearby": "/v1/flights/live"}
+_INTERVAL = {"messages": 60, "transcripts": 20, "nearby": 90}
 _HEX = re.compile("[A-Fa-f0-9]{6}")
 _FIELDS = ("sourceType", "linkDirection", "fromHex", "toHex", "timestamp",
            "tail", "flightNumber", "label")
+_ROUTE_FIELDS = ("hex", "tail", "flightIcao", "departure", "arrival", "status", "phase", "lastSeenAt")
+_POSITION_FIELDS = ("timestamp", "lat", "lon", "alt", "type")
 
 
 def _get(endpoint, params, key):
@@ -127,8 +136,42 @@ def _usage(directory, stamp):
     return usage
 
 
+def _nearby_retry(directory):
+    # 0.4.106 rejects any unknown key in the shared ledger on rollback.
+    try:
+        deadline = read_private_exchange(directory, _NEARBY_RETRY, 64)
+    except FileNotFoundError:
+        return 0
+    if type(deadline) not in (int, float) or not isfinite(deadline) or deadline < 0:
+        raise ValueError
+    return deadline
+
+
+def _set_retry(directory, usage, endpoint, deadline):
+    if endpoint == "nearby":
+        private_json(directory / _NEARBY_RETRY, deadline)
+    else:
+        usage[endpoint] = int(deadline)
+
+
+def _route_fields(row, fields):
+    """Do not pass nested data or unbounded text to the local matcher."""
+    result = {}
+    for field in fields:
+        value = row.get(field)
+        if value is None:
+            continue
+        if isinstance(value, str):
+            if len(value) > 48 or not value.isascii() or not value.isprintable():
+                return None
+        elif type(value) not in (int, float) or not -10**15 < value < 10**15:
+            return None
+        result[field] = value
+    return result
+
+
 class AirframesClient:
-    """One background worker per consumer. Both share a local request budget."""
+    """One background worker per consumer. All share a local request budget."""
 
     def __init__(self, root):
         self.root = Path(root)
@@ -154,14 +197,19 @@ class AirframesClient:
             self.status = "disabled"
             return []
         try:
-            stamp = int(now.timestamp())
+            observed = now.timestamp()
+            stamp = int(observed)
             path = self.root / _USAGE
             with _file_lock(self.root, ".airframes.lock", _LOCK):
                 usage = _usage(self.root, stamp)
-                if usage["daily"] >= _DAILY or usage["hourly"] >= _HOURLY:
+                nearby = endpoint == "nearby"
+                daily = _DAILY - _RESERVE_DAY if nearby else _DAILY
+                hourly = _HOURLY - _RESERVE_HOUR if nearby else _HOURLY
+                if usage["daily"] >= daily or usage["hourly"] >= hourly:
                     self.status = "quota"
                     return []
-                if stamp < max(usage["blocked"], usage[endpoint]):
+                retry = _nearby_retry(self.root) if nearby else usage[endpoint]
+                if observed < max(usage["blocked"], retry):
                     self.status = "backoff"
                     return []
                 if self._key() != key:
@@ -170,7 +218,7 @@ class AirframesClient:
                 # Reserve the attempt before sending, even if interrupted.
                 usage["daily"] += 1
                 usage["hourly"] += 1
-                usage[endpoint] = stamp + (60 if endpoint == "messages" else 20)
+                _set_retry(self.root, usage, endpoint, observed + _INTERVAL[endpoint])
                 private_json(path, usage)
                 try:
                     status, headers, data = _get(endpoint, params, key)
@@ -181,9 +229,9 @@ class AirframesClient:
                         if status == 401:
                             usage["blocked"] = max(usage["blocked"], stamp + 3600)
                         elif status == 403:
-                            usage[endpoint] = stamp + 3600
+                            _set_retry(self.root, usage, endpoint, stamp + 3600)
                         elif status != 429:
-                            usage[endpoint] = stamp + 120
+                            _set_retry(self.root, usage, endpoint, stamp + 120)
                         private_json(path, usage)
                         return []
                     if usage["blocked"]:
@@ -192,7 +240,7 @@ class AirframesClient:
                     if not isinstance(rows, list) or len(rows) > params["limit"]:
                         raise ValueError
                 except Exception:
-                    usage[endpoint] = stamp + 120
+                    _set_retry(self.root, usage, endpoint, stamp + 120)
                     private_json(path, usage)
                     raise
             if self._key() != key:
@@ -204,6 +252,26 @@ class AirframesClient:
             # Never propagate remote errors, response bodies, headers or credentials.
             self.status = "unavailable"
             return []
+
+    def nearby(self, lat, lon, radius_nm, now):
+        """Transient route candidates only. The caller verifies each local target."""
+        if (type(lat) is not int or not -89 <= lat <= 89
+                or type(lon) is not int or not -180 <= lon <= 180
+                or type(radius_nm) is not int or not 90 <= radius_nm <= 150
+                or not isinstance(now, datetime) or now.utcoffset() is None):
+            self.status = "invalid region"
+            return []
+        params = dict(lat=lat, lon=lon, radiusNm=radius_nm, withPosition="true", limit=500)
+        results = []
+        for row in self._rows("nearby", params, now.astimezone(_UTC)):
+            position = row.get("position")
+            if not isinstance(position, dict):
+                continue
+            candidate = _route_fields(row, _ROUTE_FIELDS)
+            point = _route_fields(position, _POSITION_FIELDS)
+            if candidate and point:
+                results.append(dict(candidate, position=point))
+        return results
 
     def poll(self, callsign, now):
         """ATC captions attributed to this exact ICAO callsign, oldest first."""

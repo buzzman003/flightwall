@@ -19,10 +19,12 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from .card_preferences import card_enabled
+from .airframes import AirframesClient
 from .datalink import Datalink
-from .config import DEFAULTS, FLIGHTAWARE_MAX_MONTHLY_LIMIT_USD, FLIGHTAWARE_MAX_NEARBY_MONTHLY_LIMIT_USD, private_json
+from .config import (DEFAULTS, FLIGHTAWARE_MAX_MONTHLY_LIMIT_USD, FLIGHTAWARE_MAX_NEARBY_MONTHLY_LIMIT_USD,
+                     LEGACY_NEARBY_MAX_USD, private_json)
 from .flight_watches import FlightWatchStore, day_bounds, matches_designator, tracking_available
-from .flight_alerts import (SOURCE as FLIGHT_SOURCE, NEARBY_ROUTE_MAX_AGE, choose_tracking_flight, confirmed_gate_arrival,
+from .flight_alerts import (SOURCE as FLIGHT_SOURCE, AIRFRAMES_SOURCE, NEARBY_ROUTE_MAX_AGE, choose_tracking_flight, confirmed_gate_arrival,
                             flight_identity, fresh_status,
                             fresh_nearby_route, nearby_route_result, nearby_lookup_identity,
                             match_operating_flight, normalize_operating_status, operating_ident,
@@ -277,6 +279,50 @@ def _nearby_aircraft(data, latitude, longitude, radius_miles, now):
                   key=lambda row: (row["distance_miles"], row["hex"]))[:NEARBY_MAX_ROWS]
 
 
+def _airframes_route(aircraft, reports, now):
+    """Bind one observed airborne datalink fix to one fresh ADS-B identity."""
+    lookup = nearby_lookup_identity(aircraft)
+    address = aircraft.get("hex")
+    if not lookup or not isinstance(address, str) or not re.fullmatch("[0-9a-fA-F]{6}", address):
+        return None
+    matches = [report for report in reports if isinstance(report.get("hex"), str)
+               and report["hex"].lower() == address.lower()]
+    if len(matches) != 1:
+        return None
+    report = matches[0]
+    pos = report.get("position")
+    if (report.get("status") != "active" or report.get("phase") != "airborne"
+            or not isinstance(pos, dict) or pos.get("type") != "observed"
+            or not coordinates(pos.get("lat"), pos.get("lon"))
+            or not coordinates(aircraft.get("latitude"), aircraft.get("longitude"))):
+        return None
+    kind, ident = lookup
+    tail = aircraft.get("registration") or None
+    if tail and report.get("tail") and report["tail"] != tail:
+        return None
+    if kind == "designator":
+        if report.get("flightIcao") != ident:
+            return None
+    elif report.get("tail") != ident or report.get("flightIcao") not in (None, "", ident):
+        return None
+    # Receiver positions are sampled at different instants. Permit 3 miles
+    # for rounding, plus at most 720 statute miles/hour between fixes.
+    value = pos.get("timestamp")
+    if not _is_number(value):
+        return None
+    try:
+        fix = datetime.fromtimestamp(value / 1000 if value >= 10**12 else value, timezone.utc)
+        delta = abs((fix - status_stamp(aircraft.get("observed_at"))).total_seconds())
+    except (OSError, ValueError, TypeError, OverflowError):
+        return None
+    if nearby_distance_miles(aircraft["latitude"], aircraft["longitude"], pos["lat"], pos["lon"]) > 3 + delta / 5:
+        return None
+    route = dict(source=AIRFRAMES_SOURCE, origin=report.get("departure"), destination=report.get("arrival"),
+                 aircraft_hex=address, callsign=ident if kind == "designator" else None, registration=tail,
+                 fetched_at=now.isoformat(), airframes_at=fix.isoformat())
+    return fresh_nearby_route(dict(aircraft, route=route), now)
+
+
 def _nearby_retry_seconds(error, now):
     """Honor delta-seconds or HTTP-date Retry-After without logging a URL."""
     if not isinstance(error, urllib.error.HTTPError):
@@ -366,6 +412,9 @@ class FlightFeeds:
         self.datalink = Datalink(self.data_dir)
         self._gate_checkpoints = GateCheckpoints(self.data_dir, "operating")
         self._nearby_route_cache = {}
+        self._airframes_nearby = AirframesClient(self.data_dir)
+        self._airframes_routes = (None, {})
+        self._last_airframes_nearby = -math.inf
         self._last_nearby_route = -math.inf
         self._nearby_route_retry_at = -math.inf
         self._nearby_route_diagnostic_counts = {key: 0 for key in NEARBY_ROUTE_DIAGNOSTIC_CODES}
@@ -409,7 +458,10 @@ class FlightFeeds:
             if (not nearby_limit.is_finite() or not 0 <= nearby_limit <= FLIGHTAWARE_MAX_NEARBY_MONTHLY_LIMIT_USD
                     or isinstance(configured_nearby_limit, bool)):
                 raise ValueError("Invalid nearby metadata budget")
-            nearby_cap = min(int(nearby_limit * 1000), limit_milliusd // 5)
+            # Existing settings retain their 20% share. Only an explicit
+            # extended allowance can use up to half the overall budget.
+            share = 2 if nearby_limit > LEGACY_NEARBY_MAX_USD else 5
+            nearby_cap = min(int(nearby_limit * 1000), limit_milliusd // share)
             daily = config["flightaware_daily_limit"]
             if type(daily) is not int or daily < 0:
                 raise ValueError("Invalid daily app budget")
@@ -651,17 +703,24 @@ class FlightFeeds:
             return []
         now = now or utcnow()
         result = copy.deepcopy([row for row in rows if _nearby_fresh(row, now)])
-        if config.get("nearby_enrichment_enabled") is True and tracking_available(self.data_dir, config):
-            for row in result:
-                entry = self._nearby_route_cache.get(self._nearby_route_identity(row), {})
-                candidate = dict(row, route=entry.get("route"))
-                route = fresh_nearby_route(candidate, now)
-                if route:
-                    row["route"] = route
-                elif entry.get("outcome") and 0 <= (now - entry["checked_utc"]).total_seconds() <= NEARBY_ROUTE_MAX_AGE:
-                    row["route_outcome"] = entry["outcome"]
-                    row["route_checked_at"] = entry["checked_utc"].isoformat()
+        self._attach_routes(result, query, config, now)
         return result
+
+    def _attach_routes(self, rows, query, config, now, *, outer=False):
+        if not rows or config.get("guest_mode") or config.get("nearby_enrichment_enabled") is not True:
+            return
+        regional = self._regional_for_query(query, config)
+        paid = tracking_available(self.data_dir, config)
+        for row in rows:
+            identity = self._nearby_route_identity(row)
+            entry = self._nearby_route_cache.get(identity, {}) if paid else {}
+            route = (fresh_nearby_route(dict(row, route=regional.get(identity)), now)
+                     or fresh_nearby_route(dict(row, route=entry.get("route")), now))
+            if route:
+                row["route"] = route
+            elif not outer and entry.get("outcome") and 0 <= (now - entry["checked_utc"]).total_seconds() <= NEARBY_ROUTE_MAX_AGE:
+                row["route_outcome"] = entry["outcome"]
+                row["route_checked_at"] = entry["checked_utc"].isoformat()
 
     def nearby_outer_for_config(self, config, now=None):
         """Fresh surrounding context is never evidence of an empty/stale ring."""
@@ -678,12 +737,7 @@ class FlightFeeds:
             return []
         result = copy.deepcopy([row for row in rows if _nearby_fresh(row, now)
                                 and radius < row["distance_miles"] <= NEARBY_OUTER_RADIUS_MILES + 1e-7])
-        if config.get("nearby_enrichment_enabled") is True and tracking_available(self.data_dir, config):
-            for row in result:
-                entry = self._nearby_route_cache.get(self._nearby_route_identity(row), {})
-                route = fresh_nearby_route(dict(row, route=entry.get("route")), now)
-                if route:
-                    row["route"] = route
+        self._attach_routes(result, query, config, now, outer=True)
         return result[:NEARBY_OUTER_MAX_ROWS]
 
     def nearby_status_for_config(self, config, now):
@@ -871,12 +925,63 @@ class FlightFeeds:
         with self._nearby_diagnostics_lock:
             return dict(self._nearby_route_diagnostic_counts)
 
+    def _regional_for_query(self, query, config):
+        saved_query, routes = self._airframes_routes
+        if (routes and query == saved_query and not config.get("guest_mode")
+                and self._airframes_nearby.enabled):
+            return routes
+        return {}
+
+    def _poll_regional_routes(self, config, now, tick):
+        """One coarse Airframes request covers either visible group, never the home pin."""
+        if (tick - self._last_airframes_nearby < 90
+                or self.nearby_status_for_config(config, now) != "ready"):
+            return
+        query, inner = self._nearby_completed
+        outer_query, outer = self._nearby_outer_completed
+        if query is None or query != self._nearby_receipt[0] or (not inner and outer_query != query):
+            return
+        targets = [row for row in (inner or outer) if _nearby_fresh(row, now)
+                   and nearby_lookup_identity(row) and re.fullmatch("[0-9a-fA-F]{6}", row.get("hex") or "")]
+        if (not targets or not self._airframes_nearby.enabled or
+                self._nearby_view_active is not None and self._nearby_view_active() is not True):
+            return
+        self._last_airframes_nearby = tick
+        lat, lon, _ = query
+        reports = self._airframes_nearby.nearby(max(-89, min(89, round(lat))), round(lon), 110, now)
+        checked = utcnow()
+        if (self._airframes_nearby.status != "ready" or self.paid_paused(config, checked)
+                or self._nearby_view_active is not None and self._nearby_view_active() is not True):
+            return checked
+        routes = {}
+        for row in targets:
+            route = _airframes_route(row, reports, checked)
+            if route:
+                routes[self._nearby_route_identity(row)] = route
+        self._airframes_routes = (query, routes)
+        return checked
+
     def _poll_nearby_routes(self, config, now, *, visible=False):
-        """Last priority: one closest-aircraft metadata lookup per five minutes."""
+        """Use regional coverage first, then at most one metered inner lookup per five minutes."""
         if (visible is not True or config.get("nearby_enrichment_enabled") is not True
-                or not tracking_available(self.data_dir, config) or self.paid_paused(config, now)):
+                or config.get("demo") is not False or config.get("nearby_enabled") is not True or config.get("guest_mode")
+                or self.paid_paused(config, now)):
             return
         tick = time.monotonic()
+        checked = self._poll_regional_routes(config, now, tick)
+        if checked is not None:
+            now = checked
+            if self.paid_paused(config, now):
+                return
+        if not tracking_available(self.data_dir, config):
+            return
+        regional = self._regional_for_query(self._nearby_completed[0], config)
+        if regional:
+            # A previous regional fetch can have completed after this pass's
+            # snapshot. A backwards clock must not turn a match into a purchase.
+            now = utcnow()
+            if any(status_stamp(route["fetched_at"]) > now for route in regional.values()):
+                return
         # Bound in-memory cache only; no aircraft/history/provider JSON files.
         self._nearby_route_cache = {key: value for key, value in self._nearby_route_cache.items()
                                    if 0 <= tick - value["checked_at"] <= 1800}
@@ -890,6 +995,8 @@ class FlightFeeds:
                 continue
             ident_type, ident = lookup
             identity = self._nearby_route_identity(row)
+            if fresh_nearby_route(dict(row, route=regional.get(identity)), now):
+                continue
             entry = self._nearby_route_cache.get(identity)
             if entry and tick - entry["checked_at"] < (600 if entry.get("route") else 1800):
                 continue

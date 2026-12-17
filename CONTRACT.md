@@ -1,3 +1,27 @@
+## 0.4.107 Regional airport pairs and message priority
+
+The private Airframes key plus nearby enrichment opt-in enables a single
+region request at most every 90 seconds during eligible viewing. Send a
+whole-degree region only. Exclude the private pin and target identifiers.
+Reserve shared quota for operating flights. Keep positions on ADSB.lol.
+Match exact hex plus a callsign or verified registration, require active
+airborne status and a compatible observed position, and suppress incomplete
+or ambiguous pairs. Expire positions at 120 seconds and regional evidence at
+300 seconds. Keep only matched metadata in RAM. Never infer a filed plan.
+
+Use the existing metered fallback only on unresolved inner candidates.
+The outer group must never trigger a FlightAware purchase. Show the sources
+of visible pairs, including Airframes.io and its community of feeders at
+https://airframes.io. For the same operating leg prefer Airframes when
+protocol, allowed label and UTC second agree. Preserve other ADSB.lol
+reports independently. No recording or streaming changes.
+
+An explicit local nearby budget above $2 and up to $5 may use at most
+half the total monthly FlightAware budget. Settings up to $2 keep their
+20% share. Never increase the total, reset usage, change the daily cap or
+consume the final operating reserve. Store larger values as a private
+extension with a zero legacy allowance so older releases can still start.
+
 ## 0.4.106 Yesterday’s dinner and radio captions
 
 Only paired family browsers can answer for the previous board-local date.

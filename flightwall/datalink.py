@@ -327,33 +327,30 @@ class Datalink:
                 return None
             start = min(window.clocks.values())
 
-            def recent(items):
-                return {item for item in items if 0 <= (now - item[0]).total_seconds() < WINDOW
-                        and item[0].timestamp() >= start}
+            def recent(items, preferred):
+                # Receiver precision varies. Count each protocol and label once
+                # per UTC second, without retaining message IDs or content.
+                reports = {}
+                for at, protocol, label in items:
+                    if 0 <= (now - at).total_seconds() < WINDOW and at.timestamp() >= start:
+                        token = (at.replace(microsecond=0), protocol, label)
+                        report = (at, preferred, protocol, label)
+                        reports[token] = max(report, reports.get(token, report))
+                return reports
 
-            primary, secondary = recent(self._seen), recent(self._airframes_seen)
-            # Receiver timestamp precision varies. Do not double-count a report
-            # from both networks with the same protocol, topic and UTC second.
-            def signature(item):
-                return (item[0].replace(microsecond=0), *item[1:])
-
-            reported = {signature(item) for item in primary}
-            fresh = list(primary)
-            for item in sorted(secondary, reverse=True):
-                token = signature(item)
-                if token not in reported:
-                    fresh.append(item)
-                    reported.add(token)
+            airframes = recent(self._airframes_seen, preferred=True)
+            stream = recent(self._seen, preferred=False)
+            # Airframes owns matches even if the stream arrived later. Unique
+            # stream reports still appear immediately between Airframes polls.
+            fresh = sorted((stream | airframes).values())[-999:]
             if not fresh:
                 return None
-            if len(fresh) > 999:
-                fresh = sorted(fresh)[-999:]
-            latest, protocol, label = max(fresh)
-            source = _SOURCES[2] if primary and secondary else _SOURCES[1] if secondary else _SOURCES[0]
+            latest, _, protocol, label = fresh[-1]
+            source = _SOURCES[2] if airframes and stream else _SOURCES[1] if airframes else _SOURCES[0]
             return {"source": source, "flight_id": window.key.flight_id,
                     "provider_flight_id": window.key.provider_id, "protocol": protocol, "label": label,
                     "count": len(fresh), "observed_at": latest.isoformat(),
-                    "oldest_at": min(fresh)[0].isoformat()}
+                    "oldest_at": fresh[0][0].isoformat()}
 
 
 def for_scene(state, config, phase, now):

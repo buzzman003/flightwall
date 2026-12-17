@@ -14,6 +14,8 @@ UTC = timezone.utc
 SOURCE = "FlightAware AeroAPI"
 MAX_STATUS_AGE = 300
 NEARBY_ROUTE_MAX_AGE = 600
+AIRFRAMES_SOURCE = "Airframes.io"
+AIRFRAMES_ROUTE_MAX_AGE = 300
 TIME_FIELDS = tuple(kind + "_" + event for event in ("out", "off", "on", "in") for kind in ("scheduled", "estimated", "actual"))
 _RFC3339 = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})")
 _NEARBY_AIRPORT = re.compile(r"(?=[A-Z0-9]*[A-Z])[A-Z0-9]{3,4}")
@@ -462,19 +464,34 @@ def fresh_nearby_route(aircraft, now):
         return None
     if route.get("aircraft_hex") != aircraft.get("hex") or route.get("registration") != (aircraft.get("registration") or None):
         return None
+    if (not all(isinstance(route.get(key), str) and _NEARBY_AIRPORT.fullmatch(route[key])
+                for key in ("origin", "destination")) or route["origin"] == route["destination"]):
+        return None
     try:
-        observed, fetched, takeoff = (stamp(value) for value in (aircraft.get("observed_at"), route.get("fetched_at"), route.get("actual_off")))
-        if (not 0 <= (now - observed).total_seconds() <= 120
-                or not 0 <= (now - fetched).total_seconds() <= NEARBY_ROUTE_MAX_AGE
+        observed = stamp(aircraft.get("observed_at"))
+        fetched = stamp(route.get("fetched_at"))
+        if not 0 <= (now - observed).total_seconds() <= 120:
+            return None
+        if route.get("source") == AIRFRAMES_SOURCE:
+            # This feed reports a position time, not a verified takeoff time.
+            fix = stamp(route.get("airframes_at"))
+            if (not now - timedelta(seconds=AIRFRAMES_ROUTE_MAX_AGE) <= fix <= fetched <= now
+                    or aircraft.get("source") != "ADSB.lol" or aircraft["hex"].startswith("~")
+                    or aircraft["hex"].lower() in {"000000", "ffffff"}
+                    or {route["origin"], route["destination"]} & {"ZZZZ", "XXXX", "UNK", "NONE"}
+                    or ident_type == "registration" and aircraft.get("callsign") not in (None, "", ident)):
+                return None
+            return {key: route.get(key) for key in ("origin", "destination", "source", "fetched_at",
+                                                     "callsign", "registration", "aircraft_hex", "airframes_at")}
+        takeoff = stamp(route.get("actual_off"))
+        if (not 0 <= (now - fetched).total_seconds() <= NEARBY_ROUTE_MAX_AGE
                 or not observed - timedelta(hours=24) <= takeoff <= observed):
             return None
     except (ValueError, TypeError, OverflowError):
         return None
     if (route.get("source") != SOURCE
             or not isinstance(route.get("provider_flight_id"), str)
-            or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}", route["provider_flight_id"])
-            or not all(isinstance(route.get(key), str) and _NEARBY_AIRPORT.fullmatch(route[key]) for key in ("origin", "destination"))
-            or route["origin"] == route["destination"]):
+            or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}", route["provider_flight_id"])):
         return None
     fields = {"origin", "destination", "source", "fetched_at", "provider_flight_id", "callsign", "registration", "aircraft_hex", "actual_off"}
     return {key: copy.deepcopy(route[key]) for key in fields if key in route}

@@ -91,9 +91,55 @@ def test_cross_provider_duplicates_and_source_fallback(tracker, monkeypatch):
     row = tracker.snapshot(*args, NOW)
     assert row["source"] == "ADSB.lol + Airframes.io" and row["count"] == 2
     assert row["observed_at"] == NOW.isoformat()
+    assert row["oldest_at"] == earlier.isoformat()
     tracker._airframes.enabled = False
     tracker.poll(*args, NOW, lambda: "test", Mock(), Mock())
-    assert tracker.snapshot(*args, NOW)["source"] == "ADSB.lol"
+    row = tracker.snapshot(*args, NOW)
+    assert row["source"] == "ADSB.lol" and row["count"] == 1
+    assert row["observed_at"] == (earlier + timedelta(milliseconds=234)).isoformat()
+
+
+def test_prefer_airframes_on_ties_but_allow_newer_stream_activity(tracker, monkeypatch):
+    args = _target(_state())
+    earlier = NOW - timedelta(seconds=2)
+    tracker._airframes.messages.return_value = [message(earlier), message(NOW, label="5U")]
+
+    def stream(key, stop, receive, **kwargs):
+        receive(_frame(earlier + timedelta(milliseconds=480)))
+        receive(_frame(earlier + timedelta(milliseconds=930)))
+        receive(_frame(NOW, label="Q2"))
+        receive(_frame(NOW, protocol="vdl2"))
+
+    monkeypatch.setattr("flightwall.datalink_transport.run_stream", stream)
+    tracker.poll(*args, NOW, lambda: "test", Mock(return_value=0), Mock())
+    tracker._airframes_worker.join(2)
+    tracker._worker.join(2)
+    row = tracker.snapshot(*args, NOW)
+    assert row["count"] == 4 and row["oldest_at"] == earlier.isoformat()
+    assert (row["protocol"], row["label"]) == ("ACARS", "5U")
+    later = NOW + timedelta(seconds=1)
+    monkeypatch.setattr(link, "_utcnow", lambda: later)
+    assert tracker._receive(tracker._lease, _frame(later, label="H1"))
+    row = tracker.snapshot(*args, later)
+    assert row["count"] == 5 and row["label"] == "H1"
+    assert row["observed_at"] == later.isoformat()
+    tracker._airframes.messages.assert_called_once()
+
+
+@pytest.mark.parametrize("failure", [[], [message(flightNumber="DL321")], TimeoutError()])
+def test_empty_unmatched_or_unavailable_airframes_leaves_stream_live(tracker, monkeypatch, failure):
+    args = _target(_state())
+    tracker._airframes.messages.side_effect = [failure]
+
+    def stream(key, stop, receive, **kwargs):
+        receive(_frame(NOW, label="Q2"))
+
+    monkeypatch.setattr("flightwall.datalink_transport.run_stream", stream)
+    tracker.poll(*args, NOW, lambda: "test", Mock(return_value=0), Mock())
+    tracker._airframes_worker.join(2)
+    tracker._worker.join(2)
+    row = tracker.snapshot(*args, NOW)
+    assert row["source"] == "ADSB.lol" and row["count"] == 1 and row["label"] == "Q2"
 
 
 def test_private_lease_and_opt_in_rechecked_after_async_result(tracker):
