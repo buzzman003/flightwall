@@ -1,10 +1,12 @@
-0.4.98 LIVE FLIGHT VIEW, TERMINALS AND COMPANION
+0.4.99 LIVE FLIGHT VIEW, TERMINALS AND COMPANION
 
 Synthetic Space tests check movement through a full shot cycle, new fixes,
 touchdown, and loss of backend. Exercise newest-message replacement and
 partial expiry without calling a live flight feed. Compare all supported
 terminal roof meshes and the gate sets. Look at the two Atlanta canopies,
-Seattle walkway and LAX arches. Supports, glazing and proportions are art.
+Seattle walkway and LAX arches. Confirm the LAX dome and both Atlanta
+canopies replace their duplicate skyline volumes. Supports, glazing
+and proportions are art.
 No real flight, ground clearance or exact gate sightline is validated here.
 
 Verify the paired owner sees wake controls at the bottom only when

@@ -149,6 +149,25 @@ def concourse(data, code, points, roof, staged):
     return True
 
 
+# Some mapped *roof* outlines also appear among city buildings. Substituting
+# a full-height slab there would completely bury a custom structure. Match
+# only that artwork's envelope, not its position in the building file.
+_REPLACED = {
+    "LAX": ((457, 560, -234, -131),),
+    "ATL": ((-1652, -1389, -394, -337), (-1652, -1389, -573, -518)),
+}
+
+
+def city_blocks(code, rows):
+    if code not in _REPLACED:
+        return rows
+    def replaced(points):
+        x,z = zip(*points)
+        bounds = min(x), max(x), min(z), max(z)
+        return any(all(abs(a-b) <= 2 for a,b in zip(bounds, site)) for site in _REPLACED[code])
+    return [r for r in rows if not replaced(r[1])]
+
+
 # Special structures use the same interleaved buffer and draw call.
 # Material IDs 3, 4, 5, 6 mean steel, translucent canopy, glass and trim.
 def _face(data, mat, a,b,c,d):
@@ -173,18 +192,18 @@ def _beam(data, a,b, half, mat=3):
 
 def accents(data, code):
     if code == "ATL":
-        for sign, curb in ((-1,-534),(1,-378)):
+        for sign, curb in ((-1,-518),(1,-394)):
             def point(x,i):
                 t = i*pi/12
-                return x, 10+12*sin(t), curb+sign*30*(1-cos(t))
+                return x, 10+12*sin(t), curb+sign*28*(1-cos(t))
             for j in range(13):
-                x = -1664+j*22
+                x = -1652+j*22
                 for i in range(12):
                     a,b = point(x,i),point(x,i+1)
                     if j < 12:
                         _face(data,4,a,b,point(x+22,i+1),point(x+22,i))
                     _beam(data,a,b,.45)
-                _beam(data,point(x,12),(x,0,curb+sign*60),.5)
+                _beam(data,point(x,12),(x,0,curb+sign*56),.5)
     elif code == "SEA":
         # Sloping approaches to the high, enclosed span from S.
         def bridge(s,y,w):
@@ -203,13 +222,13 @@ def accents(data, code):
                     _beam(data,bridge(s+side*16,9,w), (674+s,0,1001-s*.09+w),1.55)
     elif code == "LAX":
         def rim(i,r,y):
-            return 501+r*cos(i*pi/20), y, -173+r*sin(i*pi/20)
+            return 508+r*cos(i*pi/20), y, -182+r*sin(i*pi/20)
         for i in range(40):
             for r,y,r2,h,mat in ((5,0,5,16,3),(5,16,19,21,3),(19,21,18,25,5),
                                   (18,25,20,26,6),(20,26,0,29,3)):
                 _face(data,mat,rim(i,r,y),rim(i+1,r,y),rim(i+1,r2,h),rim(i,r2,h))
             if i < 20:
-                for axis in (5,15):
+                for axis in (-1,9):
                     def arch(j):
                         f = j/10-1
                         return rim(axis,51*f,41*(1-f*f))

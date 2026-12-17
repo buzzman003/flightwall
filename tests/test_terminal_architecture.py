@@ -4,8 +4,8 @@ from math import isfinite
 import pytest
 
 from flightwall.flight_surface import airfield
-from flightwall.flight_terminal import _backdrop, _mesh
-from flightwall.terminal_architecture import DESIGNS, accents
+from flightwall.flight_terminal import _backdrop, _mesh, _skyline
+from flightwall.terminal_architecture import DESIGNS, accents, city_blocks
 
 
 def test_all_supported_fields_have_distinct_gate_views():
@@ -17,6 +17,15 @@ def test_all_supported_fields_have_distinct_gate_views():
         assert set(geometry[8::9]) <= {0, 1, 3}
         views.add(geometry.tobytes())
     assert len(views) == len(DESIGNS) == 13
+
+
+def test_special_roofs_replace_only_their_own_city_blocks():
+    for code, expected in (("LAX",1), ("ATL",2), ("NAS",0)):
+        rows = _skyline(code, tuple(airfield(code)["origin"]))
+        filtered = city_blocks(code, rows)
+        assert len(filtered) == len(rows)-expected
+        assert list(reversed(filtered)) == city_blocks(code, rows[::-1])
+        assert city_blocks("GRR", rows) == rows
 
 
 @pytest.mark.parametrize("code", sorted(DESIGNS))

@@ -14,7 +14,7 @@ import re
 from .aircraft_mesh import FORWARD_PLUG, _panel, _rod
 from .flight_surface import GATE_PHASES, TAXI_PHASES, airfield, unpositioned
 from .operating_map import ASSETS
-from .terminal_architecture import DESIGNS, accents, concourse
+from .terminal_architecture import DESIGNS, accents, city_blocks, concourse
 
 
 def _backdrop(gate, style=None):
@@ -321,8 +321,9 @@ class Terminals:
 
     def _load(self, gl, code, field, style):
         from .flight_scene import _program
-        mesh = _mesh(dict(field["ways"], city=_skyline(code, tuple(field.get("origin", ())))),
-                     style, staged=code in ("apron", "taxi"))
+        city = _skyline(code, tuple(field.get("origin", ())))
+        mesh = _mesh(dict(field["ways"], city=city_blocks(code, city)), style,
+                     staged=code in ("apron", "taxi"))
         if mesh:
             if self.program is None:
                 self.program = _program(gl, _VS, _FS)

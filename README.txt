@@ -1,4 +1,4 @@
-FLIGHT WALL 0.4.98 — FLIGHT VIEW AND COMPANION
+FLIGHT WALL 0.4.99 — FLIGHT VIEW AND COMPANION
 
 Press Space on Buzz in 3D to hold that card. With motion enabled the camera
 continues around the aircraft. Flight Wall still updates the fix, landmark
