@@ -130,6 +130,81 @@ def test_unkeyed_allowance_persists_cadence_across_restart_and_pin_change(tmp_pa
     assert NEARBY_POLL_SECONDS == 210
 
 
+def test_keyed_nearby_refreshes_at_90_seconds_without_consuming_fast_slots(tmp_path):
+    feed = FlightFeeds(tmp_path)
+    key = tmp_path / "adsblol.key"
+    key.write_text("fixture-private-adhoc")
+    for tick in (0, 89, 90, 121, 179, 180):
+        now = NOW + timedelta(seconds=tick)
+        net = poll(feed, snapshot([aircraft()], now), now, tick)
+        assert net.call_count == int(tick % 90 == 0)
+        if net.called:
+            assert net.call_args.args[1] == {"x-api-key": "fixture-private-adhoc"}
+        assert feed.nearby_status_for_config(CONFIG, now) == "ready"
+    assert not feed._nearby_fast_usage_path.exists()
+    # A restart or pin change cannot bypass the ledger. Removing the key
+    # restores the full unkeyed delay measured from the previous request.
+    feed = FlightFeeds(tmp_path)
+    for tick, expected in ((269, 0), (270, 1), (360, 0), (479, 0), (480, 1)):
+        if tick == 360:
+            key.unlink()
+        now = NOW + timedelta(seconds=tick)
+        net = poll(feed, snapshot([], now), now, tick, CONFIG | {"home_latitude": 1})
+        assert net.call_count == expected
+    assert feed.adsb_usage(now) == {"key_present": False, "limit": 480,
+                                    "requests_last_24h": 5, "retry_until": None}
+
+
+def test_key_added_between_polls_and_exhausted_burst_returns_to_90_seconds(tmp_path):
+    feed = FlightFeeds(tmp_path)
+    assert poll(feed, snapshot()).call_count == 1
+    (tmp_path / "adsblol.key").write_text("fixture-private-adhoc")
+    now = NOW + timedelta(seconds=90)
+    assert poll(feed, snapshot([], now), now, 90).call_count == 1
+    for n in range(1, NEARBY_FAST_REQUEST_LIMIT + 1):
+        last = now + timedelta(seconds=n*5)
+        assert feed._reserve_nearby_request(last, keyed=True, fast=True) == 0
+    assert feed._reserve_nearby_request(last + timedelta(seconds=5), keyed=True, fast=True) == 85
+    assert feed._reserve_nearby_request(last + timedelta(seconds=90), keyed=True, fast=True) == 0
+    assert len(json.loads(feed._nearby_fast_usage_path.read_text())) == 60
+
+
+def test_keyed_ordinary_and_fast_nearby_share_priority_and_rolling_limits(tmp_path):
+    feed = FlightFeeds(tmp_path)
+
+    def seed(n):
+        private_json(feed._nearby_usage_path, {
+            "schema_version": 1, "retry_until": None,
+            "requested_at": [(NOW - timedelta(seconds=90*i)).isoformat() for i in range(n, 0, -1)]})
+
+    seed(760)
+    for fast in (False, True):
+        assert feed._reserve_nearby_request(NOW, keyed=True, priority=True, fast=fast) == 18000
+    assert feed._reserve_nearby_request(NOW, keyed=True, tracking=True) == 0
+    seed(959)
+    assert feed._reserve_nearby_request(NOW, keyed=True) == 0
+    for fast in (False, True):
+        assert feed._reserve_nearby_request(NOW + timedelta(seconds=5), keyed=True, fast=fast) == 85
+    assert feed._reserve_nearby_request(NOW + timedelta(seconds=90), keyed=True) == 0
+
+
+def test_sleep_only_suppresses_nearby_during_fresh_native_reports(tmp_path):
+    from flightwall.quick_share import BOARD_TIMEOUT
+    feed = FlightFeeds(tmp_path)
+    (tmp_path / "adsblol.key").write_text("fixture-private-adhoc")
+    with patch("flightwall.feeds.time.monotonic", return_value=0):
+        feed.observe_board("sleeping")
+    assert poll(feed, snapshot(), nearby_visible=True, nearby_fast=True).call_count == 0
+    assert not feed._nearby_usage_path.exists()
+    feed.observe_board("awake")
+    assert poll(feed, snapshot()).call_count == 1
+    with patch("flightwall.feeds.time.monotonic", return_value=90):
+        feed.observe_board("sleeping")
+    for tick, expected in ((90, 0), (90+BOARD_TIMEOUT-1, 0), (90+BOARD_TIMEOUT, 1)):
+        now = NOW + timedelta(seconds=tick)
+        assert poll(feed, snapshot([], now), now, tick).call_count == expected
+
+
 def test_fast_poll_requires_visible_pause_and_does_not_carry_over_on_exit(tmp_path):
     feed = FlightFeeds(tmp_path)
 

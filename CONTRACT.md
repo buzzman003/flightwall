@@ -1,3 +1,19 @@
+## 0.4.103 Illustrated turnaround and Nearby cadence
+
+An eligible matched predeparture scene may rotate from 60 minutes before
+estimated OUT (scheduled OUT fallback). Only the final five minutes may
+hold the board. Keep existing taxi lookup windows, replay priority, arrival
+expiry and actual OOOI requirements. Show the tug moving the aircraft only
+after actual OUT, for at most 35 seconds from receipt within the first 125
+seconds, yielding to observed positions. The gate scene is an illustration,
+with no inferred airport position, loading status or passenger counts.
+
+Use only the current, continuous, matched ADSB.lol surface trace for a
+possible Atlanta listening channel. No gate, replay, ambiguous crossing
+or stale hint. It is never a clearance, handoff or operational assignment.
+The manual companion action opens a fixed external airport directory only
+on a tap, without a referrer, flight identifiers, keys or audio ingestion.
+
 ## 0.4.102 Icon tray
 
 Derive each icon's topic from the final eligible slots in display order.
@@ -653,8 +669,10 @@ logical board layer. Rotate the featured selection weekly using the local
 saved photo bank.
 
 Use the focused, paused or held TV card for five-second free polling. Bound
-fast polling to 60 attempts per rolling day and all free polls to 480.
-Ordinary polling uses 210 seconds. Keep prior daily reservations, provider
+fast polling to 60 attempts per rolling day and shared requests to 480
+unkeyed or 960 keyed. Ordinary polling uses 210 seconds unkeyed and 90
+seconds keyed. Suppress Nearby on a fresh sleeping display report.
+Keep prior daily reservations, provider
 backoff, actual observation timestamps and the separate paid lookup rules.
 
 Composite bundled, credited aircraft type photos above the LED layer in both

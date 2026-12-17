@@ -1117,6 +1117,7 @@ class Runtime:
     def start(self):
         self.remote = RemoteServer(self.data_dir, self.config.get, {
             "display_activity": self.note_display_activity,
+            "observe_board": self.feeds.observe_board,
             "agenda_displayed": self.note_agenda_display,
             "get_status": self.status, "update_settings": self.update_settings,
             "refresh_calendar": self.refresh_calendar, "check_updates": self.check_updates,

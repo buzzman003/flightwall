@@ -98,9 +98,11 @@ def test_ground_scene_gl_transition_restores_program_and_never_reuses_field_as_p
         assert any(footer)
         background = gl.glReadPixels(0,28,512,260,gl.GL_RGB,gl.GL_UNSIGNED_BYTE)
         renderer = FlightSceneRenderer()
-        for phase, fix, site in (("gate_out",False,"apron"), ("taxi_out",True,"ATL"),
-                                 ("taxi_in",False,"taxi"), ("gate_in",False,"apron")):
-            renderer.draw(gl, _scene(phase,fix), (0,28,512,260), 6., .7)
+        for phase, fix, site, elapsed in (("gate_out",False,"apron",6.),
+                                 ("gate_out",False,"apron",8.5), ("gate_out",False,"apron",12.),
+                                 ("gate_out",False,"apron",20.), ("taxi_out",True,"ATL",6.),
+                                 ("taxi_in",False,"taxi",6.), ("gate_in",False,"apron",6.)):
+            renderer.draw(gl, _scene(phase,fix), (0,28,512,260), elapsed, .7)
             assert renderer.terminals.site == site
             assert gl.glGetError() == gl.GL_NO_ERROR
             assert int(gl.glGetIntegerv(gl.GL_CURRENT_PROGRAM)) == 0

@@ -66,7 +66,7 @@ uniform sampler2D relief, grain, surface, ridges;
 uniform vec3 ridgeBand;
 uniform vec4 bounds;
 uniform vec2 along;
-uniform float parked, paving;
+uniform float parked, paving, bridgeAngle;
 uniform vec2 tug;
 uniform float altitude, second, brightness, rain, snow, storm, fog, airfield, rollout;
 uniform vec4 deck0, deck1, deck2;
@@ -169,7 +169,7 @@ vec3 apron(vec2 q, vec3 light, float dist, float night) {
     vec3 result = base*(light+night*vec3(.17,.203,.23));
     if (parked>.5) {
         float under = max(abs(q.x-tug.x)-1.,abs(q.y+tug.y+3.9)-5.);
-        float bridge = max(abs(q.x+7.)-1.8,16.-q.y);
+        float bridge = max(abs(q.x+7.+(42.-q.y)*tan(bridgeAngle))-1.8,16.-q.y);
         result *= .46+.54*smoothstep(0.,1.8,min(under,bridge));
     } else {
         vec2 lamp=vec2(x-16.,mod(p.y+15.,30.)-15.);
@@ -399,16 +399,30 @@ varying vec3 normal, albedo, toEye;
 varying float localZ;
 uniform vec3 eye, rightV, upV, lookV, planeX, planeY, planeZ;
 uniform vec3 localOffset;
+uniform float bridgeAngle, cabin, spin;
 uniform vec2 fov;
 void main(){
     mat3 orient=mat3(planeX,planeY,planeZ);
-    vec3 p=orient*(gl_Vertex.xyz+localOffset)-eye;
+    vec3 pos=gl_Vertex.xyz, n=gl_Normal;
+    if (spin!=0.) {
+        float c=cos(spin), s=sin(spin);
+        mat2 turn=mat2(c,s,-s,c);
+        pos.xy=turn*pos.xy;
+        n.xy=turn*n.xy;
+    }
+    if (bridgeAngle>0.) {
+        float c=cos(bridgeAngle), s=sin(bridgeAngle);
+        mat2 pivot=mat2(c,s,-s,c);
+        pos.xz=pivot*(pos.xz+vec2(7.,42.))-vec2(7.,42.);
+        n.xz=pivot*n.xz;
+    }
+    vec3 p=orient*(pos+localOffset)-eye;
     localZ=gl_Vertex.z;
-    normal=orient*gl_Normal;
+    normal=orient*n;
     toEye=-p;
     albedo=gl_Color.rgb;
     float z=dot(p,lookV);
-    gl_Position=vec4(dot(p,rightV)/fov.x,dot(p,upV)/fov.y,1.002*z-.801,z);
+    gl_Position=vec4(dot(p,rightV)/fov.x,dot(p,upV)/fov.y,1.002*z-(cabin>.5?.10:.801),z);
 }
 """
 
@@ -417,7 +431,7 @@ PLANE_FS = """
 varying vec3 normal, albedo, toEye;
 varying float localZ;
 uniform vec3 sun;
-uniform float brightness, emission;
+uniform float brightness, emission, cabin;
 void main(){
     vec3 N=normalize(normal), V=normalize(toEye);
     vec3 R=reflect(-V,N);
@@ -435,6 +449,9 @@ void main(){
     color+=vec3(.14,.21,.31)*smoothstep(-.1,.5,R.y)*.21;
     if (day<.5 && abs(albedo.r-.047)<.005 && abs(albedo.g-.109)<.005)
         color+=vec3(.95,.64,.27)*smoothstep(-16.,-11.,localZ)*.60;
+    if (cabin>.5) {
+        color=albedo*(.73+.27*max(dot(N,normalize(vec3(.42,.77,-.45))),0.));
+    }
     color+=albedo*emission;
     gl_FragColor=vec4(max(vec3(0.),color*brightness),1.);
 }

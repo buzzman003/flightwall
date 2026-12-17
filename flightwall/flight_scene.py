@@ -12,6 +12,7 @@ from random import Random
 
 from PIL import Image
 
+from . import gate_show
 from .aircraft_mesh import FORWARD_PLUG, aircraft_parts
 from .flight_sky import QUAD, SKY, PLANE_VS, PLANE_FS, sky_uniforms
 from .flight_hud import _place, hud
@@ -382,6 +383,8 @@ class FlightSceneRenderer:
         self.variant = None
         self.bounds = (0., 0., 0., 0.)
         self.parts, self.locations = {}, {}
+        self.props = set()
+        self.tow = gate_show.TowCue()
 
     def _setup(self, gl):
         if gl.glGetIntegerv(gl.GL_DEPTH_BITS) < 16:
@@ -395,17 +398,24 @@ class FlightSceneRenderer:
         self.model = int(gl.glGenBuffers(1))
         self.ready = True
 
-    def _aircraft(self, gl, variant):
+    def _aircraft(self, gl, variant, at_gate=False):
         # Reuse one buffer across changes of operating equipment.
         from .flight_terminal import ramp_parts
-        if variant == self.variant:
+        if variant == self.variant and (not at_gate or self.props):
             return
+        meshes = aircraft_parts(variant) | ramp_parts(variant)
+        props = {}
+        if at_gate:
+            from . import gate_ramp, gate_cabin, gate_friends
+            props = gate_ramp.parts(variant) | gate_cabin.parts(variant) | gate_friends.parts(variant)
         gl.glBindBuffer(gl.GL_ARRAY_BUFFER, self.model)
         data = array("f")
-        for name, vertices in (aircraft_parts(variant) | ramp_parts(variant)).items():
-            self.parts[name] = (len(data)//9, len(vertices))
+        parts = {}
+        for name, vertices in (meshes | props).items():
+            parts[name] = (len(data)//9, len(vertices))
             data.extend(value for vertex in vertices for value in vertex)
         gl.glBufferData(gl.GL_ARRAY_BUFFER, len(data)*4, data.tobytes(), gl.GL_STATIC_DRAW)
+        self.parts, self.props = parts, set(props)
         self.variant = variant
 
     def _uniform(self, gl, program, name, *values):
@@ -440,7 +450,10 @@ class FlightSceneRenderer:
         # With only a landing event, the airport centre is a lighting
         # reference. Do not put a model on that point in the mapped field.
         overview = unpositioned(scene)
-        parked = scene["phase"] in GATE_PHASES
+        gate = gate_show.plan(scene, elapsed, self.tow)
+        cabin = bool(gate and gate.shot in gate_show.CABIN)
+        parked = bool(gate) or scene["phase"] in GATE_PHASES
+        bridge = gate.bridge*.24 if gate else 0.
         # A 20 s loop brings the tug past the wing, resetting out of frame.
         tug = (25. if scene["phase"] == "gate_out" else -25., 37.-4.*(elapsed % 20.))
         site = None if overview else nearest_field(scene)
@@ -464,6 +477,14 @@ class FlightSceneRenderer:
         gl.glBindTexture(gl.GL_TEXTURE_2D, self.ridges)
         gl.glActiveTexture(gl.GL_TEXTURE0)
         camera, inside, gear, fade = _camera(scene, size, elapsed)
+        if gate:
+            eye, aim, width = gate_show.lens(gate)
+            look = _unit(tuple(b-a for a,b in zip(eye,aim)))
+            right = _unit(_cross(look,(0.,1.,0.)))
+            camera.update(eye=eye, lookV=look, rightV=right, upV=_cross(right,look),
+                          planeX=(1.,0.,0.), planeY=(0.,1.,0.), planeZ=(0.,0.,1.),
+                          fov=(width,width*size[1]/size[0]), drift=(0.,0.), shot=gate.shot)
+            inside, gear, fade = False, True, 1.
         sun = _sun(lat, lon, scene["now"])
         dim = max(.05, min(brightness, 1.))
         scale = (1./(111195*max(.1, math.cos(math.radians(lat)))), -1./111195)
@@ -479,7 +500,8 @@ class FlightSceneRenderer:
                                tile=(-130,58,1/70,-1/44) if region else (-180,90,1/360,-1/180),
                                altitude=(camera["altitude"],), second=(elapsed % 3600,),
                                rollout=(float(scene["phase"] == "rollout"),),
-                               parked=(float(parked),), paving=(_pavement(scene, elapsed),), tug=tug,
+                               parked=(float(parked),), paving=(0. if gate else _pavement(scene, elapsed),),
+                               bridgeAngle=(bridge,), tug=tug,
                                airfield=(float(bool(strips)),), **sky_uniforms(scene),
                                drift=camera["drift"]).items():
             self._uniform(gl,self.sky,name,*args)
@@ -488,13 +510,14 @@ class FlightSceneRenderer:
         _quad(gl)
         # Close enough to see the skyline before the illustrated gear comes down.
         draw_field = site and (gear or camera["altitude"] <= 1850 and scene.get("altitude_feet") is not None)
-        if (draw_field or overview and gear and scene["phase"] in GROUND_TITLES) and self.terminals is not False:
+        if not cabin and (draw_field or overview and gear and scene["phase"] in GROUND_TITLES) and self.terminals is not False:
             if self.terminals is None:
                 from .flight_terminal import Terminals
                 self.terminals = Terminals()
-            self.terminals.draw(gl, scene, camera, sun, dim*fade, site=site)
+            stage = scene | {"phase":"gate_out"} if gate and gate.shot == "Pushback" else scene
+            self.terminals.draw(gl, stage, camera, sun, dim*fade, site=site)
         if not inside:
-            self._aircraft(gl, "B738" if scene.get("aircraft_type") == "B738" else "B739")
+            self._aircraft(gl, "B738" if scene.get("aircraft_type") == "B738" else "B739", bool(gate))
             gl.glEnable(gl.GL_DEPTH_TEST)
             gl.glDepthMask(gl.GL_TRUE)
             gl.glClear(gl.GL_DEPTH_BUFFER_BIT)
@@ -517,9 +540,14 @@ class FlightSceneRenderer:
             flap = ("stowed" if not gear or parked or scene["phase"]=="taxi_in"
                     else "flaps" if scene["phase"] in {"airborne", "rollout"}
                     and scene["remaining_miles"] < 14 else "departure")
-            self._uniform(gl, self.jet, "localOffset", 0., 0., 0.)
+            self._uniform(gl, self.jet, "cabin", float(cabin))
+            self._uniform(gl, self.jet, "spin", 0.)
+            self._uniform(gl, self.jet, "bridgeAngle", 0.)
+            self._uniform(gl, self.jet, "localOffset", 0., 0., gate.push if gate else 0.)
             for name, indices in self.parts.items():
-                if name in {"jetbridge", "baggage", "warning"} and not parked:
+                if cabin or name in self.props:
+                    continue
+                if name in {"jetbridge", "cones", "baggage", "warning"} and not parked:
                     continue
                 if parked and name in {"landing", "beacon", "strobe"}:
                     continue
@@ -527,7 +555,10 @@ class FlightSceneRenderer:
                     continue
                 if name in {"stowed", "flaps", "departure"} and name != flap:
                     continue
-                if name in {"baggage", "warning"}:
+                if name == "jetbridge":
+                    self._uniform(gl, self.jet, "bridgeAngle", bridge)
+                    self._uniform(gl, self.jet, "localOffset", 0., 0., 0.)
+                elif name in {"baggage", "warning"}:
                     self._uniform(gl, self.jet, "localOffset", tug[0], 0., tug[1])
                 pulse = {"red": 1., "green": 1., "beacon": 5. if flash < .16 else 0.,
                          "warning": 4. if elapsed % .85 < .25 else .4,
@@ -535,6 +566,16 @@ class FlightSceneRenderer:
                          "landing": 2.}.get(name, 0.)
                 self._uniform(gl, self.jet, "emission", pulse)
                 gl.glDrawArrays(gl.GL_TRIANGLES, *indices)
+                if name == "jetbridge":
+                    self._uniform(gl, self.jet, "bridgeAngle", 0.)
+            if gate:
+                for name, offset in gate_show.poses(gate):
+                    spin = 1.1*gate.shot_time if name.startswith("friend_spin_") else 0.
+                    glow = .52 if name.startswith(("friend_lights", "friend_spin_lights", "cabin_glow")) else 0.
+                    self._uniform(gl, self.jet, "spin", spin)
+                    self._uniform(gl, self.jet, "emission", glow)
+                    self._uniform(gl, self.jet, "localOffset", *offset)
+                    gl.glDrawArrays(gl.GL_TRIANGLES, *self.parts[name])
             gl.glDisable(gl.GL_DEPTH_TEST)
         gl.glUseProgram(0)
         gl.glEnable(gl.GL_TEXTURE_2D)

@@ -59,6 +59,8 @@ def test_effective_sleep_status_and_manual_wake_expire_without_native_display(pa
 
 def test_board_status_is_never_a_browser_wake_action(paired, server):
     server.callbacks["get_display_status"] = lambda: {"ok": True}
+    board_reports = []
+    server.callbacks["observe_board"] = board_reports.append
     assert display(server, "sleeping")[0] == 200
     for changes, status in [
         ({"Origin": ORIGIN}, 403), ({"X-Forwarded-For": "127.0.0.1"}, 403),
@@ -71,6 +73,11 @@ def test_board_status_is_never_a_browser_wake_action(paired, server):
     assert paired("share-state", {"boardState": "awake"}).status == 400
     assert paired("share-state").value() == {"share": None, "boardState": "sleeping"}
     assert paired.router.companion.share.call is None
+    assert display(server)[0] == 200
+    assert board_reports == ["sleeping"]
+    assert display(server, "sleeping", **{"X-Flight-Wall-Idle": "1"})[0] == 200
+    assert display(server, "awake")[0] == 200
+    assert board_reports == ["sleeping", "sleeping", "awake"]
 
 
 def test_hangup_restores_sleep_status_without_shared_secrets(paired, server):

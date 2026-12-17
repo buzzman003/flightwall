@@ -78,10 +78,11 @@ def ramp_parts(aircraft_type):
     for z in (door, -37):
         box(bridge, steel, -7,1.45,z, 1.,2.9,1.2)
         box(bridge, safety, -7,.38,z, 2.4,.32,1.45)
-    for x,z in ((-18.9,5.), (18.9,5.), (-5.,-8.5), (5.,-8.5), (0.,-22.8)):
-        box(bridge, rubber, x,.04,z, .5,.08,.5)
-        _rod(bridge, safety, (x,-3.37,z),(x,-2.67,z), .23,.038)
-        _rod(bridge, silver, (x,-3.03,z),(x,-2.87,z), .146,.105)
+    cones = []
+    for x,z in ((-18.9,5.), (18.9,5.), (-5.,-8.5), (5.,-8.5)):
+        box(cones, rubber, x,.04,z, .5,.08,.5)
+        _rod(cones, safety, (x,-3.37,z),(x,-2.67,z), .23,.038)
+        _rod(cones, silver, (x,-3.03,z),(x,-2.87,z), .146,.105)
 
     # A baggage tractor and two linked carts travel along a service lane.
     for i,z in enumerate((0.,4.1,7.55)):
@@ -100,7 +101,7 @@ def ramp_parts(aircraft_type):
         box(cart, silver, 0.,1.77,z, 1.75,1.16,.077)
     box(cart, silver, 0.,2.33,-.34, 1.83,.15,2.)
     box(light, safety, 0.,2.54,-.34, .28,.28,.28)
-    return {"jetbridge": bridge, "baggage": cart, "warning": light}
+    return {"jetbridge": bridge, "cones": cones, "baggage": cart, "warning": light}
 
 
 _VS = """

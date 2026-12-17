@@ -148,10 +148,11 @@ NEARBY_MAX_AGE_SECONDS = 120
 NEARBY_MAX_ROWS = 40
 NEARBY_OUTER_RADIUS_MILES = 30
 NEARBY_OUTER_MAX_ROWS = 10
-# Unkeyed /v2 allows 500 requests per provider 24-hour bucket. The ordinary
-# cadence leaves room for a limited burst when a viewer pauses the card.
-# https://api.adsb.lol/api/openapi.json
+# https://www.adsb.lol/docs/open-data/api — 500 requests/day without
+# a key, 1,000 with an ad hoc key. The rolling ledger below is stricter
+# than either provider bucket and includes taxi and datalink requests.
 NEARBY_POLL_SECONDS = 210
+NEARBY_KEYED_POLL_SECONDS = 90
 NEARBY_FAST_POLL_SECONDS = 5
 NEARBY_FAST_REQUEST_LIMIT = 60
 NEARBY_REQUEST_LIMIT = 480
@@ -336,6 +337,7 @@ class FlightFeeds:
         self.personal_tracking = PersonalFlightTracker(
             lambda path, config: self._flightaware(path, config, purpose="household"), self.data_dir)
         self._last_nearby = -math.inf
+        self._nearby_sleep_report = None
         self._nearby_query = None
         self._nearby_completed = (None, [])
         self._nearby_outer_completed = (None, [])
@@ -709,6 +711,10 @@ class FlightFeeds:
         except FileNotFoundError:
             return None
 
+    def observe_board(self, state):
+        """Only the native display can pause local traffic for board sleep."""
+        self._nearby_sleep_report = time.monotonic() if state == "sleeping" else None
+
     def adsb_usage(self, now):
         with self._nearby_usage_storage._locked():
             usage = self._read_nearby_usage(now)
@@ -796,6 +802,7 @@ class FlightFeeds:
                 waits.append((parse_time(usage["retry_until"]) - now).total_seconds())
             stamps = usage["requested_at"]
             limit = ADSB_KEY_LIMIT if keyed else NEARBY_REQUEST_LIMIT
+            interval = NEARBY_KEYED_POLL_SECONDS if keyed else NEARBY_POLL_SECONDS
             if priority and not tracking:
                 limit -= ADSB_TAXI_RESERVE
             if len(stamps) >= limit:
@@ -815,14 +822,14 @@ class FlightFeeds:
                     elapsed = (now - parse_time(stamps[-2])).total_seconds() if len(stamps) >= 2 else math.inf
                 if elapsed < NEARBY_FAST_POLL_SECONDS:
                     return NEARBY_FAST_POLL_SECONDS - elapsed
-            elif elapsed < NEARBY_POLL_SECONDS:
+            elif elapsed < interval:
                 fast_stamps = self._read_nearby_fast_usage(now) if fast else None
                 if fast_stamps is None:
-                    return NEARBY_POLL_SECONDS - elapsed
+                    return interval - elapsed
                 earliest = NEARBY_FAST_POLL_SECONDS - elapsed
                 if len(fast_stamps) >= NEARBY_FAST_REQUEST_LIMIT:
                     fast_release = (parse_time(fast_stamps[0]) + timedelta(days=1) - now).total_seconds()
-                    earliest = min(NEARBY_POLL_SECONDS - elapsed, max(earliest, fast_release))
+                    earliest = min(interval - elapsed, max(earliest, fast_release))
                 if earliest > 0:
                     return earliest
                 # Share the ordinary ledger's lock and reserve the fast slot first.
@@ -1006,8 +1013,16 @@ class FlightFeeds:
             self._last_nearby = -math.inf
         self.nearby = [row for row in self.nearby if _nearby_fresh(row, now)]
         tick = time.monotonic()
+        sleep_report = self._nearby_sleep_report
+        if sleep_report is not None:
+            from .quick_share import BOARD_TIMEOUT
+            if 0 <= tick - sleep_report < BOARD_TIMEOUT:
+                return
         fast = nearby_visible is True and nearby_fast is True
-        interval = NEARBY_FAST_POLL_SECONDS if fast else NEARBY_POLL_SECONDS
+        # Check for a newly saved key at the first possible keyed interval.
+        # The locked ledger enforces the actual cadence across restarts,
+        # key changes, config changes and other ADSB.lol consumers.
+        interval = NEARBY_FAST_POLL_SECONDS if fast else NEARBY_KEYED_POLL_SECONDS
         waiting_mode, wait_until = self._nearby_wait
         if (tick - self._last_nearby < interval or tick < self._nearby_retry_at
                 or (fast == waiting_mode and tick < wait_until)):
@@ -1022,7 +1037,7 @@ class FlightFeeds:
             if wait > 0:
                 # Re-evaluate a newly installed key or completed flight without
                 # making a network request while the shared ledger is blocked.
-                self._nearby_wait = (fast, tick + min(wait, NEARBY_POLL_SECONDS))
+                self._nearby_wait = (fast, tick + min(wait, NEARBY_KEYED_POLL_SECONDS))
                 return
             self._nearby_wait = (fast, -math.inf)
             self._last_nearby = tick

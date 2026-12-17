@@ -1,4 +1,24 @@
-FLIGHT WALL 0.4.102 — ICON TRAY
+FLIGHT WALL 0.4.103 — AT THE GATE
+
+With a saved ADSB.lol key, Nearby normally refreshes every 90 seconds
+while the board is awake. The rolling daily limit and flight priority
+still apply. No new key or FlightAware plan is needed.
+
+On eligible operating flights, look just after Where's Buzz? in the hour
+before departure. A 23-second scene shows the ramp crew and the cabin.
+The usual five-minute departure hold still applies. The arrival scene
+shows unloading after the reported gate arrival. These are illustrations.
+Turn off Motion Effects for the original still view. With custom scene
+timing, allow at least 15 seconds for the cabin or 23 for the full loop.
+
+For an Atlanta flight, open Where's Buzz? in the paired companion and tap
+Listen at ATL. Choose a channel at Airframes. With a recent, clear airport
+track the TV may show a possible ground or tower channel. Receiver coverage
+varies. This plays in your browser and you may hear several flights. There
+is no automatic TV audio. Never use the suggested frequency for navigation
+or as a radio assignment.
+
+ICON TRAY
 
 Press S for Settings. From Display, press Shift+Tab to see the Icon Legend.
 On a controller, press B and then the left bumper. Turn off Motion Effects

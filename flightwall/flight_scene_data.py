@@ -19,6 +19,10 @@ from .operating_map import distance_miles, route_endpoints
 from .taxi_display import attach_taxi, matched_taxi, recent_fix
 from .trip_weather import CACHE_MAX_AGE, MAX_TRIP_AIRPORTS, METAR_MAX_AGE, _decode_token, _references
 
+# The service sequence is a normal rotating illustration. The five-minute
+# hold and the ADS-B surface polling window remain independent of this hour.
+TURNAROUND_SECONDS = 60 * 60
+
 
 def _number(value, low, high):
     if type(value) in (int, float) and low <= value <= high and math.isfinite(value):
@@ -124,7 +128,7 @@ def _scene_event(provider, now):
         event = stamp(clocks.get(kind))
         # Hold across the poll that straddles the forecast time, without
         # asserting pushback. A fresh check past OUT must update or end it.
-        if 0 < (event - now).total_seconds() <= GATE_SECONDS or stamp(timeline["fetched_at"]) < event <= now:
+        if 0 < (event - now).total_seconds() <= TURNAROUND_SECONDS or stamp(timeline["fetched_at"]) < event <= now:
             return "gate_out", kind, event
         return None
     # Require both provider phase and its independently validated event clock.
@@ -239,6 +243,10 @@ def flight_scene(state, now, config=None):
         elif phase in GATE_PHASES + TAXI_PHASES:
             scene.update(ground_event_at=event.isoformat(), ground_event_kind=kind,
                          illustrative_ground=observed is None)
+            if config.get("motion_effects", True) is not True:
+                scene["motion_disabled"] = True
+            if phase == "gate_out" and (event - now).total_seconds() > GATE_SECONDS:
+                scene["gate_preview"] = True
         for key in ("gate_origin", "gate_destination"):
             gate = provider_gate(provider.get(key))
             if gate:

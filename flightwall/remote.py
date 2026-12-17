@@ -513,6 +513,8 @@ class RemoteServer:
                         if callback is None:
                             return self._reply(503, {"error": "Display status is not available"})
                         try:
+                            if board and "observe_board" in owner.callbacks:
+                                owner.callbacks["observe_board"](board[0])
                             # Retain the last native report even before the first phone opens.
                             router = owner._family_router() if board and owner.public_url else owner._onboarding
                             headers = {}

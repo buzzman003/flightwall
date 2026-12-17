@@ -524,6 +524,31 @@ function drawLibrary() {
     day.append(content);days.append(day);
   }
 }
+function drawBuzz(b) {
+  $('route').textContent=b ? b.origin+' → '+b.destination : 'No trip to show';
+  $('flightDetails').replaceChildren();
+  if(b) {
+    const event={scheduled_departure:'Departs · planned',scheduled_arrival:'Arrives · planned',
+      gate_out:'Left gate',takeoff:'Took off',landing:'Landed',gate_in:'At gate'};
+    line('flightDetails',b.number, b.phase.replaceAll('_',' '));
+    if(b.event_at) line('flightDetails',event[b.event_kind]||'Flight update',at(b.event_at));
+    if(b.tonight) line('flightDetails','Tonight',b.tonight);
+    if(b.leave_conflict) line('flightDetails','VPS','Check conflicting leave times',true);
+    else if(b.leave_at) line('flightDetails',b.leave_source==='brief'?'Leave home':'Leave plan',
+      at(b.leave_at)+(b.leave_until?' – '+at(b.leave_until):''),true);
+    if(b.report_at) line('flightDetails','Report · '+b.report_airport,at(b.report_at));
+    if(b.next_at) line('flightDetails',b.next_number+' → '+b.next_destination,at(b.next_at));
+    if(b.origin==='ATL' || b.destination==='ATL') {
+      const help=node('p','When a receiver is online, try ground, tower or ramp. You may hear other flights too.');
+      help.className='hint';
+      // Keep even the external navigation URL out of the DOM until a tap.
+      const listen=control('Listen at ATL · Airframes ↗',()=>{
+        window.open('https://atc.airframes.io/airports/katl/', '_blank', 'noopener,noreferrer');
+      },'wide');
+      $('flightDetails').append(listen,help);
+    }
+  } else $('flightDetails').append(node('span','A current flight schedule is needed for this view.'));
+}
 function draw(next) {
   if(data && (data.person!==next.person || data.session.device!==next.session.device)) clearPage();
   const previous=data;
@@ -540,21 +565,7 @@ function draw(next) {
   $('renewHelp').textContent='In Setup → Helpful connections → Family phone companion, choose '+name+' and '+device+', then Create pairing code.';
   updateCountdown();
   $('zone').textContent='Board time · '+next.timezone.replaceAll('_',' ');
-  const b=next.buzz;
-  $('route').textContent=b ? b.origin+' → '+b.destination : 'No trip to show';
-  $('flightDetails').replaceChildren();
-  if(b) {
-    const event={scheduled_departure:'Departs · planned',scheduled_arrival:'Arrives · planned',
-      gate_out:'Left gate',takeoff:'Took off',landing:'Landed',gate_in:'At gate'};
-    line('flightDetails',b.number, b.phase.replaceAll('_',' '));
-    if(b.event_at) line('flightDetails',event[b.event_kind]||'Flight update',at(b.event_at));
-    if(b.tonight) line('flightDetails','Tonight',b.tonight);
-    if(b.leave_conflict) line('flightDetails','VPS','Check conflicting leave times',true);
-    else if(b.leave_at) line('flightDetails',b.leave_source==='brief'?'Leave home':'Leave plan',
-      at(b.leave_at)+(b.leave_until?' – '+at(b.leave_until):''),true);
-    if(b.report_at) line('flightDetails','Report · '+b.report_airport,at(b.report_at));
-    if(b.next_at) line('flightDetails',b.next_number+' → '+b.next_destination,at(b.next_at));
-  } else $('flightDetails').append(node('span','A current flight schedule is needed for this view.'));
+  drawBuzz(next.buzz);
   $('meals').replaceChildren();
   const summaryDates=[next.today,next.tomorrow];
   if(!summaryDates.includes(next.menuDate))summaryDates.push(next.menuDate);

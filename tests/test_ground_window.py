@@ -38,8 +38,9 @@ def fix(state, side, seconds=0):
             "flight_id": "synthetic", "latitude": lat, "longitude": lon, "groundspeed": 17, "heading": 54}
 
 
-@pytest.mark.parametrize("offset,expected", [(301, False), (300, True), (1, True), (0, False), (-1, False)])
-def test_scheduled_gate_is_five_minutes_and_never_presents_a_position(offset, expected):
+@pytest.mark.parametrize("offset,expected", [(3601, False), (3600, True), (301, True), (300, True),
+                                              (1, True), (0, False), (-1, False)])
+def test_gate_rotates_for_an_hour_holds_only_last_five_minutes_and_never_presents_a_position(offset, expected):
     state = sample(start=offset)
     state["operating_live"] = fix(state, "origin")
     scene = flight_scene(state, NOW)
@@ -49,13 +50,17 @@ def test_scheduled_gate_is_five_minutes_and_never_presents_a_position(offset, ex
         assert scene["ground_event_kind"] == "scheduled_out" and scene["ground_event_at"] == clock(offset)
         assert scene["gate_origin"] == "B12" and scene["observed_at"] is None
         deck = build_rotation(state, CONFIG, NOW)
-        slot = RotationCursor(deck, 0).tick(deck, 0)
-        assert slot["view"] == "flight_scene" and slot["arrival_hold"]
+        slot, = [item for item in deck if item["view"] == "flight_scene"]
+        assert bool(slot.get("arrival_hold")) == (offset <= 300)
+        if offset > 300:
+            assert slot["duration_seconds"] >= 23
+        assert (RotationCursor(deck, 0).tick(deck, 0) == slot) == (offset <= 300)
         assert flight_scene(entry_render_state(state, CONFIG, slot, NOW), NOW, CONFIG) == scene
 
 
 def test_estimate_takes_precedence_and_the_wheels_off_clock_is_never_pushback():
-    assert flight_scene(sample(estimated_out=clock(600)), NOW) is None
+    assert flight_scene(sample(estimated_out=clock(600)), NOW)["gate_preview"]
+    assert flight_scene(sample(estimated_out=clock(3601)), NOW) is None
     assert flight_scene(sample(scheduled_out=None, scheduled_off=clock(200)), NOW) is None
     scene = flight_scene(sample(start=-600, estimated_out=clock(179)), NOW)
     assert scene["ground_event_kind"] == "estimated_out" and scene["ground_event_at"] == clock(179)

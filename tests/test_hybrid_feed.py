@@ -80,6 +80,17 @@ def test_matched_operating_leg_to_private_tv(wall):
         net.assert_not_called()
 
 
+def test_native_board_sleep_leaves_operating_taxi_and_datalink_polling_alone(wall):
+    wall.feeds.observe_board("sleeping")
+    with (patch.object(wall.feeds.datalink, "poll") as link,
+          patch.object(wall.feeds, "_reserve_nearby_request", wraps=wall.feeds._reserve_nearby_request) as reserve):
+        urls = poll(wall)
+    assert urls[-1].endswith("/v2/reg/" + TAIL)
+    link.assert_called_once()
+    assert link.call_args.args[1] == FLIGHT
+    assert reserve.call_count == 1 and reserve.call_args.kwargs["tracking"] is True
+
+
 @pytest.mark.parametrize("change", [{"registration": None}, {"ident_icao": None}, {"blocked": True},
                                     {"diverted": True}, {"cancelled": True}, {"registration": "N12/other"}])
 def test_no_target_lookup_without_trusted_match(wall, change):

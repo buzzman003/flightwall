@@ -331,6 +331,11 @@ def hud(scene, size, inside, night, *, shot=None):
     if "ADSB.lol" in caption:
         caption += "   /   ODbL 1.0"
     text(right,u(65),caption,16,ICE,"rm")
+    if adsb and not replay and (surface or rollout):
+        from .atl_radio import listening_hint
+        if channel := listening_hint(scene):
+            d.rounded_rectangle((right-u(315),u(86),right,u(119)),u(8),fill=INK)
+            text(right-u(13),u(103),"POSSIBLE RADIO   /   "+channel,16,AQUA,"rm")
     if not replay and replay_hint(scene):
         d.rounded_rectangle((right-u(169),u(87),right,u(120)),u(8),fill=INK)
         text(right-u(84),u(103),"T   /   "+replay_hint(scene),16,AQUA,"mm")
@@ -347,24 +352,34 @@ def hud(scene, size, inside, night, *, shot=None):
     place = None if grounded or arriving else _place(here, scene.get("observed_at"))
     local = grounded or arriving or (distance_miles(here,scene[near+"_lonlat"]) < 19
              and height is not None and height <= 5000)
+    from .gate_show import CLOSEUPS, CAMEOS
+    closeup = surface and shot in CLOSEUPS
     detail = None
     if replay:
         detail = surface_map(scene,near,u(548),u(344))
-    elif local:
+    elif local and not closeup:
         detail = surface_map(scene,near,u(450 if grounded else 358),u(286 if grounded else 218))
     if detail:
         base.alpha_composite(detail,(right-detail.width,h-u(110)-detail.height))
+    elif closeup:
+        y = h-u(145)
+        color = GOLD if shot in CAMEOS else AQUA
+        heading = "RAMP SURPRISE" if shot in CAMEOS else "TURNAROUND"
+        width = max(u(228), _font(u(25)).getlength(shot.upper())+u(40))
+        d.rounded_rectangle((left,y-u(35),left+width,y+u(35)),u(11),fill=INK,outline=color)
+        text(left+u(17),y-u(15),heading,14,color,bold=True)
+        text(left+u(17),y+u(11),shot.upper(),25,ICE,bold=True)
     elif local:
         _inset(d,scene,near,right-u(96),h-u(222),u(94),s)
     elif not inside:
         chart = cruise_disk(scene,u(194),sight=place if shot == "landmark" else None)
         base.alpha_composite(chart,(right-u(194),h-u(319)))
-    if not detail and nearest_field(scene):
+    if not closeup and not detail and nearest_field(scene):
         text(right,h-u(105),"© OpenStreetMap contributors",13,ICE,"rm")
     # Geographical caption with a little drawn silhouette and range.
     if replay:
         _replay_panel(d, scene, right, h-u(466), u, text)
-    elif surface:
+    elif surface and not closeup:
         _journey(d, scene, right, h-u(448), u, text)
     elif shot == "airport":
         y = h-u(152)

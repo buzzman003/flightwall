@@ -1,3 +1,27 @@
+0.4.103 TURNAROUND, ATL LISTENING AND NEARBY
+
+Offline cases check 60 and 5 minute boundaries, provider freshness,
+delayed actual OUT, observed positions taking precedence over towing,
+replay exclusion, motion off and both 737 lengths. Synthetic OpenGL frames
+cover boarding, gate arrival, servicing and the four occasional cameos.
+The 1080p examples compress service times and use a sample flight. The
+character is original geometry. No source photo is packaged. Ramp activity
+is illustrative, guided by Boeing 737NG airport planning, sections 5 and 6,
+and cabin layouts by Delta's public 737 pages. Check real frame pacing and
+the airline event timestamps during a future operating flight.
+
+Synthetic ATL taxiways and runway tracks test possible listening channels
+against the bundled ATL diagram and https://www.airnav.com/airport/ATL .
+The companion opens https://atc.airframes.io/airports/katl/ on request.
+No ramp inference, stream capture, automatic tuning or voice identification.
+Coverage and audio are unverified. Test receiver availability in the browser.
+
+Test a saved ad hoc key with an awake board and check consecutive ordinary
+request times near 90 seconds. Shared limits, retry delays, old observations
+and an empty area may still leave no current aircraft. Sleeping suppresses
+ordinary and fast Nearby requests while the native heartbeat is fresh.
+Tests use fake time and data and do not require a real key.
+
 0.4.102 GROUPED ICON TRAY
 
 Synthetic checks cover the 28 to 29 card threshold, a 31-card family

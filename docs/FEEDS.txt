@@ -117,7 +117,9 @@ This uses https://api.adsb.lol/ without a paid FlightAware subscription. The
 community provider describes free ad-hoc/feeder access and optional sponsorship
 for more quota. Availability, access rules and coverage can change; continuous
 unlimited access is not promised. A shared request normally refreshes the near
-and surrounding areas every 210 seconds. While the Nearby card has focus, use
+and surrounding areas every 90 seconds with a saved key, every 210 seconds
+without. A fresh authenticated display sleep signal pauses Nearby only.
+While the Nearby card has focus, use
 Space to pause or P to hold it for roughly five-second polling. Flight Wall
 allows up to 60 extra fast nearby requests. Taxi, replay data collection and
 nearby share 480 requests without a key or 960 with an ad hoc key per rolling
