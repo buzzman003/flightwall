@@ -16,6 +16,7 @@ from .airframes import AirframesClient, archive_binding, channel_label
 from .airframes_output import decode_ogg, play_hdmi
 from .echo_timers import read_private_exchange
 from .flight_alerts import operating_ident, stamp
+from .rotation_grants import permits, MAX_BYTES
 
 
 OPT_IN = "airframes-live-listen.json"
@@ -51,11 +52,13 @@ def live_leg(state, scene, config):
     return None
 
 
-def _permitted(root, departure, now):
+def _permitted(root, departure, now, token=None):
     if not isinstance(now, datetime):
         return False
     try:
-        grant = read_private_exchange(root, OPT_IN, 512)
+        grant = read_private_exchange(root, OPT_IN, MAX_BYTES)
+        if isinstance(grant, dict) and grant.get("schema") == 2:
+            return permits(grant, token, departure, now)
         if (not isinstance(grant, dict) or set(grant) != {"schema", "operating_day", "timezone"}
                 or type(grant["schema"]) is not int or grant["schema"] != 1
                 or not isinstance(grant["timezone"], str)
@@ -147,7 +150,8 @@ def _generation(path):
 
 class LiveCall:
     """A private worker can prepare a single call. Only a new live frame can start it."""
-    def __init__(self, root, departure, callsign, caption, now):
+    def __init__(self, root, departure, callsign, caption, now, token=None):
+        self.token = token
         self.cancel = threading.Event()
         self.ready = threading.Event()
         self.start = threading.Event()
@@ -169,19 +173,19 @@ class LiveCall:
     def _allowed(self, now):
         try:
             return (not self.cancel.is_set() and self._files() == self.generation
-                    and _permitted(self.root, self.departure, now))
+                    and _permitted(self.root, self.departure, now, self.token))
         except OSError:
             return False
 
     @classmethod
-    def begin(cls, root, departure, callsign, caption, now):
+    def begin(cls, root, departure, callsign, caption, now, token=None):
         try:
             if (not departure or not isinstance(callsign, str) or not re.fullmatch(r"DAL[1-9][0-9]{0,3}", callsign)
                     or caption.get("source") != "Airframes.io" or not channel_label(caption.get("frequency"))
                     or not timedelta(0) <= now - stamp(caption["at"]) < _AGE
-                    or not _permitted(root, departure, now)):
+                    or not _permitted(root, departure, now, token)):
                 return None
-            job = cls(root, departure, callsign, caption, now)
+            job = cls(root, departure, callsign, caption, now, token)
             job.worker.start()
             return job
         except (KeyError, TypeError, RuntimeError, OSError, ValueError, OverflowError):

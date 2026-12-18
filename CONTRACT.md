@@ -1,3 +1,18 @@
+## 0.4.112 Rotation listening and scheduled board wake
+
+Airframes and Broadcastify retain separate opt-ins. Their existing private
+files also accept schema 2, an IANA timezone and a legs dictionary of up to
+32 exact SHA-256 leg bindings with integer Unix departure seconds as values.
+Require both the scheduled instant and digest to match and the current
+local day to equal the departure day. Keep the original one-day formats.
+No geographic expansion of Broadcastify or changes to provider caps.
+
+Use a separate owner-only rotation-wake.json in the same schema for early
+starts. The time window permits a full status check. Only a fresh matching
+operating roster can wake the display, from 60 minutes before departure to
+ordinary morning wake or three hours past start, whichever comes first.
+Preserve the manual W shortcut, display privacy and overnight payment gates.
+
 ## 0.4.110 Private Atlanta listener
 
 The local TV process reads three owner-only regular files from its private

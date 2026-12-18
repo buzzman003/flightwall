@@ -1,3 +1,14 @@
+FLIGHT WALL 0.4.112 — OPERATING ROTATIONS
+
+Radio listening and early display wake can be enabled for specific legs
+in the private data directory. The early window starts one hour before
+scheduled departure and hands back to normal hours in the morning.
+Keep the mini PC running with Flight Wall open and the TV powered on.
+Guest mode, stale calendars and removed flights do not wake the board.
+The overnight tracking rule still requires a current Home report from
+either adult. Coverage depends on the available stations and live data.
+See docs/FEEDS.txt for setup and revocation.
+
 FLIGHT WALL 0.4.110 — ATLANTA RADIO ON THE LIVE FLIGHT
 
 On an authorized operating day, leave the TV on the live 3D card or pause

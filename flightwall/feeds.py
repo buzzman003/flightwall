@@ -37,7 +37,10 @@ from .presence import PresenceStore
 from .taxi_tracker import TaxiTracker
 
 
-PRICING_CHECKED = datetime(2026, 10, 31, tzinfo=timezone.utc).date()
+# The two single-page rates have been continuously verified since October.
+# https://www.flightaware.com/commercial/aeroapi/ — reviewed 2026-12-18 UTC.
+SAME_RATES_SINCE = datetime(2026, 10, 31, tzinfo=timezone.utc).date()
+PRICING_CHECKED = datetime(2026, 12, 18, tzinfo=timezone.utc).date()
 PRICING_MAX_AGE_DAYS = 90
 # Schema 2 stores nominal amounts in milli-USD. Earlier verified schedules
 # with those units can carry their recorded spend forward without repricing it.
@@ -470,7 +473,10 @@ class FlightFeeds:
                 if reason := self._paid_pause_reason(config, now, purpose=purpose):
                     raise PaidRequestsPaused(reason)
                 today = now.astimezone(timezone.utc).date()
-                if not PRICING_CHECKED <= today <= PRICING_CHECKED + timedelta(days=PRICING_MAX_AGE_DAYS):
+                # Never stamp an older ledger with a future review. Each
+                # reviewed period retains its own hard 90-day cutoff.
+                review = PRICING_CHECKED if today >= PRICING_CHECKED else SAME_RATES_SINCE
+                if not review <= today <= review + timedelta(days=PRICING_MAX_AGE_DAYS):
                     raise PaidLimitError("pricing_expired")
                 day, month = today.isoformat(), today.strftime("%Y-%m")
                 try:
@@ -483,7 +489,7 @@ class FlightFeeds:
                     usage = None
                 if usage is None:
                     usage = {"schema_version": 2, "day": day, "count": 0, "month": month,
-                             "reserved_milliusd": 0, "pricing_checked": PRICING_CHECKED.isoformat()}
+                             "reserved_milliusd": 0, "pricing_checked": review.isoformat()}
                 elif isinstance(usage, dict) and set(usage) == {"day", "count"}:
                     # The old daily counter cannot establish earlier spending
                     # in its month. Reserve the maximum so raising the setting
@@ -494,7 +500,7 @@ class FlightFeeds:
                         raise ValueError("Invalid old usage counter")
                     usage = {"schema_version": 2, "day": legacy_day, "count": count, "month": legacy_day[:7],
                              "reserved_milliusd": max(FLIGHTAWARE_MAX_MONTHLY_LIMIT_USD * 1000, count * 10),
-                             "pricing_checked": PRICING_CHECKED.isoformat()}
+                             "pricing_checked": review.isoformat()}
                 base_fields = {"schema_version", "day", "count", "month", "reserved_milliusd", "pricing_checked"}
                 nearby_fields = {"nearby_reserved_milliusd", "nearby_day_count"}
                 if (not isinstance(usage, dict) or set(usage) not in (base_fields, base_fields | nearby_fields)
@@ -507,7 +513,7 @@ class FlightFeeds:
                         or usage["pricing_checked"] not in (LEGACY_PRICING_DATES | {PRICING_CHECKED.isoformat()})
                         or usage["pricing_checked"] > PRICING_CHECKED.isoformat()):
                     raise ValueError("Invalid usage counter")
-                usage["pricing_checked"] = PRICING_CHECKED.isoformat()
+                usage["pricing_checked"] = max(usage["pricing_checked"], review.isoformat())
                 # Earlier schema2 tracked only operating/public-watch requests.
                 # Its validated nominal total is preserved; nearby starts at0.
                 if not nearby_fields.intersection(usage):

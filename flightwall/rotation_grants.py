@@ -1,0 +1,92 @@
+"""Private, bounded opt-ins for specific operating legs. No schedule in a release."""
+from hashlib import sha256
+import re
+import time
+from zoneinfo import ZoneInfo
+
+from .buzz_board import _visible_roster
+from .echo_timers import read_private_exchange
+from .flight_alerts import stamp
+
+
+WAKE_FILE = "rotation-wake.json"
+MAX_BYTES = 4096
+
+
+def leg_id(ident, origin, destination, departure):
+    binding = f"{ident}|{origin}|{destination}|{int(stamp(departure).timestamp())}"
+    return sha256(binding.encode("ascii")).hexdigest()
+
+
+def legs(grant):
+    if (not isinstance(grant, dict) or set(grant) != {"schema", "timezone", "legs"}
+            or type(grant["schema"]) is not int or grant["schema"] != 2
+            or not isinstance(grant["timezone"], str)
+            or not re.fullmatch(r"[A-Za-z_]+(?:/[A-Za-z_]+){0,2}", grant["timezone"])
+            or not isinstance(grant["legs"], dict) or not 1 <= len(grant["legs"]) <= 32
+            or any(not re.fullmatch("[a-f0-9]{64}", k) or type(t) is not int or t <= 0
+                   for k, t in grant["legs"].items())):
+        return {}
+    return grant["legs"]
+
+
+def permits(grant, token, departure, now):
+    start = legs(grant).get(token)
+    if not start or now.utcoffset() is None:
+        return False
+    planned = stamp(departure)
+    zone = ZoneInfo(grant["timezone"])
+    return (int(planned.timestamp()) == start
+            and planned.astimezone(zone).date() == now.astimezone(zone).date())
+
+
+class FlightWake:
+    """Wake only the board. Request a full heartbeat before checking the roster."""
+    def __init__(self, root):
+        self.root = root
+        self.check_at = 0.
+        self.zone = None
+        self.starts = {}
+
+    def due(self, config, now):
+        if (not self.root or config.get("demo") is not False or config.get("guest_mode") is not False
+                or not config.get("sleep_enabled") or now.utcoffset() is None):
+            return False
+        tick = time.monotonic()
+        if tick >= self.check_at:
+            self.check_at = tick + 10
+            self.starts = {}
+            try:
+                grant = read_private_exchange(self.root, WAKE_FILE, MAX_BYTES)
+                if approved := legs(grant):
+                    self.zone = grant["timezone"]
+                    self.starts = approved
+            except (ValueError, TypeError, OSError, RecursionError, OverflowError):
+                return False
+        if not self.starts or config.get("timezone") != self.zone:
+            return False
+        local = now.astimezone(ZoneInfo(self.zone))
+        return (local.strftime("%H:%M") < config["sleep_end"]
+                and any(-3600 <= now.timestamp() - start < 10800 for start in self.starts.values()))
+
+    def active(self, status, config, now):
+        if not self.due(config, now):
+            return False
+        roster = _visible_roster(status, config, now)
+        if not roster:
+            return False
+        from .flight_radio import callsign
+        provider = status.get("operating_status") or {}
+        for leg in roster[2]:
+            row = leg.row
+            ident = callsign(leg.number)
+            if (not ident or row.get("deadhead") is not False or row.get("cancelled")
+                    or not -3600 <= (now - leg.start).total_seconds() < 10800
+                    or leg.start.astimezone(roster[1]).date() != now.astimezone(roster[1]).date()
+                    or (isinstance(provider, dict) and provider.get("flight_id") == row.get("id")
+                        and provider.get("cancelled") is True)):
+                continue
+            key = leg_id(ident, row["origin"], row["destination"], row["start"])
+            if self.starts.get(key) == int(leg.start.timestamp()):
+                return True
+        return False

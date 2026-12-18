@@ -1616,7 +1616,10 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
         raise
     config = dict(status["config"])
     initial_now = datetime.now(timezone.utc)
-    if is_sleeping(config, initial_now):
+    from .rotation_grants import FlightWake
+    wake_root = getattr(connection, "data_dir", None)
+    early = FlightWake(Path(wake_root) if isinstance(wake_root, (str, Path)) else None)
+    if is_sleeping(config, initial_now) and not early.active(status, config, initial_now):
         initial_status, entries = {}, []
     else:
         initial_status = fresh_household_status(status, config, initial_now)
@@ -1944,8 +1947,9 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
                 radio.stop()
             if notes.key and (cursor.key != notes.key or not window_focused()):
                 notes.stop()  # Stop before a potentially blocking status request.
+            poll_now = datetime.now(timezone.utc)
             idle_poll = (parked and not (active_call or wake_requested or wake_window or help_open or settings_open)
-                         and is_sleeping(config, datetime.now(timezone.utc)))
+                         and is_sleeping(config, poll_now) and not early.due(config, poll_now))
             # A quiet heartbeat contains no cards. Never paint it or reuse a
             # pre-sleep snapshot on a local or scheduled wake.
             waking = status.get("idle_only") and not idle_poll
@@ -1976,7 +1980,8 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
             wall_now = datetime.now(timezone.utc)
             # This session can skip one active window. Never arm a future
             # night, persist the override, or change service polling policies.
-            sleeping = is_sleeping(config, wall_now)
+            sleeping = is_sleeping(config, wall_now) and not (
+                backend_available and early.active(status, config, wall_now))
             if not sleeping:
                 wake_window = None
             elif wake_requested or wake_window is not None:

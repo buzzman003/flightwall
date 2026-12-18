@@ -30,6 +30,22 @@ Data from Airframes.io and its community of feeders
 https://airframes.io/   https://docs.airframes.io/api/
 These reports never authorize sound. The separate day setting still applies.
 
+0.4.112   PRIVATE ROTATION SETTINGS
+
+For individually selected operating legs use separate private files
+airframes-live-listen.json, broadcastify-listen.json and rotation-wake.json.
+Each uses schema 2, timezone and legs. The legs object maps the lowercase
+hex digest from rotation_grants.leg_id to whole scheduled Unix seconds.
+Use the canonical DAL callsign, IATA airport pair and exact roster start.
+Keep files mode 0600. Delete the relevant file to revoke that feature.
+Recheck bindings if flights are rescheduled. Ordinary delays do not
+change the scheduled start in the roster.
+
+Verified 2026-12-18 UTC at https://www.flightaware.com/commercial/aeroapi/
+GET /flights/{ident} costs $0.005 per result set and GET /flights/{id}/position
+costs $0.010 per result set. Retain the 90-day review, existing reservations
+and the current daily and monthly limits.
+
 0.4.108   PRIVATE LISTENING FOR ONE OPERATING DAY
 
 Requires access to both Airframes transcript and transmission searches.

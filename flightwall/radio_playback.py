@@ -6,6 +6,7 @@ from pathlib import Path
 from .airframes import channel_label
 from .airframes_listen import LiveCall
 from .broadcastify_radio import BroadcastifyRadio
+from .rotation_grants import leg_id
 from .flight_radio import RadioCache, callsign, logo, _load
 
 
@@ -166,7 +167,11 @@ class RadioPlayback:
                     self.row = dict(row, channel=channel_label(row.get("frequency")),
                                     age_minutes=None if replay else (now-moment)//timedelta(minutes=1))
                     if ident:
-                        self.listen = LiveCall.begin(self.root, live_departure, ident, row, now)
+                        try:
+                            token = leg_id(ident, scene.get("origin"), scene.get("destination"), live_departure)
+                        except (ValueError, TypeError, OverflowError):
+                            token = None
+                        self.listen = LiveCall.begin(self.root, live_departure, ident, row, now, token)
                 self.played.add(uid)
                 if not replay:
                     if len(self.live_seen) >= 600:

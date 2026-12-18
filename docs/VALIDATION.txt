@@ -1,3 +1,11 @@
+0.4.112 ROTATION GRANTS
+
+Synthetic tests check the early wake boundary, removed and cancelled legs,
+stale and guest suppression, cross-day radio isolation, revocation and
+nominal fee migration. Early wake only affects a running Flight Wall.
+The tests cannot guarantee phone freshness, airport reception, a specific
+voice, future roster availability or the TV's physical power state.
+
 0.4.111 FIREPLACE
 
 On Batocera, the local mpv player looped a muted fullscreen copy of

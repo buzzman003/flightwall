@@ -2,7 +2,6 @@
 from collections import deque
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from hashlib import sha256
 import threading
 import time
 from zoneinfo import ZoneInfo
@@ -19,6 +18,7 @@ from .flight_radio import callsign
 from .flight_scene_data import flight_scene
 from .operating_map import distance_miles
 from .shopping import _file_lock
+from .rotation_grants import leg_id, permits, legs as rotation_legs, MAX_BYTES
 
 
 GRANT = "broadcastify-listen.json"
@@ -30,14 +30,10 @@ _AGE = 900
 _LIMITS = {"polls": 700, "clips": 900, "seconds": 3600}
 
 
-def leg_id(ident, origin, destination, departure):
-    # Never put the roster, provider ID or flight number in a usage file.
-    binding = f"{ident}|{origin}|{destination}|{int(stamp(departure).timestamp())}"
-    return sha256(binding.encode("ascii")).hexdigest()
-
-
 def granted(root, token, departure, now):
-    grant = read_private_exchange(root, GRANT, 2048)
+    grant = read_private_exchange(root, GRANT, MAX_BYTES)
+    if isinstance(grant, dict) and grant.get("schema") == 2:
+        return permits(grant, token, departure, now)
     if (not isinstance(grant, dict) or set(grant) != {"schema", "timezone", "operating_day", "legs"}
             or type(grant["schema"]) is not int or grant["schema"] != 1
             or not isinstance(grant["legs"], list) or not 1 <= len(grant["legs"]) <= 12
@@ -68,7 +64,8 @@ def _reserve(root, token, **charges):
                 return False
         usage[token] = counts
         # A replacement grant can drop the previous day's opaque counters.
-        legs = read_private_exchange(root, GRANT, 2048)["legs"]
+        grant = read_private_exchange(root, GRANT, MAX_BYTES)
+        legs = rotation_legs(grant) if grant.get("schema") == 2 else grant["legs"]
         if token not in legs:
             return False
         private_json(root / USAGE, {k: v for k, v in usage.items() if k in legs})
