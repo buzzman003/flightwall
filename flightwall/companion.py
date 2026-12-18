@@ -22,7 +22,7 @@ from .desktop_wake import DesktopWake
 from .family_cookbook import PHOTOS
 from .family_pantry import Pantry
 from .family_planner import FamilyPlanner, recipe_key
-from .onboarding import SetupError
+from .onboarding import BROWSER_ICONS, SetupError
 from .personal import dinner_daily_window, dinner_meal_date
 from .quick_share import QuickShare
 
@@ -37,6 +37,7 @@ ASSETS = {"": ("family.html", "text/html"), "family.css": ("family.css", "text/c
           "family-notes.js": ("family-notes.js", "text/javascript"),
           "family.js": ("family.js", "text/javascript"), "recorder.js": ("recorder.js", "text/javascript")}
 ASSETS.update({path: (path, "image/png") for path in PHOTOS.values()})
+ASSETS.update({name: (name, "image/png") for name in BROWSER_ICONS})
 PEOPLE = ("chris", "lisa")
 BROWSER_OWNERS = {person + suffix: person for person in PEOPLE for suffix in ("", "-tablet", "-desktop")}
 RESULTS = {"queued", "accepted", "unconfirmed", "expired", "unavailable"}

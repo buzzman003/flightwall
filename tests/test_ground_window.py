@@ -40,7 +40,7 @@ def fix(state, side, seconds=0):
 
 @pytest.mark.parametrize("offset,expected", [(3601, False), (3600, True), (301, True), (300, True),
                                               (1, True), (0, False), (-1, False)])
-def test_gate_rotates_for_an_hour_holds_only_last_five_minutes_and_never_presents_a_position(offset, expected):
+def test_gate_holds_for_an_hour_and_never_presents_a_position(offset, expected):
     state = sample(start=offset)
     state["operating_live"] = fix(state, "origin")
     scene = flight_scene(state, NOW)
@@ -51,11 +51,67 @@ def test_gate_rotates_for_an_hour_holds_only_last_five_minutes_and_never_present
         assert scene["gate_origin"] == "B12" and scene["observed_at"] is None
         deck = build_rotation(state, CONFIG, NOW)
         slot, = [item for item in deck if item["view"] == "flight_scene"]
-        assert bool(slot.get("arrival_hold")) == (offset <= 300)
+        assert slot["arrival_hold"]
         if offset > 300:
             assert slot["duration_seconds"] >= 23
-        assert (RotationCursor(deck, 0).tick(deck, 0) == slot) == (offset <= 300)
+        cursor = RotationCursor(deck, 0)
+        assert cursor.tick(deck, 0) == slot
+        assert cursor.tick(deck, 120) == slot
         assert flight_scene(entry_render_state(state, CONFIG, slot, NOW), NOW, CONFIG) == scene
+
+
+@pytest.mark.parametrize("reason", ["household_away", "quiet_hours"])
+def test_paid_pause_can_only_illustrate_the_current_roster_before_out(tmp_path, reason):
+    (tmp_path / "flightaware.key").write_text("test-only")
+    feed = FlightFeeds(tmp_path)
+    state = sample(start=1800)
+    flight, original = state["operating_flight"], state["operating_status"]
+    state["operating_live"] = fix(state, "origin")
+    with patch.object(feed, "_paid_pause_reason", return_value=reason):
+        for record in (None, original):
+            if record:
+                feed._set_operating_status(CONFIG, flight, record)
+            state["operating_status"] = feed.operating_status_for_config(CONFIG, flight, NOW)
+            scene = flight_scene(state, NOW)
+            assert scene["schedule_only"] and scene["ground_event_kind"] == "scheduled_out"
+            assert scene["observed_at"] is None and "gate_origin" not in scene
+            assert "provider_flight_id" not in state["operating_status"]
+            slot, = [s for s in build_rotation(state, CONFIG, NOW) if s["view"] == "flight_scene"]
+            assert slot["arrival_hold"]
+            assert flight_scene(entry_render_state(state, CONFIG, slot, NOW), NOW, CONFIG) == scene
+        assert flight_scene(state, NOW, CONFIG | {"guest_mode": True}) is None
+        assert flight_scene(state, NOW + timedelta(seconds=1800)) is None
+        assert flight_scene(state | {"snapshot": state["snapshot"] | {"last_sync": clock(-7200)}}, NOW) is None
+        assert flight_scene(state | {"snapshot": state["snapshot"] | {"flights": [flight, flight]}}, NOW) is None
+        for change in ({"cancelled": True}, {"phase": "departed_gate"}, {"diverted": True},
+                       {"times": {"actual_out": clock(-20)}}):
+            feed._set_operating_status(CONFIG, flight, original | change)
+            state["operating_status"] = feed.operating_status_for_config(CONFIG, flight, NOW)
+            assert flight_scene(state, NOW) is None
+
+
+@pytest.mark.parametrize("reason", ["daily_limit", "monthly_limit"])
+def test_budget_pause_before_out_uses_only_roster_even_after_restart(tmp_path, reason):
+    (tmp_path / "flightaware.key").write_text("test-only")
+    feed = FlightFeeds(tmp_path)
+    state = sample(start=1200, estimated_out=clock(1500))
+    flight = state["operating_flight"]
+    prior = state["operating_status"] | {"status": "stale", "reason": reason}
+    with patch("flightwall.feeds.request_json") as request:
+        for record in (prior, {"status": "unavailable", "reason": reason}):
+            feed._set_operating_status(CONFIG, flight, record)
+            state["operating_status"] = feed.operating_status_for_config(CONFIG, flight, NOW)
+            assert state["operating_status"]["reason"] == reason
+            assert "provider_flight_id" not in state["operating_status"]
+            scene = flight_scene(state, NOW)
+            assert scene["schedule_only"] and scene["ground_event_at"] == flight["start"]
+            assert any(row.get("arrival_hold") for row in build_rotation(state, CONFIG, NOW))
+            assert flight_scene(state, NOW + timedelta(seconds=1200)) is None
+        for change in ({"phase": "airborne"}, {"cancelled": True}, {"reason": "provider_unavailable"}):
+            feed._set_operating_status(CONFIG, flight, prior | change)
+            state["operating_status"] = feed.operating_status_for_config(CONFIG, flight, NOW)
+            assert flight_scene(state, NOW) is None
+        request.assert_not_called()
 
 
 def test_estimate_takes_precedence_and_the_wheels_off_clock_is_never_pushback():
@@ -64,6 +120,21 @@ def test_estimate_takes_precedence_and_the_wheels_off_clock_is_never_pushback():
     assert flight_scene(sample(scheduled_out=None, scheduled_off=clock(200)), NOW) is None
     scene = flight_scene(sample(start=-600, estimated_out=clock(179)), NOW)
     assert scene["ground_event_kind"] == "estimated_out" and scene["ground_event_at"] == clock(179)
+
+
+def test_final_gate_illustration_never_extends_telemetry_or_overrides_privacy():
+    state = sample(start=-7400, actual_on=clock(-180), actual_in=clock(-10))
+    later = NOW + timedelta(seconds=600)
+    state["operating_live"] = fix(state, "destination")
+    state["operating_status"]["status"] = "stale"
+    scene = flight_scene(state, later)
+    assert scene["phase"] == "gate_in" and scene["observed_at"] is None
+    for change in ({"cancelled": True}, {"diverted": True}, {"flight_id": "other"},
+                   {"times": {"estimated_in": clock(-10)}}, {"status": "unavailable"},
+                   {"times": {"actual_on": clock(-5), "actual_in": clock(-10)}}):
+        assert flight_scene(state | {"operating_status": state["operating_status"] | change}, later) is None
+    assert flight_scene(state | {"backend_available": False}, later) is None
+    assert flight_scene(state, later, CONFIG | {"guest_mode": True}) is None
 
 
 def test_gate_view_waits_for_the_next_normal_poll_without_guessing_pushback():
@@ -132,7 +203,9 @@ def test_actual_gate_clock_survives_an_upcoming_connection_and_stops_without_buy
         feed.poll(CONFIG, selected)
         request.assert_not_called()
     state["operating_status"] = feed.operating_status_for_config(CONFIG, selected, NOW)
-    final = NOW + timedelta(seconds=254)
+    final = NOW + timedelta(seconds=854)
+    state["operating_status"] = feed.operating_status_for_config(CONFIG, selected, final)
+    assert state["operating_status"]["status"] == "stale"
     scene = flight_scene(state, final)
     assert scene["phase"] == "gate_in" and scene["illustrative_ground"] and scene["observed_at"] is None
     assert scene["ground_event_kind"] == "actual_in" and scene["ground_event_at"] == clock(-45)

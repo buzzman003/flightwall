@@ -15,7 +15,8 @@ from .operating_map import _runways, distance_miles, route_endpoints
 FIX_SECONDS = 120
 ROLLOUT_SECONDS = 180
 ILLUSTRATION_SECONDS = 90
-GATE_SECONDS = 5 * 60
+GATE_SECONDS = 5 * 60  # Surface lookup and imminent departure priority.
+GATE_IN_DISPLAY_SECONDS = 15 * 60
 MAX_TAXI_SECONDS = 60 * 60  # Do not hold the TV indefinitely for a missing OFF or IN.
 
 

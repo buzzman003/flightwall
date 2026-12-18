@@ -17,7 +17,7 @@ def test_ramp_meshes_and_instances(variant):
             assert len(v) == 9 and all(map(math.isfinite, v))
             assert math.isclose(math.hypot(*v[3:6]), 1., abs_tol=1e-6)
             assert all(0 <= c <= 1 for c in v[6:])
-    for arriving, length in [(True, 300), (False, 3600)]:
+    for arriving, length in [(True, 900), (False, 3600)]:
         for sec in range(0, length+1, 5):
             draws = list(poses(variant, arriving, sec, .27*sec))
             assert 1 <= len(draws) <= 36
@@ -35,6 +35,17 @@ def test_service_hoses_only_installed_when_parked():
     rolling = dict(poses("B739", False, 1205., 0))
     assert "ramp_fuel" in rolling and "ramp_fuel_hose" not in rolling
     assert "ramp_fuel" not in dict(poses("B739", False, 1200., 0))
+
+
+def test_arrival_services_clear_in_stages_while_unloading_continues():
+    midway = dict(poses("B739", True, 450, 1))
+    assert "ramp_lav" not in midway and "ramp_catering" in midway
+    assert dict(poses("B739", True, 590, 1))["ramp_galley"][1] == 0
+    later = dict(poses("B739", True, 720, 1))
+    assert "ramp_catering" not in later and "ramp_fuel_hose" in later
+    last = dict(poses("B739", True, 840, 1))
+    assert "ramp_fuel" not in last and "ramp_bag0" in last
+    assert "ramp_cable" in last and "ramp_air_hose" in last
 
 
 def test_catering_lifts_after_parking_and_lowers_before_leaving():

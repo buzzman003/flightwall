@@ -29,6 +29,10 @@ trap cleanup EXIT HUP INT TERM
 docker create --name "$CONTAINER" "$IMAGE" >/dev/null
 mkdir -p "$OUTPUT_DIR"
 docker cp "$CONTAINER:/src/dist/FlightWall/." "$OUTPUT_DIR/"
+if [ -e "$OUTPUT_DIR/_internal/libstdc++.so.6" ] || [ -L "$OUTPUT_DIR/_internal/libstdc++.so.6" ]; then
+    echo "Flight Wall must use the host C++ runtime for Batocera graphics." >&2
+    exit 1
+fi
 chmod +x "$OUTPUT_DIR/FlightWall"
 "$OUTPUT_DIR/FlightWall" --help >/dev/null
 BUILT_VERSION=$("$OUTPUT_DIR/FlightWall" --version)

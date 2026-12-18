@@ -149,12 +149,10 @@ With a saved ADSB.lol key, Nearby normally refreshes every 90 seconds
 while the board is awake. The rolling daily limit and flight priority
 still apply. No new key or FlightAware plan is needed.
 
-On eligible operating flights, look just after Where's Buzz? in the hour
-before departure. A 23-second scene shows the ramp crew and the cabin.
-The usual five-minute departure hold still applies. The arrival scene
-shows unloading after the reported gate arrival. These are illustrations.
-Turn off Motion Effects for the original still view. With custom scene
-timing, allow at least 15 seconds for the cabin or 23 for the full loop.
+On eligible operating flights with Motion Effects on, Buzz in 3D takes
+over one hour before estimated pushback. Each 23-second loop shows the
+ramp and cabin, with different surprises as the departure approaches.
+These are illustrations. Use the arrow keys to visit another card.
 
 For an Atlanta flight, open Where's Buzz? in the paired companion and tap
 Listen at ATL. Choose a channel at Airframes. With a recent, clear airport
@@ -439,7 +437,7 @@ Any runway label is an estimate for family viewing only.
 At the arrival gate the first available taxi replay starts after five
 seconds and lasts 20 seconds. Press T during the gate view or replay to
 cycle through taxi in, taxi out and back to the gate. Missing tracks are
-skipped. The five-minute gate window still ends on time. Replays need
+skipped. The 15-minute gate window still ends on time. Replays need
 the board to have been running during the flight. Restarting clears them.
 For the optional free key and local switch see docs/CLI.txt.
 
@@ -447,10 +445,15 @@ During an operating flight, look immediately after Where’s Buzz? for Buzz
 in 3D. S → Cards lets you hide it. In S →
 Timing, choose 20 seconds for a full orbit and a right-seat view.
 
-For a matching FlightAware update the TV can switch to a gate scene five
-minutes before estimated pushback. If the estimate is missing it uses
+For a matching FlightAware update the TV can switch to a gate scene one
+hour before estimated pushback. If the estimate is missing it uses
 the scheduled gate time. Actual gate departure starts the taxi-out view.
 Once airborne, normal rotation resumes until approach.
+
+If both adults are away, quiet hours apply or a tracking limit is reached, a fresh,
+unambiguous operating schedule can still show the simulated gate scene.
+The screen says SCHEDULE ONLY and stops at scheduled departure unless
+tracking resumes. No location, pushback or arrival is inferred.
 
 During automatic rotation the TV switches to Buzz in 3D and stays there
 when a recent matching fix is below 5,000 feet above the destination field
@@ -465,8 +468,9 @@ changes the view to taxi in. This is a visual estimate. If ground coverage stops
 the TV can show an illustrated landing for up to 90 seconds from touchdown
 without a position marker. Ground tracking for this view lasts at most
 three minutes in rollout. The taxi view can continue with a fresh flight
-status even without a position. The arrival gate stays up until five
-minutes after the reported gate-in time. A late report shortens that view.
+status even without a position. The arrival gate stays up until 15
+minutes after the reported gate-in time. A late report shortens that view,
+and the next departure takes priority in its final five minutes.
 Each taxi hold lasts at most an hour. Manual controls still work.
 Gate checks continue at the usual interval when enabled. Ground scenes
 are illustrations. An aircraft marker requires a recent matched position.

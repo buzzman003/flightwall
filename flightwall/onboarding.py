@@ -22,6 +22,14 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 from .config import DEFAULT_TEXT_MODEL, private_json, validate
 from .agenda_google_tasks import TasksClient
 
+BROWSER_ICONS = ("plane-32.png", "plane-180.png")
+SETUP_ASSETS = {
+    "/setup": ("index.html", "text/html; charset=utf-8"),
+    "/setup/app.js": ("app.js", "text/javascript; charset=utf-8"),
+    "/setup/style.css": ("style.css", "text/css; charset=utf-8"),
+    **{"/setup/" + name: (name, "image/png") for name in BROWSER_ICONS},
+}
+
 WIZARD_SETTINGS = frozenset({
     "chris_agenda_enabled",
     "timezone", "rotation_seconds", "flight_focus_seconds", "flight_window_before_minutes",
@@ -506,10 +514,8 @@ class OnboardingRouter:
                 return self._invites().handle(handler, method, path)
             origin, secure = self._origin(handler)
             route = "/setup" if parsed.path.casefold() == "/setup" else parsed.path.rstrip("/")
-            if method == "GET" and route in ("/setup", "/setup/app.js", "/setup/style.css"):
-                filename, mime = {"/setup": ("index.html", "text/html; charset=utf-8"),
-                                  "/setup/app.js": ("app.js", "text/javascript; charset=utf-8"),
-                                  "/setup/style.css": ("style.css", "text/css; charset=utf-8")}[route]
+            if method == "GET" and route in SETUP_ASSETS:
+                filename, mime = SETUP_ASSETS[route]
                 self._reply(handler, 200, (self.asset_dir / filename).read_bytes(), content_type=mime)
                 return True
             if method == "GET" and route == "/setup/oauth/callback":

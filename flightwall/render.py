@@ -428,7 +428,8 @@ def _flight_scene_board(draw, state, now, scene, image=None):
         gate = scene.get("gate_"+side)
         field = scene[side] + (" / GATE "+gate if gate else " / GATE UNAVAILABLE")
         _text(draw, (256, 154), "TOUCHDOWN REPORTED" if rollout else field, GREEN, 2, align="center")
-        _text(draw, (256, 184), "NO GROUND POSITION", MUTED, 2, align="center")
+        caption = "SCHEDULE ONLY / TRACKING PAUSED" if scene.get("schedule_only") else "NO GROUND POSITION"
+        _text(draw, (256, 184), caption, MUTED, 2, align="center")
         _text(draw, (15, 211), "FLIGHTAWARE / LANDING EVENT" if rollout else "ILLUSTRATED VIEW", MUTED)
         return
     adsb = scene.get("position_source") == "ADSB.lol"

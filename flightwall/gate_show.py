@@ -114,8 +114,7 @@ def plan(scene, elapsed, cue=None, *, night=False):
     # Pivot around the terminal end. Arrival and departure use different clocks.
     bridge = 1.-_ease((sec-7)/30) if arriving else _ease((210-sec)/100)
     t = elapsed % 23
-    # Pick a different insert on successive returns to the card. At five
-    # minutes the normal rotation gives way to a continuous gate sequence.
+    # Vary the insert across both continuous cycles and returns to the card.
     anchor = (datetime.fromisoformat(scene["ground_event_at"]).timestamp()
               if scene.get("history_replay") else datetime.fromisoformat(scene["now"]).timestamp()-elapsed)
     cycle = int(elapsed//23) + round(anchor)//60

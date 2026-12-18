@@ -7,6 +7,7 @@ The meshes are built once per variant. A frame needs only instance offsets.
 from math import cos, pi, sin, sqrt
 
 from .aircraft_mesh import FORWARD_PLUG, _AFT_PLUG, _hatch, _panel, _rod
+from .arrival import GATE_IN_DISPLAY_SECONDS
 
 
 _GROUND = -3.45
@@ -350,15 +351,16 @@ def _dock(clock, start, finish, duration=22.):
 def poses(aircraft_type, arriving, seconds, elapsed):
     """Yield (batch, offset) for the illustrative stand, never for an active taxi.
 
-    seconds counts down to OUT or up from IN. Arrival activity is condensed
-    into five minutes. Only short repeating movements use the shot clock.
+    seconds counts down to OUT or up from IN. Only short repeating
+    movements use the shot clock.
     """
     short = aircraft_type == "B738"
     fwd, aft = (FORWARD_PLUG, -_AFT_PLUG) if short else (0., 0.)
     clock = seconds if arriving else 3600.-seconds
 
-    def route(approach, depart_start, depart_finish):
-        return _dock(clock, approach, 360.) if arriving else _dock(clock, depart_start, depart_finish)
+    def route(approach, depart_start, depart_finish, arrival_finish):
+        return (_dock(clock, approach, arrival_finish) if arriving
+                else _dock(clock, depart_start, depart_finish))
 
     # The service trucks approach from the open side of their lane. Connect
     # hoses only when fully stationary, and remove before the reverse journey.
@@ -368,7 +370,9 @@ def poses(aircraft_type, arriving, seconds, elapsed):
         ("lav", 24., 60., 720., -6., 13.5+aft, "lav_hose"),
         ("fuel", 48., 780., 2400., 13., -4., "fuel_hose"),
     ):
-        distance = route(lead, start, end)
+        # Power and air stay connected. The lavatory truck clears first.
+        finish = {"lav": 6*60, "fuel": 13*60}.get(name, GATE_IN_DISPLAY_SECONDS+30)
+        distance = route(lead, start, end, finish)
         if distance is not None:
             position = (x + (68. if x>0 else -68.)*distance, 0., z)
             yield "ramp_"+name, position
@@ -378,16 +382,17 @@ def poses(aircraft_type, arriving, seconds, elapsed):
                     yield "ramp_crew", (x, 0., z-1.32)
                     yield f"ramp_handle{round(3+3*sin(elapsed*2))}", (x, 0., z-1.32)
 
-    distance = route(62., 180., 2040.)
+    catering_end = 10*60 if arriving else 2040.
+    distance = route(62., 180., 2040., catering_end)
     if distance is not None:
-        since = clock-62. if arriving else min(clock-180., 2040.-clock)
+        since = min(clock-(62. if arriving else 180.), catering_end-clock)
         lift = _smooth((since-22.)/10.)
         position = (6.21+distance*68., 0., -16.08+fwd)
         yield "ramp_catering", position
         yield "ramp_galley", (position[0], lift*1.23, position[2])
         yield f"ramp_scissor{round(lift*8)}", position
 
-    distance = route(7., 934., 3360.)
+    distance = route(7., 934., 3360., GATE_IN_DISPLAY_SECONDS)
     if distance is not None:
         if distance == 0:
             yield "ramp_bays", (0., 0., 0.)

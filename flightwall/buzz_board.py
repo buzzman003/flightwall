@@ -175,6 +175,17 @@ def operating_scene_leg(status, config, now):
     if not roster:
         return None
     legs = roster[2]
+    feed, tracked = status.get("operating_status"), status.get("operating_flight")
+    if isinstance(feed, dict) and feed.get("status") in ("paused_away", "paused_quiet_hours", "paused_budget"):
+        if (config.get("flightaware_enabled") is not True or not card_enabled("trip_summary", config)
+                or not isinstance(tracked, dict) or not tracked.get("id")
+                or feed.get("scheduled_preview_id") != tracked["id"]):
+            return None
+        eligible = [leg for leg in legs if leg.end > now]
+        if (not eligible or eligible[0].row != tracked or eligible[0].start <= now
+                or any(other.start < eligible[0].end for other in eligible[1:])):
+            return None
+        return eligible[0]
     leg = _matched_leg(status, config, now, legs)
     if leg and status["operating_status"].get("phase") in ("scheduled", "at_gate"):
         if any(leg.start < other.start <= now < other.end for other in legs):

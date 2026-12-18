@@ -29,6 +29,19 @@ def _scene(phase, fix=False):
                 gate_origin="B18", gate_destination="C3", aircraft_type="B738")
 
 
+def test_paused_tracking_labels_the_schedule_on_both_display_paths():
+    scene = dict(_scene("gate_out"), schedule_only=True, ground_event_kind="scheduled_out")
+    with patch.object(ImageDraw.ImageDraw, "text") as text:
+        hud(scene, SIZE, False, False)
+        labels = [call.args[1] for call in text.call_args_list]
+        assert "SCHEDULED OUT" in labels
+        assert "SCHEDULE ONLY   /   LIVE UPDATES PAUSED" in labels
+    draw = ImageDraw.Draw(Image.new("RGB", render.BASE_SIZE))
+    with patch.object(render, "_text", wraps=render._text) as text:
+        render._flight_scene_board(draw, {}, NOW, scene)
+        assert "SCHEDULE ONLY / TRACKING PAUSED" in {call.args[2] for call in text.call_args_list}
+
+
 @pytest.mark.parametrize("phase,label,clock,gate", [
     ("gate_out","ESTIMATED OUT","3:02 PM EST","B18"), ("taxi_out","LEFT GATE","3:02 PM EST","B18"),
     ("taxi_in","TOUCHDOWN","2:02 PM CST","C3"), ("gate_in","AT GATE","2:02 PM CST","C3")])

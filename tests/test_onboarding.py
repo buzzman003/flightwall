@@ -62,6 +62,28 @@ class OnboardingTests(unittest.TestCase):
     def tearDown(self):
         self.temporary.cleanup()
 
+    def test_browser_icons_are_available_before_pairing(self):
+        from PIL import Image
+
+        for page in ("/companion", "/setup", "/setup/lisa"):
+            with self.subTest(page=page):
+                response = self.call(page, method="GET", authenticated=False)
+                self.assertEqual(response.status, 200)
+                head = response.wfile.getvalue().decode().split("</head>")[0]
+                prefix = "/companion" if page == "/companion" else "/setup"
+                for rel, size in (("icon", 32), ("apple-touch-icon", 180)):
+                    path = f"{prefix}/plane-{size}.png"
+                    self.assertIn(f'rel="{rel}"', head)
+                    self.assertIn(f'sizes="{size}x{size}" href="{path}"', head)
+                    icon = self.call(path, method="GET", authenticated=False)
+                    self.assertEqual(icon.status, 200)
+                    self.assertEqual(icon.reply_headers["Content-Type"], "image/png")
+                    self.assertNotIn("Set-Cookie", icon.reply_headers)
+                    with Image.open(icon.wfile) as image:
+                        self.assertEqual(image.format, "PNG")
+                        self.assertEqual(image.size, (size, size))
+                        image.verify()
+
     def call(self, path, body=None, *, method="POST", headers=None, authenticated=True):
         actual = {}
         if authenticated:

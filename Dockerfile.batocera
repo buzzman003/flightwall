@@ -24,6 +24,9 @@ COPY flightwall_entry.py /src/flightwall_entry.py
 RUN python -m PyInstaller --clean --noconfirm --onedir --name FlightWall \
     --add-data assets:assets --collect-all pygame --collect-all OpenGL \
     --collect-data tzdata flightwall_entry.py
+# Use Batocera's C++ runtime. Bookworm's older copy shadows Mesa's
+# dependencies (including SPIRV-Tools) and prevents GLX context creation.
+RUN rm -f /src/dist/FlightWall/_internal/libstdc++.so.6
 COPY batocera/collect-licenses.py /src/collect-licenses.py
 RUN python /src/collect-licenses.py /src/dist/FlightWall/licenses
 CMD ["/src/dist/FlightWall/FlightWall", "--help"]

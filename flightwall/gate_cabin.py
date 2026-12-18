@@ -11,6 +11,7 @@ and https://www.delta.com/us/en/aircraft/boeing/737-900er
 from math import cos, sin, pi, tau
 
 from .aircraft_mesh import _panel, _rod
+from .arrival import GATE_IN_DISPLAY_SECONDS
 
 
 _INK = (.036, .056, .123)
@@ -369,8 +370,9 @@ def parts(aircraft_type):
 
 
 def _occupancy(arriving, seconds):
-    # Time-lapse only. Arrival shows the flow towards the bridge over five minutes.
-    fraction = 1.-(seconds-40.)/260. if arriving else (40*60-seconds)/(32*60)
+    # Start deplaning once the bridge docks, then thin the queue until the end.
+    fraction = (1.-(seconds-40.)/(GATE_IN_DISPLAY_SECONDS-40.) if arriving
+                else (40*60-seconds)/(32*60))
     return min(1., max(0., fraction))
 
 

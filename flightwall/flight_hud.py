@@ -398,6 +398,8 @@ def hud(scene, size, inside, night, *, shot=None):
             caption += "   /   ADSB.lol"
     elif replay:
         caption = "SAMPLE TRACK" if scene.get("preview") else "ADSB.lol   /   RECORDED POSITIONS"
+    elif scene.get("schedule_only"):
+        caption = "SCHEDULE ONLY   /   LIVE UPDATES PAUSED"
     elif overview:
         caption = "NO GROUND POSITION"
     elif scene.get("preview"):

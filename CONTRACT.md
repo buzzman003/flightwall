@@ -153,9 +153,9 @@ Never spend on playback. No automated Airframes recording or rebroadcast.
 
 ## 0.4.103 Illustrated turnaround and Nearby cadence
 
-An eligible matched predeparture scene may rotate from 60 minutes before
-estimated OUT (scheduled OUT fallback). Only the final five minutes may
-hold the board. Keep existing taxi lookup windows, replay priority, arrival
+From 0.4.113, an eligible animated predeparture scene holds from 60 minutes
+before estimated OUT (scheduled OUT fallback). With motion disabled only
+the final five minutes hold. Keep existing taxi lookup windows, replay priority, arrival
 expiry and actual OOOI requirements. Show the tug moving the aircraft only
 after actual OUT, for at most 35 seconds from receipt within the first 125
 seconds, yielding to observed positions. The gate scene is an illustration,
@@ -431,11 +431,16 @@ Neither runway hints nor animations are suitable for navigation.
 
 ## 0.4.78 Gate to gate and retained media
 
-The operating animation may hold at the gate from five minutes before
+The operating animation may hold at the gate from one hour before
 estimated OUT (scheduled OUT fallback). Wait for actual OUT for taxi out.
 After the existing landing and rollout hold, taxi in may continue through
-actual IN. Release the arrival gate five minutes after IN or earlier for
-an imminent next leg. Require the same fresh matched operating status and
+actual IN. Release the arrival gate 15 minutes after IN or earlier for
+an imminent next leg. Only confirmed IN may outlive a fresh provider poll.
+During a household, quiet-hours or budget pause, permit a labeled roster-only
+illustration in the hour before scheduled OUT. Never reuse telemetry or
+authorize radio or replay with this fallback. Honor known cancellations,
+diversions and actual departures.
+Require the same fresh roster, matched operating leg and
 card eligibility at every step. Cap each taxi at one hour. Keep the faster
 polling confined to approach and rollout. Illustrate ground activity without
 claiming a taxi route. Show a ground fix only when matched, near the field,

@@ -39,9 +39,9 @@ def test_illustrated_boarding_and_arrivals_have_opposite_progress():
     empty, early, late, full = [_seated(False, minutes*60) for minutes in (60, 34, 15, 8)]
     assert not empty and empty < early < late < full
     assert _seated(False, 0) == full == _seated(True, 0) == _seated(True, 40)
-    assert full > _seated(True, 90) > _seated(True, 215) > _seated(True, 295)
-    assert not _seated(True, 300)
-    for arriving, seconds in ((False, 3600), (False, 480), (True, 40), (True, 300)):
+    assert full > _seated(True, 180) > _seated(True, 330) > _seated(True, 600) > _seated(True, 810)
+    assert not _seated(True, 900)
+    for arriving, seconds in ((False, 3600), (False, 480), (True, 40), (True, 900)):
         assert not any("_legs_" in name or name.endswith("_open") for name, _ in _poses(arriving, seconds))
 
 

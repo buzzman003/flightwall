@@ -69,10 +69,11 @@ def test_runway_fix_keeps_focus_through_a_slow_exit_fix_and_gate_in():
     assert not any(slot["view"] == "operating_map" for slot in cleared)
     off_strip["operating_status"].update(phase="at_gate")
     off_strip["operating_status"]["times"]["actual_in"] = NOW.isoformat()
-    at_gate = build_rotation(off_strip, CONFIG, NOW + timedelta(seconds=299))
-    assert cursor.tick(at_gate, 299)["arrival_hold"]
-    expired = build_rotation(off_strip, CONFIG, NOW + timedelta(seconds=300))
-    assert cursor.tick(expired, 300)["view"] == "buzz_board"
+    for age in (299, 300, 301, 899):
+        at_gate = build_rotation(off_strip, CONFIG, NOW + timedelta(seconds=age))
+        assert cursor.tick(at_gate, age)["arrival_hold"]
+    expired = build_rotation(off_strip, CONFIG, NOW + timedelta(seconds=900))
+    assert cursor.tick(expired, 900)["view"] == "buzz_board"
     assert not cursor.following_arrival
     assert not any(slot["view"] == "flight_scene" for slot in expired)
 

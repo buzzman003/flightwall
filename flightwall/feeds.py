@@ -652,7 +652,7 @@ class FlightFeeds:
         if (selected and status.get("phase") == "at_gate" and selected.get("id") != status.get("flight_id")
                 and config.get("guest_mode") is False and config.get("flightaware_enabled") is True
                 and all(card_enabled(view, config) for view in ("details", "buzz_board", "flight_scene"))):
-            from .arrival import GATE_SECONDS
+            from .arrival import GATE_IN_DISPLAY_SECONDS, GATE_SECONDS
             if (status_stamp(selected["start"]) - now).total_seconds() > GATE_SECONDS:
                 for row in snapshot["flights"]:
                     if not isinstance(row, dict) or row.get("id") != status.get("flight_id"):
@@ -662,7 +662,7 @@ class FlightFeeds:
                     if status is self.operating_status and self._operating_terminal != flight_identity(row, config):
                         continue
                     gate = confirmed_gate_arrival(status, row, now)
-                    if gate and (now - gate[0]).total_seconds() < GATE_SECONDS:
+                    if gate and (now - gate[0]).total_seconds() < GATE_IN_DISPLAY_SECONDS:
                         return copy.deepcopy(row)
         return selected
 
@@ -684,7 +684,26 @@ class FlightFeeds:
             return {**base, "status": "outside_window"}
         selected = flight_identity(flight, config)
         if identity != selected or self._operating_terminal != selected:
-            if reason := self._paid_pause_reason(config, now, purpose="household"):
+            reason = self._paid_pause_reason(config, now, purpose="household")
+            budget_pause = (not reason and identity == selected and result.get("status") in ("stale", "unavailable")
+                            and result.get("reason") in ("daily_limit", "monthly_limit")
+                            and status_stamp(flight["start"]) > now)
+            if reason or budget_pause:
+                # A paid pause may still illustrate the roster. Don't obscure a
+                # known cancellation, diversion, early departure or actual IN.
+                times = result.get("times")
+                scheduled = (result.get("phase") == "scheduled" and isinstance(times, dict)
+                             and not any(result.get(k) for k in ("cancelled", "diverted", "blocked"))
+                             and not any(times.get("actual_"+k) for k in ("out", "off", "on", "in")))
+                no_lookup = (budget_pause and result.get("status") == "unavailable"
+                             and not any(result.get(k) for k in ("phase", "times", "provider_flight_id",
+                                                                  "cancelled", "diverted", "blocked")))
+                if flight.get("id") and (identity != selected or scheduled or no_lookup):
+                    base["scheduled_preview_id"] = flight["id"]
+                if budget_pause:
+                    if "scheduled_preview_id" not in base:
+                        return fresh_status(result, now)
+                    return {**base, "status": "paused_budget", "reason": result["reason"]}
                 status = "paused_quiet_hours" if reason == "quiet_hours" else "paused_away"
                 return {**base, "status": status, "reason": reason}
         if identity != selected:

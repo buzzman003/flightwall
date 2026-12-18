@@ -107,7 +107,7 @@ def test_matched_poll_to_tv_handoff_uses_the_same_arrival_phase(provider):
             (30, (report(actual_on=at(29).isoformat()), ground(30)), "rollout"),
             (45, (ground(45, latitude=33.641),), "taxi_in"),
             (165, (report(actual_on=at(29).isoformat(), actual_in=at(160).isoformat()),), "gate_in"),
-            (459, (), "gate_in"), (460, (), None)):
+            (460, (), "gate_in"), (1059, (), "gate_in"), (1060, (), None)):
         poll(t, *replies)
         state = {"snapshot": {"flights": [FLIGHT], "demo": False, "last_sync": at(t).isoformat()},
                  "config": config, "operating_flight": FLIGHT, "operating_live": feed.live,

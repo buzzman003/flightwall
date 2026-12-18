@@ -117,7 +117,8 @@ def test_gate_replay_keeps_ends_separate_and_never_interpolates_across_gaps():
     assert scene["phase"] == "taxi_out" and scene["observed_at"] == clock(-7440)
     assert scene["taxi_coverage"] == {"samples": 4, "hits": 2}
     assert scene["taxi_bearing"] == pytest.approx(90.)
-    assert flight_scene(state, NOW + timedelta(seconds=290)) is None
+    assert flight_scene(state, NOW + timedelta(seconds=290))["phase"] == "taxi_out"
+    assert flight_scene(state, NOW + timedelta(seconds=890)) is None
 
 
 @pytest.mark.parametrize("section,change", [

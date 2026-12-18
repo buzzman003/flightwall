@@ -1,3 +1,19 @@
+0.4.113 GATE ANIMATION AND BROWSER ICONS
+
+On Batocera the bundled libstdc++ prevented Mesa from loading SPIRV-Tools
+(missing GLIBCXX_3.4.32). With the host library, the prior build displayed
+the Radeon-rendered aircraft and animated guest shots. The Linux package
+must omit this library. Verify the released build on a normal launch.
+Check automatic departure priority at 60 minutes and arrival expiry at
+15 minutes from confirmed IN, including after live telemetry expires.
+Check the schedule-only caption on both renderers during a paid pause.
+The fallback ends at scheduled OUT. Confirm no live fix, assigned gate,
+radio or history is attached. Check unloading and deplaning at minute 12.
+
+Check the Companion, setup and phone invitation pages before pairing.
+The tab and touch icons are local PNG assets. Existing home screen
+shortcuts may keep a cached icon until the shortcut is added again.
+
 0.4.112 ROTATION GRANTS
 
 Synthetic tests check the early wake boundary, removed and cancelled legs,

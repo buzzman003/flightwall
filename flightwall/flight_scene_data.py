@@ -8,19 +8,20 @@ Distances are statute miles and airport coordinates are [longitude, latitude].
 from datetime import datetime, timezone
 import math
 
-from .arrival import FIX_SECONDS, GATE_SECONDS, ILLUSTRATION_SECONDS, MAX_TAXI_SECONDS, arrival_stage
+from .arrival import (FIX_SECONDS, GATE_IN_DISPLAY_SECONDS, GATE_SECONDS,
+                      ILLUSTRATION_SECONDS, MAX_TAXI_SECONDS, arrival_stage)
 from .buzz_board import operating_scene_leg
 from .card_preferences import card_enabled
 from .datalink import for_scene as datalink_for_scene
-from .flight_alerts import provider_gate, provider_timeline, scene_aircraft, stamp
+from .flight_alerts import (MAX_STATUS_AGE, confirmed_gate_arrival, provider_gate,
+                            provider_timeline, scene_aircraft, stamp)
 from .flight_surface import GATE_PHASES, TAXI_PHASES, _elevations
 from .household_policy import _operating_map_available
 from .operating_map import distance_miles, route_endpoints
 from .taxi_display import attach_taxi, matched_taxi, recent_fix
 from .trip_weather import CACHE_MAX_AGE, MAX_TRIP_AIRPORTS, METAR_MAX_AGE, _decode_token, _references
 
-# The service sequence is a normal rotating illustration. The five-minute
-# hold and the ADS-B surface polling window remain independent of this hour.
+# The illustrated departure hold does not expand ADS-B surface polling.
 TURNAROUND_SECONDS = 60 * 60
 
 
@@ -141,7 +142,7 @@ def _scene_event(provider, now):
     event = stamp(timeline["events"][expected[1]])
     age = (now - event).total_seconds()
     if phase == "at_gate":
-        return ("gate_in", expected[2], event) if age < GATE_SECONDS else None
+        return ("gate_in", expected[2], event) if age < GATE_IN_DISPLAY_SECONDS else None
     if phase in TAXI_PHASES and age >= MAX_TAXI_SECONDS:
         return None
     return phase, expected[2], event
@@ -172,12 +173,30 @@ def flight_scene(state, now, config=None):
     live, flight, provider = (state.get(k) for k in ("operating_live", "operating_flight", "operating_status"))
     if not all(isinstance(row, dict) for row in (flight, provider)):
         return None
-    if (not isinstance(flight.get("id"), str) or not flight["id"]
-            or not isinstance(provider.get("provider_flight_id"), str) or not provider["provider_flight_id"]):
+    schedule_only = provider.get("status") in ("paused_away", "paused_quiet_hours", "paused_budget")
+    if not isinstance(flight.get("id"), str) or not flight["id"]:
+        return None
+    if not schedule_only and (not isinstance(provider.get("provider_flight_id"), str) or not provider["provider_flight_id"]):
         return None
     try:
         now = now.astimezone(timezone.utc)
-        target = _scene_event(provider, now)
+        if schedule_only:
+            event = stamp(flight["start"])
+            if (not 0 < (event - now).total_seconds() <= TURNAROUND_SECONDS
+                    or any(provider.get(k) for k in ("provider_flight_id", "phase", "times", "cancelled", "blocked", "diverted"))):
+                return None
+            target = ("gate_out", "scheduled_out", event)
+        else:
+            target = _scene_event(provider, now)
+        # Polling stops at actual IN. A final, matched gate clock can outlive
+        # live data freshness, but never carry forward a position or estimate.
+        if not target and provider.get("phase") == "at_gate":
+            gate = confirmed_gate_arrival(provider, flight, now)
+            if (gate and (now - gate[1]).total_seconds() > MAX_STATUS_AGE
+                    and (now - gate[0]).total_seconds() < GATE_IN_DISPLAY_SECONDS):
+                # Recheck the order of the original gate/landing clocks at
+                # capture time. Never mark the live status itself fresh.
+                target = _scene_event(dict(provider, status="fresh"), gate[1])
         if not target:
             return None
         phase, kind, event = target
@@ -191,7 +210,7 @@ def flight_scene(state, now, config=None):
         if phase in GATE_PHASES:
             live = None  # Gate clocks never place an aircraft on the map.
         side = "origin" if phase in ("gate_out", "taxi_out") else "destination"
-        track = matched_taxi(state, config, phase)
+        track = None if schedule_only else matched_taxi(state, config, phase)
         airport_fix = recent_fix(track, phase, event, now, endpoints) if track else None
         if airport_fix and phase in TAXI_PHASES and not _at_field(airport_fix, endpoints, flight, side):
             airport_fix = None
@@ -247,6 +266,9 @@ def flight_scene(state, now, config=None):
                 scene["motion_disabled"] = True
             if phase == "gate_out" and (event - now).total_seconds() > GATE_SECONDS:
                 scene["gate_preview"] = True
+        if schedule_only:
+            scene["schedule_only"] = True
+            return scene  # No telemetry, radio, gate assignment or flight history.
         for key in ("gate_origin", "gate_destination"):
             gate = provider_gate(provider.get(key))
             if gate:
