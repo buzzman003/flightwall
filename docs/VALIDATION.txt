@@ -1,3 +1,13 @@
+0.4.111 FIREPLACE
+
+On Batocera, the local mpv player looped a muted fullscreen copy of
+Kaminfeuer.webm by Larvis, licensed CC BY-SA 4.0.
+https://commons.wikimedia.org/wiki/File:Kaminfeuer.webm
+https://creativecommons.org/licenses/by-sa/4.0/
+The movie is installed separately under /userdata/system/flightwall-fireplace.
+The paired controls require that local movie and an active Flight Wall window.
+The one-hour player was tested separately from the browser control.
+
 0.4.110 BROADCASTIFY CALLSIGN AUDIO
 
 Synthetic tests exercise channel and URL validation, MP3 and speech

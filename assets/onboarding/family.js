@@ -787,6 +787,7 @@ function draw(next) {
   drawPantry();
   drawPickProgress();
   drawIdeas();
+  $('fireplace').hidden=!next.fireplace;
   $('focus').textContent=next.photos ? (next.photos.mode==='only'?'Album only':'Extra album time')+' until '+at(next.photos.until):'Usual rotation';
   window.familyMedia?.draw?.(next.media);
 }
@@ -1332,6 +1333,14 @@ $('close').onclick=()=>$('editor').close();
 $('editor').addEventListener('close',()=>{
   if(pantryDirty && data){pantryDirty=false;refresh();shopping.reload();}
 });
+for(const start of [true,false]) $(start?'fireStart':'fireStop').onclick=async()=>{
+  $('fireStart').disabled=$('fireStop').disabled=true;
+  try {
+    await api('apply',{action:'fireplace',start,id:newId(),confirm:true});
+    $('fireStatus').textContent=start?'Fireplace on the TV.':'Fireplace stopped.';
+  } catch(e) { $('fireStatus').textContent=e.message; }
+  finally { $('fireStart').disabled=$('fireStop').disabled=false; }
+};
 $('confirm').onsubmit=async event=>{
   event.preventDefault();
   if($('apply').disabled || $('apply').hidden || $('mealActions').hidden) return;

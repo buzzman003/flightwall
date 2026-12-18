@@ -283,6 +283,7 @@ class Companion:
                     recipe = self.callbacks["companion_recipe"](row["number"], str(target), generation)
                     if recipe in RESULTS:
                         break
+        from . import fireplace
         focus = board.get("photo_focus")
         if focus and datetime.fromisoformat(focus["until"]) <= now:
             focus = None
@@ -341,6 +342,7 @@ class Companion:
                 "dates": [str(day + timedelta(days=i)) for i in range(7)], "library": library,
                 "menuDate": str(target), "todayClosed": closed, "menuSource": ideas.get("source"),
                 "inspirationOffer": person == "lisa" and config.get("inspiration_enabled") is False,
+                "fireplace": fireplace.available(now),
                 "timezone": config["timezone"], "photos": focus, "buzz": buzz_summary(board, config, now),
                 "meals": meals, "options": options, "generation": ideas.get("generation") if options else None,
                 "recipe": recipe if recipe in RESULTS else None,
@@ -353,6 +355,16 @@ class Companion:
         action = body.get("action")
         fields = {k: v for k, v in body.items() if k not in ("id", "confirm", "action")}
         args = {"request_id": request}
+        if action == "fireplace" and set(fields) == {"start"} and type(fields["start"]) is bool:
+            from . import fireplace
+            config = self.parent.config_getter()
+            if config.get("demo") is not False or config.get("guest_mode") is not False:
+                raise ValueError
+            try:
+                fireplace.control(fields["start"], now.astimezone(ZoneInfo(config["timezone"])))
+            except Exception as exc:
+                raise SetupError("Open Flight Wall on the TV and try again.") from exc
+            return {"saved": True}
         if action in ("video_settings", "remove_video"):
             if self.parent.config_getter().get("couple_photos_enabled") is not True:
                 raise SetupError("Family media is unavailable.")
