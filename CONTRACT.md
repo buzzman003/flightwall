@@ -1,3 +1,31 @@
+## 0.4.110 Private Atlanta listener
+
+The local TV process reads three owner-only regular files from its private
+data directory. Use mode 0600 inside the mode 0700 directory. Never package
+them, send them to the browser or upload them as release assets.
+
+- `broadcastify-calls.key` is a JSON object with `api_key`, `key_id` and
+  `app_id` for an approved [Broadcastify Calls client](https://support.broadcastify.com/hc/en-us/articles/50488286518427-Broadcastify-Calls-Client-API).
+- `openai.key` is the existing private transcription key. Only short radio
+  samples go to OpenAI. The local matcher never prompts with a flight number.
+- `broadcastify-listen.json` has exactly `schema` set to 1, `timezone` set
+  to an IANA zone, `operating_day` in YYYY-MM-DD and `legs` set to one to
+  twelve digests from `broadcastify_radio.leg_id`. Each is lowercase SHA-256
+  of `DALnumber|origin|destination|start` with no leading zeros on the
+  number, uppercase IATA airports and the roster start in whole Unix seconds.
+  A changed roster start requires renewed authorization. The local day
+  must match both the clock and the departure. No grant means no requests.
+
+Require a verified live operating scene in the active deck. History,
+guest, demo, sleep, loss of focus and sharing suppress listening. Only the
+matching focused live scene may play a clip. Atlanta channels are selected
+by phase and proximity. They do not indicate which radio the pilot tuned.
+No audio enters a replay, API response or log. Up to eight captioned
+matches wait in RAM, eligible for under 15 minutes. Discard on leg change.
+The private usage file counts up to 700 live queries, 900 candidate clips
+and 3,600 rounded audio seconds per leg across restarts. The provider's
+monthly dollar limit is managed separately. Never raise it automatically.
+
 ## 0.4.109 Operating flight reports
 
 Use fresh operating roster context and the existing private Airframes

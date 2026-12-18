@@ -5,6 +5,7 @@ from pathlib import Path
 
 from .airframes import channel_label
 from .airframes_listen import LiveCall
+from .broadcastify_radio import BroadcastifyRadio
 from .flight_radio import RadioCache, callsign, logo, _load
 
 
@@ -28,6 +29,7 @@ class RadioPlayback:
         self.cache = RadioCache(root) if root else None
         self.live_seen = set()
         self.listen = None
+        self.broadcast = BroadcastifyRadio(self.root)
         self.channel = self.row = self.mark = self.session = None
         self.next_check = self.until = self.tick = 0.
         self.enabled = False
@@ -89,6 +91,7 @@ class RadioPlayback:
         return self.caption
 
     def stop(self):
+        self.broadcast.stop()
         if self.listen:
             self.listen.stop()
             self.listen = None
@@ -100,13 +103,19 @@ class RadioPlayback:
 
     @property
     def holding(self):
-        return self.row is not None
+        return self.row is not None or self.broadcast.playing is not None
 
     def update(self, scene, key, now, tick, serial=None, *, live_departure=None):
         """Mutate only the local HUD. Pausing the live rotation still listens."""
         scene.pop("radio", None)
         self.status(tick)
         replay = bool(scene.get("history_replay"))
+        # Broadcastify has its own leg grant. It does not require an Airframes
+        # subscription and cannot interrupt audio from another provider.
+        if (serial is None and not self.row and not self.listen
+                and self.broadcast.present(scene, key, live_departure, now)):
+            return
+        self.broadcast.stop()
         if not self.enabled or not key or scene.get("taxi_replay") or scene.get("preview"):
             self.stop()
             return

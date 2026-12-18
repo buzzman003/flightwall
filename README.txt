@@ -1,3 +1,23 @@
+FLIGHT WALL 0.4.110 — ATLANTA RADIO ON THE LIVE FLIGHT
+
+On an authorized operating day, leave the TV on the live 3D card or pause
+rotation there to hear matching Atlanta calls. While other cards rotate,
+the display checks relevant channels and can bring recent matches back
+when the aircraft returns. Changing cards stops the current sound.
+
+Look for Broadcastify Calls, ATL, the channel, UTC time and an automatic
+caption. You may hear a controller, a pilot or another person mentioning
+the flight. Calls can be missed or misheard. This is a family display only.
+There is no speaker identification, stored audio or Broadcastify replay.
+Airframes coverage and history reports describe a separate service.
+
+This feature starts off. It needs a private local listening grant for
+the exact operating legs, a Broadcastify Calls developer account with
+credit and an OpenAI API key. Short radio calls, including candidate calls
+that do not match, go to OpenAI for transcription. Both services can bill
+for use. Remove broadcastify-listen.json in the private data directory
+to turn it off. See CONTRACT.md for setup details and limits.
+
 FLIGHT WALL 0.4.109 — AIRPORT RADIO AND FLIGHT REPORTS
 
 Refresh your paired Companion page. Open Flight report under Where’s Buzz?

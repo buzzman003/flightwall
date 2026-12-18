@@ -291,16 +291,18 @@ def _callsign_panel(base, draw, item, x, y, u, text):
     width = u(706)
     draw.rounded_rectangle((x,y,x+width,y+u(132)),u(14),fill=(4,17,34,245),outline=AQUA)
     x += u(18)
-    airframes = item.get("source") == "Airframes.io"
-    role = "CALLSIGN MATCH" if airframes else "ATC" if item["controller"] else "AIRCRAFT"
+    broadcast = item.get("source") == "Broadcastify"
+    matched = broadcast or item.get("source") == "Airframes.io"
+    role = "AI CALLSIGN MATCH" if broadcast else "CALLSIGN MATCH" if matched else "ATC" if item["controller"] else "AIRCRAFT"
     source = "AUDIO" if item["playing"] else "TEXT"
     heading = f'{source}   /   {role}   /   {item["at"][11:19]} UTC'
     age = item.get("age_minutes")
-    if airframes and age:
+    if matched and age:
         heading += f"   /   {age} MIN AGO"
     text(x,y+u(21),heading,16,AQUA,bold=True)
-    if airframes:
-        text(x+width-u(36),y+u(21),"https://airframes.io",16,AQUA,"rm")
+    if matched:
+        credit = "Broadcastify Calls" if broadcast else "https://airframes.io"
+        text(x+width-u(36),y+u(21),credit,16,AQUA,"rm")
         if item.get("channel"):
             draw.rounded_rectangle((x-u(18),y-u(37),x+u(315),y-u(3)),u(10),
                                    fill=(4,17,34,245),outline=AQUA)
@@ -328,7 +330,8 @@ def _callsign_panel(base, draw, item, x, y, u, text):
         text(x,y+u(54+i*26),line+("..." if i and message else ""),21)
         if not message:
             break
-    credit = "Airframes.io and its community of feeders" if airframes else "Data provided by Enhanced Radar."
+    credit = ("Audio via Broadcastify" if broadcast else
+              "Airframes.io and its community of feeders" if matched else "Data provided by Enhanced Radar.")
     text(x,y+u(111),credit,14,ICE)
     text(x+limit,y+u(111),"Automatic caption may be wrong. For display only.",14,GOLD,"rm")
 

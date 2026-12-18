@@ -1,3 +1,18 @@
+0.4.110 BROADCASTIFY CALLSIGN AUDIO
+
+Synthetic tests exercise channel and URL validation, MP3 and speech
+bounds, paired and spoken numbers, negative matches, per-leg usage,
+grant expiry and revocation, reverse legs, replay and guest suppression,
+the caption panel and simulated HDMI. No credentials are required in CI.
+
+A private pre-release check on Batocera used Atlanta Tower audio,
+OpenAI transcription and independent nearby Delta callsigns. The matching
+flight passed and an adjacent number failed. The HDMI stream ran and
+drained. This component test used real traffic outside the scheduled
+rotation. It did not verify a future flight, identify a speaker or test
+coverage at other airports. Unavailable audio, noise, transcription errors,
+provider delays, network failures, quotas and stale tracking can cause gaps.
+
 0.4.109 FLIGHT REPORTS
 
 Offline tests cover directory outages, zero feed counts, misclassified

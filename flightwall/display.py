@@ -1939,7 +1939,7 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
                         except Exception:
                             error = "REFRESH NOT QUEUED / CONNECTION LOST"
             now = time.monotonic()
-            if radio.listen and (not running or lost_focus or not window_focused() or settings_open
+            if (radio.listen or radio.broadcast.playing) and (not running or lost_focus or not window_focused() or settings_open
                                  or help_open or cursor.key != "flight_scene" or guest_hide_latch):
                 radio.stop()
             if notes.key and (cursor.key != notes.key or not window_focused()):
@@ -2047,6 +2047,12 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
             elif sleeping:
                 share_allowed = False
             picture = share.frame(current_status, config, now, wall_now, allowed=share_allowed)
+            radio_allowed = (running and max_frames is None and private_display_ready and backend_available
+                             and not (sleeping or lost_focus or guest_hide_latch or settings_open or help_open
+                                      or error or past.active or share.active or getattr(screen, "scene_unavailable", False))
+                             and screen.gl and window_focused())
+            if not radio_allowed:
+                radio.broadcast.close()
             active_call = call and share_allowed and share.active
             if active_call and not sleeping:
                 awake_call_id = info["id"]
@@ -2206,6 +2212,8 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
                 notes.dismiss()
             entries = build_rotation(current_status, config, wall_now,
                                      static_cards_open=not static_hours or now - display_started_at < static_hours * 3600)
+            radio.broadcast.observe(current_status, config, wall_now, now,
+                                    radio_allowed and any(e["key"] == "flight_scene" for e in entries))
             note_slots = notes.slots(now, wall_now, note_allowed)
             if note_slots:
                 # Leave priority aircraft, paired scenes and the home summary together.
@@ -2425,6 +2433,7 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
         if hasattr(connection, "board_sleeping"):
             connection.board_sleeping = None
         radio.stop()
+        radio.broadcast.close()
         notes.stop()
         if active_call:
             share.dismiss()
