@@ -1,3 +1,15 @@
+FLIGHT WALL 0.4.116 — COMPANION CAMERA AND SAVED ALBUM
+
+Open Family photos & videos just below Share to TV. Tap Take photo or
+Record video on your phone, then Save to album. You can add more shots
+before saving. Gallery and Browse files let you choose existing media.
+Your phone controls which camera and picker apps open.
+
+To show something temporarily, open Share to TV and tap Show on TV
+after previewing. Changed your mind? Tap Move to saved album instead
+in the preview, then Save to album. Camera + voice starts a separate
+live call preview.
+
 FLIGHT WALL 0.4.115 — EARLY FLIGHTS
 
 On an approved early operating leg, the board can keep tracking during
@@ -603,8 +615,8 @@ Phone controls
    mean you changed your mind. Confirm purchases here. Tap We made this
    in today's recipe and tell Flight Wall if you'd like a leftover idea.
    Estimates cannot verify food freshness, safety or quantities.
-9. In Family photos & videos tap Choose photos & videos. Select your batch,
-   tap Send to TV and keep the page open until it confirms the saves.
+9. In Family photos & videos tap Gallery or Browse files. Select your batch,
+   tap Save to album and keep the page open until it confirms the saves.
    Large batches may pause briefly and resume. Retry sends only failed items.
    The mini PC decodes HEIC and HEIF stills up to 64 MiB and 65 megapixels.
    Keep the originals. The board stores resized copies without location tags.

@@ -10,6 +10,8 @@
   const videoOnly=$('callVideoOnly');
   const mic=$('callMic'), sound=$('callSound'), resume=$('callResume');
   const subtitle=$('shareSubtitle').textContent;
+  const album=$('familyMedia'), transfer=$('shareToAlbum');
+  const picks=mediaPicker('share',choose,file,([item])=>prepare(()=>item));
   const liveCapable=!!navigator.mediaDevices?.getDisplayMedia;
   const MiB=1024*1024;
   let active=null, live=null, pending=null, preview=null, previewURL=null;
@@ -20,7 +22,7 @@
   paste.hidden=!navigator.clipboard?.read;
   $('shareSupport').textContent=liveCapable?
     'Choose a tab, window or screen and keep this page open. For just one area, use Live share area in the Windows tray. Sound stays off.':
-    'Saved videos play without sound. Use Camera + voice to talk to the TV.';
+    'Shared videos play without sound. Use Camera + voice to talk to the TV.';
 
   function note(text,problem=false) {
     status.classList.toggle('problem',problem);
@@ -43,8 +45,14 @@
       el.hidden=false;
     }
   }
+  function checkTransfer() {
+    transfer.hidden=!preview || !window.familyMedia?.canQueue?.(preview.kind);
+    transfer.disabled=!!pending;
+  }
   function controls() {
-    for(const el of [camera,choose,paste,screen,send,clear,duration])el.disabled=!!pending;
+    picks.disable(!!pending);
+    for(const el of [camera,paste,screen,send,clear,duration])el.disabled=!!pending;
+    checkTransfer();
     $('shareOptions').hidden=!!active;
     $('shareActive').hidden=!active;
     $('sharePreview').hidden=!preview;
@@ -57,7 +65,7 @@
     preview=previewURL=null;
     visual.replaceChildren();
     caption.textContent='';
-    file.value='';
+    picks.reset();
   }
   function bind(meta) {
     changed=performance.now();
@@ -199,8 +207,15 @@
       }
     }
   }
-  choose.onclick=()=>file.click();
-  file.onchange=()=>{ const item=file.files[0];if(item)prepare(()=>item); };
+  transfer.onclick=()=>{
+    if(!available() || !preview || !window.familyMedia?.canQueue?.(preview.kind))return;
+    if(!window.familyMedia.queue([preview.selected]))return;
+    clearPreview();note('');controls();
+    panel.open=false;
+    album.open=true;
+    $('uploadPhotos').focus({preventScroll:true});
+    $('sendActions').scrollIntoView({block:'center'});
+  };
   clear.onclick=()=>{clearPreview();note('');controls();choose.focus();};
   paste.onclick=()=>prepare(async()=>{
     for(const entry of await navigator.clipboard.read()) {
@@ -710,23 +725,33 @@
     if(id)post('stop',{id},{},{keepalive:true}).catch(()=>{});
     pending?.abort?.();pending=null;
     clearPreview();bind(null);note('');
-    duration.value='120';panel.open=false;first=true;
+    duration.value='120';panel.open=album.open=false;first=true;
     boardStatus(null,performance.now());
+  }
+  function openSection(hash) {
+    const target=hash==='#familyMedia'?album:hash==='#share-tv'?panel:null;
+    if(!target || $('home').hidden)return;
+    target.open=true;
+    target.querySelector('summary').focus({preventScroll:true});
+    target.scrollIntoView({block:'start'});
   }
   function draw(board,start) {
     if(first) {
-      panel.open=location.hash==='#share-tv' || board.session.device==='desktop';
-      if(location.hash==='#share-tv')panel.scrollIntoView({block:'start'});
+      if(location.hash==='#share-tv' || location.hash==='#familyMedia')openSection(location.hash);
+      else if(board.session.device==='desktop')panel.open=true;
       first=false;
     }
     boardStatus(board.boardState,start);
     sync(board.share,start);
   }
-  window.familyShare={draw,reset};
+  window.familyShare={draw,reset,checkTransfer};
   window.addEventListener('pagehide',reset);
   window.addEventListener('pageshow',e=>{if(e.persisted)refresh();});
-  window.addEventListener('hashchange',()=>{if(location.hash==='#share-tv')panel.open=true;});
-  document.querySelector('#sendPhotos a[href="#share-tv"]').onclick=()=>{panel.open=true;};
+  window.addEventListener('hashchange',()=>openSection(location.hash));
+  for(const link of document.querySelectorAll('#sharePrivacy a, #sendPhotos a[href="#share-tv"]')) {
+    // Navigation to the same fragment won’t fire hashchange after manual collapse.
+    link.onclick=()=>{if(location.hash===link.hash)openSection(link.hash);};
+  }
   panel.addEventListener('toggle',()=>{
     if(!panel.open && live?.call)finishCall(live,'Call ended.');
     if(panel.open && !active)check();

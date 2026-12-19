@@ -221,13 +221,8 @@ dialog::backdrop{background:#030810bb}#sub{overflow-wrap:anywhere}#code{font:20p
   #pantry>summary:after{grid-column:2;grid-row:1/3}
   #pantryCount{margin-left:0;text-align:left}
 }
-#familyMedia{scroll-margin-top:58px}
 #familyMedia .hint{color:#b8cde0;margin:7px 0}
 #familyMedia p:empty,#familyMedia ul:empty{display:none}
-#choosePhotos{margin:0;padding:16px 8px;display:flex;align-items:center;justify-content:center;gap:10px;
-  color:var(--cyan);border:1px dashed #5794b1;background:radial-gradient(#60bce31a 1px,transparent 1.5px) 0 0/7px 7px,#102a41}
-#choosePhotos:active{background:#234661}
-#choosePhotos svg{flex:none;width:31px;height:31px}
 #familyMedia ul{list-style:none;padding:0;margin:8px 0}
 #familyMedia li{display:flex;gap:8px;align-items:center;justify-content:space-between;
   border-top:1px solid var(--line);padding:9px 0;font-size:14px}
@@ -242,9 +237,9 @@ dialog::backdrop{background:#030810bb}#sub{overflow-wrap:anywhere}#code{font:20p
 #sendActions{margin:10px 0}
 #sendActions .primary{width:auto;flex:1}
 #familyMedia details{margin-top:12px;border:1px solid #355472;border-radius:14px;background:#0c1a2b;padding:0 12px}
-#familyMedia summary{display:flex;align-items:center;gap:8px;padding:14px 0;margin:0;color:var(--ink);font-size:15px;font-weight:650}
+#familyMedia details summary{display:flex;align-items:center;gap:8px;padding:14px 0;margin:0;color:var(--ink);font-size:15px;font-weight:650}
 #familyMedia summary::-webkit-details-marker{display:none}
-#familyMedia summary small{color:#acd2ee;text-align:right;font-size:13px;margin-left:auto}
+#familyMedia details summary small{color:#acd2ee;text-align:right;font-size:13px;margin-left:auto}
 #familyMedia details:not(#mediaStorage) summary:after{content:'⌄';color:var(--cyan)}
 #familyMedia details:not(#mediaStorage)[open] summary:after{content:'⌃'}
 #familyMedia #mediaStorage{padding:0;border:0;background:none;margin:0}
@@ -268,28 +263,45 @@ dialog::backdrop{background:#030810bb}#sub{overflow-wrap:anywhere}#code{font:20p
 #rotation{margin-top:6px;padding-top:15px;border-top:1px solid var(--line)}
 #rotation .grid{margin-top:0}
 #rotation .hint{margin-bottom:0}
-#sendPhotos a{color:var(--cyan)}
-#share-tv,#family-notes,#shopping-list{margin:0 0 14px;border-radius:20px;border:1px solid #2d596f;
+#sendPhotos a,#sharePrivacy a{color:var(--cyan);font-weight:650;text-underline-offset:3px}
+#share-tv,#family-notes,#shopping-list,#familyMedia{margin:0 0 14px;border-radius:20px;border:1px solid #2d596f;
   background:linear-gradient(125deg,#113048,#102034 70%);scroll-margin-top:58px}
-#share-tv summary,#family-notes summary,#shopping-list summary{display:flex;align-items:center;gap:12px;color:var(--ink);font-size:19px;font-weight:700;
+#share-tv summary,#family-notes summary,#familyMedia>summary,#shopping-list summary{display:flex;align-items:center;gap:12px;color:var(--ink);font-size:19px;font-weight:700;
   letter-spacing:-.025em;margin:0;padding:14px 18px;border-radius:19px;line-height:1.25}
-#share-tv summary::-webkit-details-marker,#family-notes summary::-webkit-details-marker,#shopping-list summary::-webkit-details-marker{display:none}
-#share-tv summary svg,#family-notes summary svg{color:var(--cyan);flex:none;width:32px;height:32px}
-#share-tv summary small,#family-notes summary small,#shopping-list summary small{display:block;margin-top:3px;font-size:13px;letter-spacing:normal;font-weight:500;color:#bee1ef}
-#share-tv summary:after,#family-notes summary:after,#shopping-list summary:after{content:'';width:9px;height:9px;border-right:2px solid var(--cyan);border-bottom:2px solid var(--cyan);
+#share-tv summary::-webkit-details-marker,#family-notes summary::-webkit-details-marker,#familyMedia>summary::-webkit-details-marker,#shopping-list summary::-webkit-details-marker{display:none}
+#share-tv summary svg,#family-notes summary svg,#familyMedia>summary svg{color:var(--cyan);flex:none;width:32px;height:32px}
+#share-tv summary small,#family-notes summary small,#familyMedia>summary small,#shopping-list summary small{display:block;margin-top:3px;font-size:13px;letter-spacing:normal;font-weight:500;color:#bee1ef}
+#share-tv summary:after,#family-notes summary:after,#familyMedia>summary:after,#shopping-list summary:after{content:'';width:9px;height:9px;border-right:2px solid var(--cyan);border-bottom:2px solid var(--cyan);
   transform:rotate(45deg);margin:-4px 5px 0 auto;flex:none}
-#share-tv[open] summary:after,#family-notes[open] summary:after,#shopping-list[open] summary:after{transform:rotate(225deg);margin-top:6px}
+#share-tv[open] summary:after,#family-notes[open] summary:after,#familyMedia[open]>summary:after,#shopping-list[open] summary:after{transform:rotate(225deg);margin-top:6px}
 #share-tv summary:focus-visible,#share-tv select:focus-visible,#family-notes summary:focus-visible,#noteExpiry:focus-visible{outline:2px solid var(--cyan)}
-#shareBody,#notesBody,#shopBody{padding:0 18px 16px}
+#albumBody,#shareBody,#notesBody,#shopBody{padding:0 18px 16px}
+#familyMedia{background:linear-gradient(125deg,#12393b,#102034 70%);border-color:#35665f}
+#familyMedia>summary small{color:#b1e7da}
+#familyMedia>summary svg,#familyMedia .mediaActions svg{color:#94efd3}
+#familyMedia>summary:after{border-color:#94efd3}
+#sharePrivacy,#sendPhotos>.hint:first-child{margin:0 0 12px}
+#shareToAlbum{width:100%;margin-top:9px;background:#15403f;border-color:#438377;color:#b2f8e0}
+#uploadPhotos{background:#94efd3}
+#shareExtras{display:flex;gap:8px}
+#shareExtras button{flex:1;margin-top:8px}
+.mediaActions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+#albumTakePhoto:has(+ [hidden]){grid-column:1/-1}
+#familyMedia .mediaActions button{border-color:#38635f;background:#163539}
+#familyMedia .mediaActions button:active{background:#1e4947}
+#familyMedia .mediaActions .capturePick{background:#1b4947}
+.mediaActions .recordDot{fill:currentColor;stroke:none}
+@media (hover:hover) and (pointer:fine) and (not (any-pointer:coarse)){
+  .mediaActions button.capturePick{display:none}
+}
 #shareOptions{border-top:1px solid #ffffff20;padding-top:12px}
 #shareOptions label{display:block;font-size:13px;color:#bee1ef;margin-bottom:5px}
 #shareDuration,#noteExpiry{width:100%;font:inherit;font-size:16px;min-height:46px;background:#0a1b2d;
   color:var(--ink);border:1px solid #3c5c77;border-radius:12px;padding:8px}
-#shareSources{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:8px}
-#shareSources button{display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:7px;
+#shareExtras button,.mediaActions button{display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:7px;
   font-size:14px;line-height:1.25;padding:12px 7px;background:#18394e;border-color:#36627c}
 #shareSources button:active{background:#265274}
-#shareSources svg,#shareCamera svg,.callControls svg{width:22px;height:22px;color:var(--cyan);fill:none;stroke:currentColor;stroke-width:1.8;
+#shareSources svg,.mediaActions svg,#shareCamera svg,.callControls svg{width:22px;height:22px;color:var(--cyan);fill:none;stroke:currentColor;stroke-width:1.8;
   stroke-linecap:round;stroke-linejoin:round}
 #shareCamera{display:flex;width:100%;align-items:center;gap:12px;padding:12px;margin-bottom:9px;
   text-align:left;background:linear-gradient(115deg,#114350,#18384b);border-color:#388590}
@@ -370,8 +382,8 @@ dialog::backdrop{background:#030810bb}#sub{overflow-wrap:anywhere}#code{font:20p
 #shareTime{color:#94efd3;font:600 14px ui-monospace,monospace;text-align:right}
 #shareStop{width:100%;margin-top:12px;background:#472a36;border-color:#9a515c;color:#ffd0cd}
 @media(max-width:430px){
-  #shareBody,#notesBody,#shopBody{padding:0 12px 14px}#share-tv summary,#family-notes summary,#shopping-list summary{padding:13px}
-  #shareSources{gap:6px}#shareSources button{font-size:13px;padding-inline:5px;flex-direction:column}
+  #albumBody,#shareBody,#notesBody,#shopBody{padding:0 12px 14px}#share-tv summary,#family-notes summary,#familyMedia>summary,#shopping-list summary{padding:13px}
+  .mediaActions{gap:6px}#shareExtras button,.mediaActions button{font-size:13px;padding-inline:5px;padding-block:10px;gap:5px}
   #shareDuration{padding-inline:6px}
 }
 #shopping-list{border-color:#448778;background:linear-gradient(120deg,#11433e,#112435 85%);scroll-margin-top:70px}

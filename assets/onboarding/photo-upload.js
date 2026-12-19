@@ -1,6 +1,8 @@
 'use strict';
 (() => {
   const picker = $('photoFiles'), choose = $('choosePhotos'), send = $('uploadPhotos');
+  const picks = mediaPicker('album', choose, picker, queue);
+  const subtitle = $('albumSubtitle').textContent;
   const length = $('videoLength'), sound = $('videoSound'), volume = $('videoVolume');
   const note = message => { $('photoResult').textContent = message; };
   const time = seconds => seconds ? (seconds < 60 ? seconds + ' sec' :
@@ -10,7 +12,11 @@
   const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 
   function updateControls() {
-    choose.disabled = $('clearPhotos').disabled = working;
+    picks.disable(working);
+    $('clearPhotos').disabled = working;
+    $('albumSubtitle').textContent = working && batch.length ? 'Saving to the family album…' :
+      batch.length ? 'Saved album · ' + batch.length + ' ready to save' : subtitle;
+    window.familyShare?.checkTransfer?.();
     $('sendActions').hidden = !batch.length;
     send.disabled = working || !batch.length;
     for (const button of $('videoList').querySelectorAll('button')) button.disabled = working;
@@ -22,7 +28,7 @@
 
   function clearQueue() {
     batch = [];
-    picker.value = '';
+    picks.reset();
     $('mediaQueue').replaceChildren();
     note('');
     updateControls();
@@ -53,8 +59,8 @@
     $('sendPhotos').hidden = false;
     $('mediaUnavailable').hidden = true;
     $('playback').hidden = !video;
-    picker.accept = 'image/*,.heic,.heif' + (video ? ',video/*' : '');
-    $('chooseLabel').textContent = video ? 'Choose photos & videos' : 'Choose photos';
+    picker.accept = video ? 'image/*,video/*' : 'image/*';
+    $('albumRecordVideo').hidden = !video;
     $('mediaLimits').textContent = 'Select a whole batch. HEIC up to 64 MiB. ' + (video ?
       'MP4 or MOV up to 20 min and 2 GiB each.' : 'Video uploads are unavailable on this TV.');
     $('storageHint').textContent = 'The mini PC keeps TV copies and rotates older uploads back in. ' +
@@ -122,15 +128,22 @@
       volume:Number(volume.value)}, $('playbackStatus'), 'Saved for the family TV.');
   };
 
-  choose.onclick = () => picker.click();
   $('clearPhotos').onclick = clearQueue;
-  picker.onchange = () => {
-    if (working || !picker.files.length) return;
-    const files = Array.from(picker.files);
-    clearQueue();
+  function canQueue(kind) {
+    return !!media?.enabled && !working && !$('home').hidden && (kind === 'photo' || !!media.videoEnabled);
+  }
+  function queue(files) {
+    if (!canQueue('photo') || !files.length) return false;
+    if (!batch.length) clearQueue();
     $('videoStatus').textContent = '';
+    let skipped = 0;
     for (const file of files) {
       const video = file.type.startsWith('video/') || /\.(mov|mp4|m4v)$/i.test(file.name);
+      if (video ? !media.videoEnabled : !file.type.startsWith('image/') &&
+          !/\.(jpe?g|png|heic|heif|webp|avif)$/i.test(file.name)) {
+        skipped++;
+        continue;
+      }
       const row = node('li',''), info = node('div',''), status = node('small','Ready');
       const label = node('strong',file.name || (video ? 'Video' : 'Photo'));
       const size = node('span', file.size < 1048576 ? Math.ceil(file.size / 1024) + ' KiB' :
@@ -139,13 +152,15 @@
       $('mediaQueue').append(row);
       batch.push({file, video, status});
     }
-    send.textContent = 'Send to TV';
-    note(files.length + (files.length === 1 ? ' file ready.' : ' files ready. Keep this page open while they upload.'));
+    send.textContent = 'Save to album';
+    note(skipped ? skipped + ' skipped. ' + (media.videoEnabled ? 'Choose photos or MP4/MOV videos.' : 'Choose photos only.') :
+      batch.length + (batch.length === 1 ? ' file ready.' : ' files ready. Keep this page open while they upload.'));
     if (media && media.count + batch.filter(item => item.video).length > media.slots)
       note('Only ' + (media.slots - media.count) + ' video slots left. Existing videos are kept.');
-    $('mediaQueue').scrollTop = 0;
+    $('mediaQueue').scrollTop = $('mediaQueue').scrollHeight;
     updateControls();
-  };
+    return skipped < files.length;
+  }
 
   async function photo(file) {
     // Some phone pickers send an empty MIME type, or deliver a JPEG under
@@ -267,11 +282,11 @@
       note((files.length - failed.length) + ' of ' + files.length + ' saved. Check the marked files.');
     } else {
       clearQueue();
-      note(files.length === 1 ? 'Saved to the TV album.' : files.length + ' files saved to the TV album.');
+      note(files.length === 1 ? 'Saved to the family album.' : files.length + ' files saved to the family album.');
     }
     updateControls();
   };
 
-  window.familyMedia = {draw, reset};
+  window.familyMedia = {draw, reset, canQueue, queue};
   if (data) draw(data.media);
 })();

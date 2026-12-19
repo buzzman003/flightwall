@@ -45,8 +45,9 @@
 <summary>
 <svg viewBox="0 0 32 32" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
 <rect x="2" y="5" width="28" height="19" rx="3"/><path d="M11 28h10M16 28v-4M16 20V10m-5 5 5-5 5 5"/></svg>
-<span>Share to TV<small id="shareSubtitle">Camera &amp; voice · Photos · Video</small></span></summary>
+<span>Share to TV<small id="shareSubtitle">Temporary · Photos, video &amp; live calls</small></span></summary>
 <div id="shareBody">
+<p class="hint" id="sharePrivacy">Everyone in the room can see your share. It’s temporary. To keep a copy, use <a href="#familyMedia">Family photos &amp; videos</a>.</p>
 <div id="shareActive" hidden>
 <div class="row"><span id="sharePlaying" role="status"></span><span id="shareTime"></span></div>
 <button type="button" id="shareStop">Stop sharing</button></div>
@@ -58,18 +59,26 @@
 <option value="300">5 minutes · Family discussion</option>
 <option value="0">Until dismissed</option>
 </select>
-<p class="hint" id="sharePrivacy">Everyone in the room can see it. Nothing is added to the family album.</p>
 <p id="shareBoard" class="boardStatus" role="status" aria-atomic="true" hidden></p>
 <button type="button" id="shareCamera" aria-haspopup="dialog" aria-describedby="shareBoard">
 <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="6" width="13" height="12" rx="3"/><path d="m15 10 7-4v12l-7-4"/></svg>
 <span>Camera + voice<small>Preview before going live</small></span>
 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></button>
-<input id="shareFile" type="file" accept="image/jpeg,image/png,.heic,.heif,video/mp4,video/quicktime,.mov,.mp4" hidden>
 <div id="shareSources">
-<button type="button" id="shareChoose"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="3"/><circle cx="8" cy="10" r="2"/><path d="m3 17 4-3 3 2 5-6 7 7"/></svg>Photo or video</button>
+<div class="mediaActions" role="group" aria-label="Share temporarily">
+<input id="sharePhotoInput" type="file" accept="image/*" capture="environment" hidden>
+<input id="shareVideoInput" type="file" accept="video/*" capture="environment" hidden>
+<input id="shareFile" type="file" accept="image/*,video/*" hidden>
+<input id="shareFilesInput" type="file" hidden>
+<button type="button" class="capturePick" id="shareTakePhoto"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h4l2-3h6l2 3h4a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1Z"/><circle cx="12" cy="13" r="4"/></svg>Take photo</button>
+<button type="button" class="capturePick" id="shareRecordVideo"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="5" width="15" height="14" rx="3"/><circle cx="9.5" cy="12" r="3" class="recordDot"/><path d="m17 10 5-4v12l-5-4"/></svg>Record video</button>
+<button type="button" id="shareChoose"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="3"/><circle cx="8" cy="10" r="2"/><path d="m3 17 4-3 3 2 5-6 7 7"/></svg>Gallery</button>
+<button type="button" id="shareBrowse"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 18V6a2 2 0 0 1 2-2h6l3 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2ZM2 10h20"/></svg>Browse files</button>
+</div>
+<div id="shareExtras">
 <button type="button" id="sharePaste" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="2" width="8" height="5" rx="1"/><path d="M8 4H5a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1V5a1 1 0 0 0-1-1h-3M8 12h8M8 16h6"/></svg>Paste image</button>
 <button type="button" id="shareScreen" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8m-4-4v4m0-8V7m-3 3 3-3 3 3"/></svg>Share screen</button>
-</div>
+</div></div>
 <p class="hint" id="shareSupport"></p>
 <p class="hint" id="shareLimits">JPEG, PNG or HEIC up to 20 MiB. MP4 or MOV up to 10 min and 512 MiB.</p>
 <div id="sharePreview" hidden>
@@ -77,6 +86,7 @@
 <p id="shareCaption"></p>
 <div class="row"><button type="button" id="shareClear">Clear</button>
 <button type="button" id="shareSend" class="primary" aria-describedby="sharePrivacy">Show on TV</button></div>
+<button type="button" id="shareToAlbum" hidden>Move to saved album instead</button>
 </div></div>
 <p id="shareStatus" role="status" aria-atomic="true"></p></div></details>
 <dialog id="callRoom" aria-labelledby="callTitle" aria-describedby="callState">
@@ -105,6 +115,51 @@
 <button type="button" id="callVideoOnly" class="primary" hidden>Try camera only</button></div>
 <p class="hint">Keep this page visible. Leaving ends the call. Flight Wall doesn’t record it.</p>
 </dialog>
+<details id="familyMedia">
+<summary>
+<svg viewBox="0 0 32 32" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+<rect x="3" y="7" width="23" height="21" rx="4"/><circle cx="10" cy="14" r="2"/><path d="m4 26 6-6 3 3 5-6 7 7"/><circle cx="24" cy="8" r="7" fill="#102e35"/><path d="M24 5v6m-3-3h6"/></svg>
+<span>Family photos &amp; videos<small id="albumSubtitle">Saved album · Add to the rotation</small></span>
+</summary>
+<div id="albumBody">
+<div id="sendPhotos" hidden>
+<p class="hint">Files added here stay in the family album. For a temporary view, use <a href="#share-tv">Share to TV</a>.</p>
+<div class="mediaActions" role="group" aria-label="Add to the family album">
+<input id="albumPhotoInput" type="file" accept="image/*" capture="environment" hidden>
+<input id="albumVideoInput" type="file" accept="video/*" capture="environment" hidden>
+<input id="photoFiles" type="file" accept="image/*,video/*" multiple hidden>
+<input id="albumFilesInput" type="file" multiple hidden>
+<button type="button" class="capturePick" id="albumTakePhoto"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h4l2-3h6l2 3h4a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1Z"/><circle cx="12" cy="13" r="4"/></svg>Take photo</button>
+<button type="button" class="capturePick" id="albumRecordVideo"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="5" width="15" height="14" rx="3"/><circle cx="9.5" cy="12" r="3" class="recordDot"/><path d="m17 10 5-4v12l-5-4"/></svg>Record video</button>
+<button type="button" id="choosePhotos"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="3"/><circle cx="8" cy="10" r="2"/><path d="m3 17 4-3 3 2 5-6 7 7"/></svg><span id="chooseLabel">Gallery</span></button>
+<button type="button" id="albumBrowse"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 18V6a2 2 0 0 1 2-2h6l3 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2ZM2 10h20"/></svg>Browse files</button>
+</div>
+<p class="hint" id="mediaLimits"></p>
+<ul id="mediaQueue" aria-label="Files to send"></ul>
+<p id="photoResult" role="status"></p>
+<div id="sendActions" class="row" hidden><button type="button" id="clearPhotos">Clear</button>
+<button type="button" id="uploadPhotos" class="primary" disabled>Save to album</button></div>
+<details id="playback" hidden>
+<summary><span>Video playback</span><small id="playbackSummary"></small></summary>
+<form id="savePlayback">
+<label class="row">Time per turn<select id="videoLength"></select></label>
+<p class="hint">Longer videos pick up where they left off on their next turn.</p>
+<label class="row soundToggle">Play sound<input type="checkbox" id="videoSound" role="switch"></label>
+<div class="row"><label for="videoVolume">Video volume</label><output id="volumeLevel" for="videoVolume"></output></div>
+<input type="range" min="0" max="100" value="30" id="videoVolume">
+<button class="primary" id="saveVideo" disabled>Save for all family videos</button>
+<p class="hint" id="playbackStatus" role="status"></p>
+</form></details>
+<details id="myVideos" hidden><summary><span>My videos</span><small id="videoCount"></small></summary>
+<ul id="videoList"></ul></details><p role="status" id="videoStatus"></p>
+<details id="mediaStorage"><summary>Where do my uploads go?</summary>
+<p class="hint" id="storageHint"></p></details>
+</div>
+<p class="hint" id="mediaUnavailable" hidden></p>
+<div id="rotation"><p class="tag">Album rotation</p><p id="focus"></p>
+<div class="grid"><button data-act="only">Album only · 2 hr</button><button data-act="more">More album time today</button></div>
+<button class="wide" data-act="normal">Resume usual rotation</button>
+<p class="hint">Timers and the shopping ticker stay on screen.</p></div></div></details>
 <details id="family-notes">
 <summary>
 <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M4 8a4 4 0 0 1 4-4h16a4 4 0 0 1 4 4v12a4 4 0 0 1-4 4H13l-7 5v-6a4 4 0 0 1-2-3z"/><path d="M10 13v2m4-6v10m4-8v6m4-4v2"/></svg>
@@ -187,40 +242,6 @@
 <h2>Fireplace screensaver</h2><p>A quiet log fire. Your usual cards return after one hour.</p>
 <div class="row"><button id="fireStart" class="primary" type="button">Start fireplace</button>
 <button id="fireStop" type="button">Stop</button></div><small id="fireStatus" role="status"></small></section>
-<section id="familyMedia"><p class="tag">Saved album</p><h2>Family photos &amp; videos</h2>
-<div id="sendPhotos" hidden>
-<p class="hint">Files added here stay in the family album. For a temporary view, use <a href="#share-tv">Share to TV</a>.</p>
-<input hidden id="photoFiles" type="file" accept="image/*,video/*,.heic,.heif" multiple>
-<button type="button" id="choosePhotos" class="wide" aria-describedby="mediaLimits">
-<svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-<rect x="2" y="7" width="23" height="21" rx="4"/><circle cx="10" cy="14" r="2"/><path d="m4 26 6-6 3 3 5-6 7 7"/><circle cx="24" cy="8" r="7" fill="#102a41"/><path d="M24 5v6m-3-3h6"/></svg>
-<span id="chooseLabel">Choose photos &amp; videos</span></button>
-<p class="hint" id="mediaLimits"></p>
-<ul id="mediaQueue" aria-label="Files to send"></ul>
-<p id="photoResult" role="status"></p>
-<div id="sendActions" class="row" hidden><button type="button" id="clearPhotos">Clear</button>
-<button type="button" id="uploadPhotos" class="primary" disabled>Send to TV</button></div>
-<details id="playback" hidden>
-<summary><span>Video playback</span><small id="playbackSummary"></small></summary>
-<form id="savePlayback">
-<label class="row">Time per turn<select id="videoLength"></select></label>
-<p class="hint">Longer videos pick up where they left off on their next turn.</p>
-<label class="row soundToggle">Play sound<input type="checkbox" id="videoSound" role="switch"></label>
-<div class="row"><label for="videoVolume">Video volume</label><output id="volumeLevel" for="videoVolume"></output></div>
-<input type="range" min="0" max="100" value="30" id="videoVolume">
-<button class="primary" id="saveVideo" disabled>Save for all family videos</button>
-<p class="hint" id="playbackStatus" role="status"></p>
-</form></details>
-<details id="myVideos" hidden><summary><span>My videos</span><small id="videoCount"></small></summary>
-<ul id="videoList"></ul></details><p role="status" id="videoStatus"></p>
-<details id="mediaStorage"><summary>Where do my uploads go?</summary>
-<p class="hint" id="storageHint"></p></details>
-</div>
-<p class="hint" id="mediaUnavailable" hidden></p>
-<div id="rotation"><p class="tag">Album rotation</p><p id="focus"></p>
-<div class="grid"><button data-act="only">Album only · 2 hr</button><button data-act="more">More album time today</button></div>
-<button class="wide" data-act="normal">Resume usual rotation</button>
-<p class="hint">Timers and the shopping ticker stay on screen.</p></div></section>
 <details id="pairing"><summary id="sessionInfo">Browser pairing</summary>
 <p id="renewHelp"></p><p class="hint">You can renew early with a new one-time code. Your other devices stay connected.</p>
 <form id="renew"><label>New pairing code<input id="renewCode" autocapitalize="characters" autocomplete="one-time-code" maxlength="16" required></label><button class="primary">Renew this browser</button></form>

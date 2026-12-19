@@ -1,3 +1,12 @@
+0.4.116 COMPANION MEDIA
+
+Checked the paired page in a headless Chromium browser at phone, tablet
+and desktop sizes using synthetic file choices and mocked endpoints.
+Tested both links, cancellation, pending album selections, photo-only
+mode, preview transfer and explicit confirmation at each destination.
+The browser test verifies the file handoff. Camera launch, native picker
+choice and HEIC or MOV delivery depend on the actual device and browser.
+
 0.4.115 EARLY TRACKING AND REPLAY
 
 Verify the exact roster, early grant, wake schedule and radio grants

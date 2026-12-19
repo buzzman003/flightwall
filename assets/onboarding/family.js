@@ -9,6 +9,29 @@ let data, current, requestId, pending, capture, busy=false, session=0, menu, rec
 let pantryDirty=false, checkingPantry=false, pantryPage=[], pantryFeedback='', pantryBatch=0;
 const pantryAnswers=new Map(), weeklyAnswers=new Set();
 let pickTimer, pickAttempts=0;
+// Keep each native picker tied to the panel and pairing that opened it.
+// The unrestricted file picker offers a route outside the OS photo library.
+function mediaPicker(prefix, gallery, picker, consume) {
+  const pairs = [[gallery,picker], ...[['TakePhoto','PhotoInput'],['RecordVideo','VideoInput'],['Browse','FilesInput']]
+    .map(([button,input])=>[$(prefix+button), $(prefix+input)])];
+  for(const [button,input] of pairs) {
+    button.onclick=()=>{
+      if(button.disabled || button.hidden || !data || $('home').hidden)return;
+      const paired=session;
+      input.value='';
+      input.onchange=()=>{
+        const files=Array.from(input.files);
+        input.value='';
+        if(files.length && paired===session && data && !$('home').hidden)consume(files);
+      };
+      input.click();
+    };
+  }
+  return {
+    disable(value){for(const [button] of pairs)button.disabled=value;},
+    reset(){for(const [,input] of pairs){input.onchange=null;input.value='';}}
+  };
+}
 function clearPage() {
   drawFlightReport(null);
   session++;
