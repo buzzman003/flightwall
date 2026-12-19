@@ -47,6 +47,8 @@ PRICING_MAX_AGE_DAYS = 90
 LEGACY_PRICING_DATES = {"2026-10-31"}
 ARRIVAL_POSITION_SECONDS = 15
 ARRIVAL_STATUS_SECONDS = 30
+# Keep a minute of margin under the five-minute status freshness cutoff.
+EARLY_STATUS_SECONDS = 240
 
 
 class PaidLimitError(ValueError):
@@ -409,6 +411,7 @@ class FlightFeeds:
         self._operating_completed = (None, self.operating_status)
         self._operating_next = "status"
         self._operating_terminal = None
+        self._fresh_operating = None
         self._taxi_match = None
         self._taxi = TaxiTracker(self.data_dir)
         self._link_reserved_at = None
@@ -425,15 +428,24 @@ class FlightFeeds:
         self._nearby_request_started = False
         self._nearby_lock = threading.Lock()
 
-    def _paid_pause_reason(self, config, now=None, *, purpose="operating"):
+    def _paid_pause_reason(self, config, now=None, *, purpose="operating", flight=None):
         now = now or utcnow()
         if config.get("flightaware_quiet_hours_enabled") is True:
             hour = now.astimezone(ZoneInfo(config.get("timezone", "UTC"))).hour
             if hour >= 21 or hour < 9:
                 if (purpose == "household" and config.get("flightaware_household_gate_tracking_enabled") is True
-                        and config.get("demo") is False and config.get("presence_enabled") is True
-                        and either_adult_home(PresenceStore(self.data_dir, lambda: config).snapshot(now))):
-                    return None
+                        and config.get("demo") is False):
+                    presence = (PresenceStore(self.data_dir, lambda: config).snapshot(now)
+                                if config.get("presence_enabled") is True else {})
+                    if either_adult_home(presence):
+                        return None
+                    # Only this fresh operating leg can use its own quiet-hours
+                    # grant. Never extend it to passenger, nearby or watch calls.
+                    if (self._fresh_operating is not None and self._fresh_operating == flight_identity(flight, config)
+                            and not both_adults_away(presence)):
+                        from .rotation_grants import early_tracking
+                        if early_tracking(self.data_dir, config, flight, now):
+                            return None
                 return "quiet_hours"
         if (config.get("presence_enabled") is True
                 and both_adults_away(PresenceStore(self.data_dir, lambda: config).snapshot(now))):
@@ -443,7 +455,7 @@ class FlightFeeds:
     def paid_paused(self, config, now=None):
         return self._paid_pause_reason(config, now) is not None
 
-    def _allow_paid_request(self, config, path, *, purpose="operating"):
+    def _allow_paid_request(self, config, path, *, purpose="operating", flight=None):
         from decimal import Decimal, InvalidOperation
         _, fee = _paid_path(path, allow_registration=purpose == "nearby")
         if purpose not in {"operating", "household", "nearby"} or purpose == "nearby" and fee != 5:
@@ -470,7 +482,7 @@ class FlightFeeds:
                 raise ValueError("Invalid daily app budget")
             with self._budget_storage._locked():
                 now = utcnow()
-                if reason := self._paid_pause_reason(config, now, purpose=purpose):
+                if reason := self._paid_pause_reason(config, now, purpose=purpose, flight=flight):
                     raise PaidRequestsPaused(reason)
                 today = now.astimezone(timezone.utc).date()
                 # Never stamp an older ledger with a future review. Each
@@ -560,10 +572,10 @@ class FlightFeeds:
         except (OSError, ValueError, TypeError, KeyError, PersonalError, InvalidOperation):
             raise PaidLimitError("usage_unknown") from None
 
-    def _flightaware(self, path, config, *, purpose="operating"):
+    def _flightaware(self, path, config, *, purpose="operating", flight=None):
         path, _ = _paid_path(path, allow_registration=purpose == "nearby")
         # Recheck for each request, including each call in a batch and the CLI.
-        if reason := self._paid_pause_reason(config, purpose=purpose):
+        if reason := self._paid_pause_reason(config, purpose=purpose, flight=flight):
             raise PaidRequestsPaused(reason)
         key_path = self.data_dir / "flightaware.key"
         try:
@@ -574,7 +586,7 @@ class FlightFeeds:
             raise ValueError("FlightAware is enabled; add its API key using store-secret") from None
         if not api_key or len(raw_key) > 4096:
             raise ValueError("FlightAware key is empty")
-        self._allow_paid_request(config, path, purpose=purpose)
+        self._allow_paid_request(config, path, purpose=purpose, flight=flight)
         if purpose == "nearby":
             # Count only after the existing allowance has permitted a request.
             # Never include the request URL, aircraft identity or response body.
@@ -622,7 +634,7 @@ class FlightFeeds:
 
     def datalink_for_display(self, config, flight, status, now):
         private = self._taxi_status(config, flight, status)
-        if private and not self._paid_pause_reason(config, now, purpose="household"):
+        if private and not self._paid_pause_reason(config, now, purpose="household", flight=flight):
             return self.datalink.snapshot(config, flight, private, now)
 
     def _poll_taxi(self, config, flight, now, allowed):
@@ -692,7 +704,7 @@ class FlightFeeds:
             return {**base, "status": "outside_window"}
         selected = flight_identity(flight, config)
         if identity != selected or self._operating_terminal != selected:
-            reason = self._paid_pause_reason(config, now, purpose="household")
+            reason = self._paid_pause_reason(config, now, purpose="household", flight=flight)
             budget_pause = (not reason and identity == selected and result.get("status") in ("stale", "unavailable")
                             and result.get("reason") in ("daily_limit", "monthly_limit")
                             and status_stamp(flight["start"]) > now)
@@ -1083,7 +1095,12 @@ class FlightFeeds:
         else:
             self._gate_checkpoints.prune(now)
             self.personal_tracking.checkpoints.prune(now)
-        paused = self._paid_pause_reason(config, now, purpose="household") is not None
+        # The backend supplies arrival_allowed only for a fresh, error-free roster.
+        self._fresh_operating = flight_identity(selected, config) if arrival_allowed is True else None
+        household_pause = self._paid_pause_reason(config, now, purpose="household")
+        paused = household_pause is not None
+        if household_pause == "quiet_hours" and self._fresh_operating is not None:
+            paused = self._paid_pause_reason(config, now, purpose="household", flight=selected) is not None
         try:
             if not paused:
                 self._poll_live(config, selected, now, arrival_allowed)
@@ -1112,7 +1129,7 @@ class FlightFeeds:
         self._poll_taxi(config, selected, utcnow(), arrival_allowed is True and not paused)
         self.personal_tracking.share_operating(config, selected, self.operating_status,
                                                None if self.operating_status.get("phase") == "landed" else self.live)
-        if not paused:
+        if not paused and not household_pause:
             self.personal_tracking.poll(config, personal_flights or [], now, time.monotonic(), operating=selected)
         self._poll_watches(config, watches or [], now)
         if not self._nearby_lock.acquire(blocking=False):
@@ -1417,10 +1434,20 @@ class FlightFeeds:
             return
         if not self._live_id and tick - self._lookup_at < 300:
             return
-        previous_live_tick = self._last_live
-        self._last_live = tick
         start = status_stamp(selected["start"])
         phase = self.operating_status.get("phase")
+        if (phase == "scheduled" and elapsed < EARLY_STATUS_SECONDS
+                and fresh_status(self.operating_status, now).get("status") == "fresh"):
+            # For an already matched leg the first three hours of the four-hour
+            # preflight window need only a status refresh every four minutes.
+            # Restore normal cadence for the earliest known gate window.
+            times = self.operating_status.get("times") or {}
+            earliest = min([start] + [status_stamp(times[k]) for k in ("scheduled_out", "estimated_out")
+                                      if times.get(k)])
+            if now < earliest - timedelta(hours=1):
+                return
+        previous_live_tick = self._last_live
+        self._last_live = tick
         position_eligible = arrival or (phase != "landed"
                                         and (start - timedelta(hours=1) <= now or phase in {"departed_gate", "airborne"}))
         first = self._live_id is None
@@ -1437,7 +1464,7 @@ class FlightFeeds:
                                              "ident_type": "designator", "max_pages": 1})
             try:
                 data = self._flightaware("/flights/" + urllib.parse.quote(number, safe="") + "?" + params,
-                                         config, purpose="household")
+                                         config, purpose="household", flight=selected)
             except PaidRequestsPaused:
                 self._last_live, self._lookup_at = previous_live_tick, previous_lookup_tick
                 raise
@@ -1500,7 +1527,7 @@ class FlightFeeds:
         self._operating_next = "status"
         try:
             data = self._flightaware("/flights/" + urllib.parse.quote(self._live_id, safe="") + "/position",
-                                     config, purpose="household")
+                                     config, purpose="household", flight=selected)
             live = self._watch_position(data, {"id": self._live_id}, now)
             if live and self.live and status_stamp(live["observed_at"]) < status_stamp(self.live["observed_at"]):
                 # A replayed descent fix must not undo a newer climb.

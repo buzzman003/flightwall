@@ -1,3 +1,30 @@
+## 0.4.115 Early operating legs
+
+The optional local early-tracking.json uses the same owner-only schema 2
+and exact leg bindings as rotation-wake.json. A wake grant by itself never
+changes billing. For approved pre-09:00 local departures, allow quiet-hour
+operating lookups from 60 minutes before scheduled departure up to an hour
+after planned arrival. Keep the fresh roster check, two-away pause, and both
+spending ceilings. Passenger, nearby and watch requests gain no exception.
+Space routine matched status refreshes outside the final hour at least
+four minutes apart. Leave active approach and rollout cadence unchanged.
+
+The private early-replay-index.json back-references up to two completed
+legs of existing history on the same local date and records activity
+timestamps. It contains no audio, transcript or message body. The TV
+checks for newly completed legs in addition to prepared daily reels.
+Live animation preempts playback. No schedule is promoted to a live fix.
+
+Exceptions to earlier live-only behavior apply only with the new opt-in.
+An exact, routine, whole Airframes uplink can appear on the TV transiently
+for a validated leg. Exclude arbitrary dispatch text and personal details.
+Never put an excerpt in replay, local logs or maintenance status.
+The TV can keep up to eight confirmed Broadcastify clips in RAM until
+played during a matching chapter, revoked, restarted or the local date
+changes. Require both current grants. Never replay Airframes audio.
+Atlanta archive checks use existing live poll slots and the existing
+record budget. Re-reading overlapping records can still be billable.
+
 ## 0.4.114 Private daily reel and receiver diagnostics
 
 The optional owner-only day-reel.json holds one local ISO day and at most

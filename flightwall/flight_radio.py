@@ -130,6 +130,8 @@ class FlightRecorder:
     def __init__(self, root):
         self.root = Path(root)
         self.history = FlightHistory(root)
+        from .day_reel import MorningIndex
+        self.morning = MorningIndex(root)
         self.provider = RadioProvider(root)
         self.airframes = AirframesClient(root)
         self.cache = RadioCache(root)
@@ -211,6 +213,7 @@ class FlightRecorder:
         if not key or not ident:
             self.latest = self._session = None
             return
+        self.morning.observe(feeds, config, selected, provider, scene, key, now)
         if self._session is None or self._session[:2] != (key, ident):
             self._session = (key, ident, now)
         self.latest = key

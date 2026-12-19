@@ -1,6 +1,6 @@
 """Read-only Airframes Pro client. See https://docs.airframes.io/api/openapi.yaml.
 
-This client fetches metadata only. Archive links stay in memory and are
+The message query defaults to metadata only. Archive links stay in memory and are
 never logged. Only request counters and retry times go to disk.
 Credit Airframes.io and its community of feeders wherever results appear.
 """
@@ -46,6 +46,25 @@ _FIELDS = ("sourceType", "linkDirection", "fromHex", "toHex", "timestamp",
            "tail", "flightNumber", "label")
 _ROUTE_FIELDS = ("hex", "tail", "flightIcao", "departure", "arrival", "status", "phase", "lastSeenAt")
 _POSITION_FIELDS = ("timestamp", "lat", "lon", "alt", "type")
+
+# A whole, short, standard observation only. Do not carve "safe" substrings
+# from arbitrary dispatch text, truncated messages or METAR remarks.
+_ROUTINE_UPLINK = re.compile(
+    r"(?:(?:K[A-Z]{3} )?(?:(?:ARRIVAL |DEPARTURE )?GATE(?: ASSIGNMENT)?(?:: ?| )[A-Z]?[0-9]{1,3}[A-Z]?"
+    r"|ATIS(?: INFO(?:RMATION)?)? [A-Z])"
+    r"|(?:METAR )?[A-Z]{4} (?:0[1-9]|[12][0-9]|3[01])(?:[01][0-9]|2[0-3])[0-5][0-9]Z"
+    r"(?: AUTO)? (?:[0-9]{3}|VRB)[0-9]{2,3}(?:G[0-9]{2,3})?KT(?: [0-9]{3}V[0-9]{3})?"
+    r" (?:CAVOK|[0-9]{4}|[MP]?(?:[0-9]{1,2} )?[0-9]{1,2}(?:/[0-9]{1,2})?SM)"
+    r"(?: [-+]?(?:TS|SH|FZ)?(?:RA|SN|DZ|BR|FG|HZ|TS|GR|PL)){0,2}"
+    r"(?: (?:CLR|SKC|NSC|(?:FEW|SCT|BKN|OVC|VV)[0-9]{3}(?:CB|TCU)?)){0,4}"
+    r" M?[0-9]{2}/M?[0-9]{2} [AQ][0-9]{4})=?"
+)
+
+
+def routine_uplink(text):
+    """Keep the exact approved line, with no additional fields or free text."""
+    if isinstance(text, str) and 1 <= len(text) <= 96 and _ROUTINE_UPLINK.fullmatch(text):
+        return text
 
 
 def _get(endpoint, params, key):
@@ -368,8 +387,8 @@ class AirframesClient:
             return []
         return self._rows("transmissions", dict(frequency=frequency, before=before, limit=25), now)
 
-    def messages(self, icao, now):
-        """Transient attribution metadata only. Caller must verify the operating leg."""
+    def messages(self, icao, now, *, routine=False):
+        """Caller must verify the operating leg before displaying any result."""
         if (not isinstance(icao, str) or not _HEX.fullmatch(icao) or icao.upper() in ("000000", "FFFFFF")
                 or not isinstance(now, datetime) or now.utcoffset() is None):
             self.status = "invalid aircraft"
@@ -400,5 +419,10 @@ class AirframesClient:
                         for k in fields):
                     continue
                 message["flight"] = {k: flight[k] for k in fields if flight.get(k) is not None}
+            if (routine is True and message.get("linkDirection") == "uplink"
+                    and message.get("toHex", "").upper() == icao.upper()
+                    and message.get("fromHex", "").upper() != icao.upper()
+                    and (line := routine_uplink(row.get("text")))):
+                message["excerpt"] = line
             results.append(message)
         return results

@@ -1,4 +1,4 @@
-"""Read-only family data-link activity. No message bodies or aircraft history."""
+"""Read-only family data-link activity. No saved message or aircraft history."""
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
@@ -7,9 +7,10 @@ import re
 import threading
 import time
 
-from .airframes import AirframesClient
+from .airframes import AirframesClient, routine_uplink
 from .config import private_json
 from .flight_alerts import MAX_STATUS_AGE, operating_ident, stamp, valid_us_registration
+from .rotation_grants import early_tracking
 from .taxi_display import taxi_enabled
 from .taxi_tracker import active_link_window
 
@@ -187,6 +188,7 @@ class Datalink:
         self._airframes = AirframesClient(data_dir)
         self._airframes_worker = self._airframes_lease = None
         self._airframes_seen = set()
+        self._uplink = None
         self._airframes_next = 0.
 
     def _stop_stream(self):
@@ -198,6 +200,7 @@ class Datalink:
         if self._airframes_lease:
             self._airframes_lease.set()
         self._airframes_seen.clear()
+        self._uplink = None
 
     def _reset(self):
         self._stop_stream()
@@ -227,17 +230,29 @@ class Datalink:
         self._seen = {item for item in self._seen if 0 <= (now - item[0]).total_seconds() < WINDOW}
         self._airframes_seen = {item for item in self._airframes_seen
                                 if 0 <= (now - item[0]).total_seconds() < WINDOW}
+        if self._uplink and self._uplink[0] not in self._airframes_seen:
+            self._uplink = None
 
-    def _run_airframes(self, lease, window, now):
+    def _run_airframes(self, lease, window, now, routine):
         """One bounded request. Discard a response after any change of eligibility."""
         try:
             if lease.is_set():
                 return
-            rows = self._airframes.messages(_address(window.key.registration), now)
+            address = _address(window.key.registration)
+            rows = self._airframes.messages(address, now, **({"routine": True} if routine else {}))
             if lease.is_set() or not self._airframes.enabled:
                 return
-            items = {item for row in rows
-                     if (item := _airframes_observation(row, window.key, min(window.clocks.values()), now))}
+            items, uplink = set(), None
+            for row in rows:
+                item = _airframes_observation(row, window.key, min(window.clocks.values()), now)
+                if not item:
+                    continue
+                items.add(item)
+                if (routine and item[1] in ("ACARS", "VDL2") and row.get("linkDirection") == "uplink"
+                        and isinstance(row.get("toHex"), str) and row["toHex"].upper() == address
+                        and (line := routine_uplink(row.get("excerpt")))
+                        and (not uplink or item[0] > uplink[0][0])):
+                    uplink = item, line
             with self._lock:
                 if (lease is not self._airframes_lease or lease.is_set() or not self._window
                         or self._window.key != window.key):
@@ -245,10 +260,12 @@ class Datalink:
                 self._airframes_seen.update(items)
                 if len(self._airframes_seen) > 999:
                     self._airframes_seen = set(sorted(self._airframes_seen)[-999:])
+                if uplink and (not self._uplink or uplink[0][0] > self._uplink[0][0]):
+                    self._uplink = uplink
         except Exception:
             pass  # No payloads, account diagnostics or identifiers in logs.
 
-    def _poll_airframes(self, window, fetched, now):
+    def _poll_airframes(self, window, fetched, now, config, flight):
         if not self._airframes.enabled:
             self._stop_airframes()
             return
@@ -258,8 +275,9 @@ class Datalink:
         self._airframes_next = time.monotonic() + AIRFRAMES_INTERVAL
         self._airframes_lease = _Lease()
         self._airframes_lease.renew(fetched, now)
+        routine = early_tracking(self._path.parent, config, flight, now)
         self._airframes_worker = threading.Thread(target=self._run_airframes,
-            args=(self._airframes_lease, window, now), name="flightwall-link-airframes", daemon=True)
+            args=(self._airframes_lease, window, now, routine), name="flightwall-link-airframes", daemon=True)
         self._airframes_worker.start()
 
     def _run(self, key, lease, backoff):
@@ -295,7 +313,7 @@ class Datalink:
             self._window = window
             self._prune(now)
             try:
-                self._poll_airframes(window, private["fetched_at"], now)
+                self._poll_airframes(window, private["fetched_at"], now, config, flight)
             except Exception:
                 self._stop_airframes()
             try:
@@ -347,10 +365,20 @@ class Datalink:
                 return None
             latest, _, protocol, label = fresh[-1]
             source = _SOURCES[2] if airframes and stream else _SOURCES[1] if airframes else _SOURCES[0]
-            return {"source": source, "flight_id": window.key.flight_id,
-                    "provider_flight_id": window.key.provider_id, "protocol": protocol, "label": label,
-                    "count": len(fresh), "observed_at": latest.isoformat(),
-                    "oldest_at": fresh[0][0].isoformat()}
+            result = {"source": source, "flight_id": window.key.flight_id,
+                      "provider_flight_id": window.key.provider_id, "protocol": protocol, "label": label,
+                      "count": len(fresh), "observed_at": latest.isoformat(),
+                      "oldest_at": fresh[0][0].isoformat()}
+            # A downlink or acknowledgment must not be mistaken for the last
+            # received message. Keep its time and protocol separate in transit.
+            if self._uplink:
+                (at, protocol, label), line = self._uplink
+                if (self._uplink[0] in self._airframes_seen and fresh[0][0] <= at <= latest
+                        and self._airframes.enabled and early_tracking(self._path.parent, config, flight, now)):
+                    result["uplink"] = dict(excerpt=line, observed_at=at.isoformat(), protocol=protocol, label=label)
+                else:
+                    self._uplink = None
+            return result
 
 
 def for_scene(state, config, phase, now):
@@ -385,4 +413,17 @@ def for_scene(state, config, phase, now):
         result["count"] = 1
         if row["count"] > 2:
             result["count_incomplete"] = True
+    uplink = row.get("uplink")
+    if (row["source"] != "ADSB.lol" and isinstance(uplink, dict)
+            and config.get("flightaware_household_gate_tracking_enabled") is True
+            and uplink.get("protocol") in ("ACARS", "VDL2") and isinstance(uplink.get("label"), str)
+            and (not uplink["label"] or uplink["label"] in _TOPICS)
+            and (line := routine_uplink(uplink.get("excerpt")))):
+        try:
+            at = stamp(uplink.get("observed_at"))
+        except (ValueError, OverflowError):
+            return result
+        if first <= at <= latest and (now - at).total_seconds() < WINDOW:
+            result.update(direction="uplink", excerpt=line, age_minutes=int((now-at).total_seconds() // 60),
+                          protocol=uplink["protocol"], label=uplink["label"])
     return result

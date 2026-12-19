@@ -251,13 +251,27 @@ def _radio_inset(draw, scene, x, y, u, text, *, attributed):
     draw.ellipse((cx-thick, cy-thick, cx+thick, cy+thick), fill=AQUA)
     for cy in (46, 128):
         draw.line(box(55, cy, 303, cy), fill="#355565", width=fine)
-    text(left, y+u(61), "REPLAY" if scene.get("day_reel") else "LAST SEEN", 15, AQUA)
+    from .airframes import routine_uplink
+    excerpt = (routine_uplink(link.get("excerpt")) if link.get("direction") == "uplink"
+               and not scene.get("history_replay") and "Airframes.io" in link.get("source", "") else None)
+    text(left, y+u(61), "TO AIRCRAFT" if excerpt else "REPLAY" if scene.get("day_reel") else "LAST SEEN", 15, AQUA)
     text(right, y+u(61), f"{age} MIN AGO" if age else "JUST NOW", 17, GOLD, "rm")
     topic = "ACARS activity" if protocol == "VDL2" and scene.get("day_reel") else topic_for(protocol, label)
-    text(mid, y+u(87), topic, 25, ICE, "mm", True)
     total = ("LATEST MESSAGE" if link.get("count_incomplete")
              else f"{count} MESSAGE{'S' if count != 1 else ''} IN {WINDOW//60} MIN")
-    text(mid, y+u(113), total, 16, ICE, "mm")
+    if excerpt:
+        # Keep the original characters. Wrap the report without splitting off
+        # the final weather group or suggesting that an ellipsis is original.
+        import textwrap
+        lines = textwrap.wrap(excerpt, width=38, break_on_hyphens=False)
+        size = 19 if len(lines) < 3 else 15
+        while size > 9 and any(_font(max(9,u(size))).getlength(line)>u(318) for line in lines):
+            size -= 1
+        for i, line in enumerate(lines):
+            text(mid, y+u(99+(i-(len(lines)-1)/2)*(16 if len(lines)>2 else 22)), line, size, ICE, "mm")
+    else:
+        text(mid, y+u(87), topic, 25, ICE, "mm", True)
+        text(mid, y+u(113), total, 16, ICE, "mm")
     text(left, y+u(144), protocol, 17, AQUA)
     text(right, y+u(144), "LABEL "+label if label else "UNCLASSIFIED", 15, AQUA, "rm")
     source = link.get("source","ADSB.lol")
@@ -271,13 +285,13 @@ def _radio_inset(draw, scene, x, y, u, text, *, attributed):
 
 
 def _history_bar(draw, scene, x, y, u, text):
-    """Replay time is UTC. The TV's alerts keep their own wall clock."""
+    """Daily chapters show original board-local time. Manual playback stays UTC."""
     edge = u(180)
     draw.rounded_rectangle((x-edge,y-u(32),x+edge,y+u(32)),u(11),fill=INK,outline=AQUA)
     mode = ("PAUSED" if scene["history_paused"] else "RADIO" if scene.get("radio")
             else str(scene["history_speed"])+"X")
     text(x-edge+u(16),y-u(11),"REPLAY",16,AQUA,bold=True)
-    text(x,y-u(11),scene["now"][11:19]+" UTC",18,ICE,"mm")
+    text(x,y-u(11),scene.get("reel_clock") or scene["now"][11:19]+" UTC",18,ICE,"mm")
     text(x+edge-u(16),y-u(11),mode,16,GOLD,"rm",True)
     fraction = min(1., max(0., scene["history_elapsed"]/max(.001,scene["history_duration"])))
     dx = edge-u(16)

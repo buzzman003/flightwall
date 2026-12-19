@@ -244,3 +244,60 @@ def test_hold_blocks_accelerated_polls_and_outage_restores_normal_cadence(provid
     assert "private" not in feed.error and feed.operating_status["status"] == "stale"
     assert poll(35) == []
     assert poll(137, report()) == ["status"]
+
+
+def test_early_status_pacing_preserves_freshness_and_restores_gate_window(provider, tmp_path):
+    feed, _, poll = provider
+    scheduled = report(actual_out=None, actual_off=None)
+    # Start four hours before departure. Keep status fresh without buying
+    # ninety two-minute lookups before the first gate scene.
+    for seconds in range(-18000, -7200, 120):
+        assert poll(seconds, scheduled) == (["status"] if (seconds + 18000) % 240 == 0 else [])
+        assert feed.operating_status["status"] == "fresh"
+    usage = json.loads((tmp_path / "flightaware-usage.json").read_text())
+    assert usage["count"] == 45 and usage["reserved_milliusd"] == 225
+    assert poll(-7200, scheduled) == ["status"]
+    assert poll(-7080, scheduled) == ["status"]
+
+
+def test_earlier_estimated_out_restores_configured_rate(provider):
+    _, _, poll = provider
+    scheduled = report(actual_out=None, actual_off=None, estimated_out=at(-5400).isoformat())
+    assert poll(-9120, scheduled) == ["status"]
+    assert poll(-9000, scheduled) == ["status"]
+
+
+def test_early_grant_is_operating_only_and_rechecked_at_spend(provider, tmp_path):
+    feed, config, poll = provider
+    config.update(timezone="Pacific/Honolulu", flightaware_quiet_hours_enabled=True,
+                  presence_enabled=True)
+    with patch("flightwall.rotation_grants.early_tracking", return_value=True) as grant:
+        assert poll(0, allowed=False) == []
+        grant.assert_not_called()
+        with patch.object(feed.personal_tracking, "poll") as passengers:
+            assert poll(1, report(), position(1)) == ["status", "position"]
+            passengers.assert_not_called()
+        assert feed.operating_status_for_config(config, FLIGHT, at(1))["status"] == "fresh"
+        assert feed.paid_paused(config, at(1))
+        assert feed._paid_pause_reason(config, at(1), purpose="household") == "quiet_hours"
+        other = dict(FLIGHT, id="other")
+        assert feed._paid_pause_reason(config, at(1), purpose="household", flight=other) == "quiet_hours"
+        # Lose the grant between polling, reading the key, and reserving.
+        grant.side_effect = [True, True, False, False]
+        assert poll(16, position(16)) == []
+        assert json.loads((tmp_path / "flightaware-usage.json").read_text())["count"] == 2
+
+
+def test_early_grant_never_overrides_both_away_or_local_budget(provider, tmp_path):
+    feed, config, poll = provider
+    config.update(timezone="Pacific/Honolulu", flightaware_quiet_hours_enabled=True,
+                  presence_enabled=True, flightaware_monthly_limit_usd=0)
+    away = {who: {"state": "away", "stale": False} for who in ("chris", "lisa")}
+    with patch("flightwall.rotation_grants.early_tracking", return_value=True) as grant:
+        with patch("flightwall.feeds.PresenceStore.snapshot", return_value=away):
+            assert poll(0) == []
+            grant.assert_not_called()
+        assert poll(1) == []
+        assert feed.operating_status["reason"] == "monthly_limit"
+        usage = json.loads((tmp_path / "flightaware-usage.json").read_text())
+        assert usage["count"] == usage["reserved_milliusd"] == 0

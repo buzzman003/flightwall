@@ -111,6 +111,51 @@ def test_invalid_rotation_metadata(tmp_path):
     assert not grants.permits(grant(), token(), (START + timedelta(minutes=1)).isoformat(), START)
 
 
+EARLY = CONFIG | dict(flightaware_household_gate_tracking_enabled=True, flightaware_quiet_hours_enabled=True)
+
+
+def test_early_tracking_uses_only_separate_bounded_private_grant(tmp_path):
+    flight = state(START)["snapshot"]["flights"][0]
+    for name in (grants.WAKE_FILE, bc.GRANT, af.OPT_IN):
+        private_json(tmp_path / name, grant())
+    assert not grants.early_tracking(tmp_path, EARLY, flight, START)
+    path = tmp_path / grants.EARLY_TRACKING_FILE
+    private_json(path, grant())
+    for offset, allowed in ((-3601, False), (-3600, True), (0, True), (21599, True), (21600, False)):
+        assert grants.early_tracking(tmp_path, EARLY, flight, START + timedelta(seconds=offset)) is allowed
+    for changes in ({"demo": True}, {"guest_mode": True}, {"flightaware_enabled": False},
+                    {"timezone": "America/Denver"}, {"flightaware_household_gate_tracking_enabled": False}):
+        assert not grants.early_tracking(tmp_path, EARLY | changes, flight, START)
+    for changes in ({"id": ""}, {"origin": "JFK"}, {"destination": "JFK"}, {"number": "DL124"},
+                    {"deadhead": None}, {"deadhead": True}, {"diverted": True}, {"cancelled": True},
+                    {"start": (START + timedelta(seconds=1)).isoformat()}, {"end": START.isoformat()}):
+        assert not grants.early_tracking(tmp_path, EARLY, flight | changes, START)
+    for invalid in ([], grant() | {"schema": 1}, grant() | {"legs": {token(): int(START.timestamp())+1}}):
+        private_json(path, invalid)
+        assert not grants.early_tracking(tmp_path, EARLY, flight, START)
+
+
+def test_early_tracking_fresh_operating_status_at_gate_and_revocation(tmp_path):
+    private_json(tmp_path / grants.EARLY_TRACKING_FILE, grant())
+    (tmp_path / "flightaware.key").write_text("fixture")
+    feed = FlightFeeds(tmp_path)
+    now = START - timedelta(minutes=59)
+    flight = state(now)["snapshot"]["flights"][0]
+    result = dict(flights=[dict(ident_iata="DL123", fa_flight_id="flight-123",
+                               origin=dict(code_iata="ATL"), destination=dict(code_iata="SEA"),
+                               scheduled_out=flight["start"], scheduled_in=flight["end"])])
+    with patch("flightwall.feeds.utcnow", return_value=now), patch(
+            "flightwall.feeds.request_json", return_value=result) as get:
+        feed.poll(EARLY, flight, arrival_allowed=False)
+        get.assert_not_called()
+        feed.poll(EARLY, flight, arrival_allowed=True)
+        get.assert_called_once()
+        status = feed.operating_status_for_config(EARLY, flight, now)
+        assert status["status"] == "fresh" and status["provider_flight_id"] == "flight-123"
+        (tmp_path / grants.EARLY_TRACKING_FILE).unlink()
+        assert feed.operating_status_for_config(EARLY, flight, now)["status"] == "paused_quiet_hours"
+
+
 def test_renewed_nominal_rates_preserve_december_spending(tmp_path):
     feed = FlightFeeds(tmp_path)
     now = datetime.combine(PRICING_CHECKED, datetime.min.time(), timezone.utc) + timedelta(hours=18)

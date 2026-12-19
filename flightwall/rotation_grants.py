@@ -1,4 +1,5 @@
 """Private, bounded opt-ins for specific operating legs. No schedule in a release."""
+from datetime import timedelta
 from hashlib import sha256
 import re
 import time
@@ -6,10 +7,11 @@ from zoneinfo import ZoneInfo
 
 from .buzz_board import _visible_roster
 from .echo_timers import read_private_exchange
-from .flight_alerts import stamp
+from .flight_alerts import operating_ident, stamp
 
 
 WAKE_FILE = "rotation-wake.json"
+EARLY_TRACKING_FILE = "early-tracking.json"
 MAX_BYTES = 4096
 
 
@@ -38,6 +40,34 @@ def permits(grant, token, departure, now):
     zone = ZoneInfo(grant["timezone"])
     return (int(planned.timestamp()) == start
             and planned.astimezone(zone).date() == now.astimezone(zone).date())
+
+
+def early_tracking(root, config, flight, now):
+    """Check a separate private grant on each use. The caller checks roster freshness and presence."""
+    from .flight_radio import callsign
+    if (not root or config.get("demo") is not False or config.get("guest_mode") is not False
+            or config.get("flightaware_enabled") is not True
+            or config.get("flightaware_household_gate_tracking_enabled") is not True
+            or not isinstance(flight, dict) or not flight.get("id")
+            or flight.get("deadhead") is not False or flight.get("cancelled") or flight.get("diverted")
+            or now.utcoffset() is None):
+        return False
+    try:
+        start, end = stamp(flight["start"]), stamp(flight["end"])
+        if (not start < end <= start + timedelta(hours=48)
+                or not start - timedelta(hours=1) <= now < end + timedelta(hours=1)
+                or start.astimezone(ZoneInfo(config["timezone"])).hour >= 9):
+            return False
+        ident = callsign(operating_ident(flight, config.get("airline")))
+        origin, destination = flight["origin"], flight["destination"]
+        if (not ident or origin == destination
+                or not all(re.fullmatch("[A-Z]{3}", code) for code in (origin, destination))):
+            return False
+        grant = read_private_exchange(root, EARLY_TRACKING_FILE, MAX_BYTES)
+        token = leg_id(ident, origin, destination, flight["start"])
+        return (legs(grant).get(token) == start.timestamp() and grant["timezone"] == config["timezone"])
+    except (ValueError, TypeError, OSError, KeyError, RecursionError, OverflowError):
+        return False
 
 
 class FlightWake:

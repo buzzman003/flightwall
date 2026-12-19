@@ -1,3 +1,14 @@
+0.4.115 EARLY TRACKING AND REPLAY
+
+Verify the exact roster, early grant, wake schedule and radio grants
+independently. Exercise a cold start without a fresh Home observation
+and the both-away, stale roster, guest, revoked and exhausted-budget paths.
+Use synthetic transmissions for replay tests. A verified callsign does
+not establish speaker identity. A volunteer receiver may miss an entire
+flight. No test can establish future reception or the TV's volume.
+The replay uses observed phases only. A complete gate-in and at least one
+airborne observation are required. A restart loses queued audio.
+
 0.4.114 ONE-DAY FLIGHT HIGHLIGHTS
 
 Checked the archive split across a repeated flight number using gate

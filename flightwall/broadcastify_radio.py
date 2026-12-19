@@ -2,6 +2,7 @@
 from collections import deque
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from math import isfinite
 import threading
 import time
 from zoneinfo import ZoneInfo
@@ -18,7 +19,7 @@ from .flight_radio import callsign
 from .flight_scene_data import flight_scene
 from .operating_map import distance_miles
 from .shopping import _file_lock
-from .rotation_grants import leg_id, permits, legs as rotation_legs, MAX_BYTES
+from .rotation_grants import EARLY_TRACKING_FILE, leg_id, permits, legs as rotation_legs, MAX_BYTES
 
 
 GRANT = "broadcastify-listen.json"
@@ -28,6 +29,13 @@ _FILES = (GRANT, KEY, "openai.key")
 _LOCK = threading.Lock()
 _AGE = 900
 _LIMITS = {"polls": 700, "clips": 900, "seconds": 3600}
+# Records read from an archive can be billable even when already seen.
+# Replace a few normal poll slots, never issue a second request in a slot.
+_CATCHUP_SECONDS = 180
+_CATCHUP_INTERVAL = 360
+_CATCHUPS_PER_CHANNEL = 3
+_REPLAY_FILES = _FILES + (EARLY_TRACKING_FILE,)
+_HDMI_BYTES_PER_SECOND = 48_000 * 2 * 2
 
 
 def granted(root, token, departure, now):
@@ -127,10 +135,98 @@ def recognize(call, key, ident, allowed, reserve, report=lambda event: None):
     return None
 
 
+@dataclass(frozen=True, repr=False)
+class _Replay:
+    key: str
+    ident: str
+    departure: str
+    token: str
+    clip: Clip
+    generation: tuple
+    zone: ZoneInfo
+
+    def current(self, now, generation):
+        return (self.generation == generation and now.utcoffset() is not None
+                and self.clip.ts <= now.timestamp()
+                and stamp(self.departure).astimezone(self.zone).date() == now.astimezone(self.zone).date())
+
+    def belongs(self, scene):
+        return (scene["history_key"] == self.key and callsign(scene["number"]) == self.ident
+                and leg_id(self.ident, scene["origin"], scene["destination"], self.departure) == self.token
+                and scene["reel_start"] <= self.clip.ts < scene["reel_end"])
+
+
+class _ReplayStore:
+    """One process, at most eight short exact matches across all opted-in legs."""
+
+    def __init__(self, root):
+        self.root = root
+        self.lock = threading.Lock()
+        self.items = deque(maxlen=8)
+
+    def generation(self):
+        return tuple(_generation(self.root / name) for name in _REPLAY_FILES)
+
+    def remember(self, job, clip):
+        # Only the receiver worker reaches here after successful recognition.
+        # An absent replay grant must not disturb normal live listening.
+        try:
+            gen = self.generation()
+            if (gen[:-1] != job.generation or not job.allowed() or not matches(clip.text, job.ident)
+                    or not job.key or clip.group not in api.CHANNELS
+                    or not 0 < len(clip.pcm) <= 20 * _HDMI_BYTES_PER_SECOND):
+                return
+            grant = read_private_exchange(self.root, EARLY_TRACKING_FILE, MAX_BYTES)
+            live = read_private_exchange(self.root, GRANT, MAX_BYTES)
+            now = datetime.now(timezone.utc)
+            if not permits(grant, job.token, job.departure, now) or grant["timezone"] != live["timezone"]:
+                return
+            zone = ZoneInfo(grant["timezone"])
+            start = stamp(job.departure).astimezone(zone)
+            if (start.hour >= 9 or not 0 <= now.timestamp()-clip.ts < _AGE
+                    or clip.ts < start.timestamp()-3600
+                    or datetime.fromtimestamp(clip.ts, zone).date() != start.date()
+                    or self.generation() != gen):
+                return
+            item = _Replay(job.key, job.ident, job.departure, job.token, clip, gen, zone)
+            with self.lock:
+                self.items.append(item)
+        except (OSError, ValueError, TypeError, KeyError, RecursionError, OverflowError):
+            return
+
+    def current(self, now, playing=None):
+        # Replacing either grant or a credential invalidates all old clips.
+        with self.lock:
+            if not self.items and not playing:
+                return (), False
+            try:
+                gen = self.generation()
+                valid = tuple(r for r in self.items if r.current(now, gen))
+                if len(valid) != len(self.items):
+                    self.items.clear()
+                    self.items.extend(valid)
+                return valid, bool(playing and playing.current(now, gen))
+            except (OSError, ValueError, TypeError, KeyError, RecursionError, OverflowError):
+                self.items.clear()
+                return (), False
+
+    def take(self, item, now):
+        """Recheck both private grants just before a one-time playback."""
+        with self.lock:
+            grant = read_private_exchange(self.root, EARLY_TRACKING_FILE, MAX_BYTES)
+            if (not permits(grant, item.token, item.departure, now)
+                    or not granted(self.root, item.token, item.departure, now)
+                    or not item.current(now, self.generation())):
+                self.items.clear()
+                return False
+            self.items.remove(item)
+            return True
+
+
 class _Receiver:
     """One worker for a live leg. The display renews a short lease while rotating."""
 
-    def __init__(self, root, key, ident, departure, token, groups, recent):
+    def __init__(self, root, key, ident, departure, token, groups, recent, catchups, replays):
         self.root, self.key, self.ident = root, key, ident
         self.departure, self.token, self.groups = departure, token, groups
         self.generation = self._files()
@@ -138,6 +234,8 @@ class _Receiver:
         self.cancel = threading.Event()
         self.ready = deque(maxlen=8)
         self.recent = recent
+        self.catchups = catchups
+        self.replays = replays
         self.worker = threading.Thread(target=self._run, name="flightwall-atl-receiver", daemon=True)
 
     def _files(self):
@@ -189,25 +287,42 @@ class _Receiver:
     def _receive(self):
         credentials = read_private_exchange(self.root, KEY, 4096)
         secret = read_private_exchange_bytes(self.root, "openai.key", 1024).decode("ascii").strip()
+        grant = read_private_exchange(self.root, GRANT, MAX_BYTES)
+        start = stamp(self.departure).astimezone(ZoneInfo(grant["timezone"]))
+        # Never backfill before the grant's local day or the preflight hour.
+        midnight = start.replace(hour=0, minute=0, second=0, microsecond=0, fold=0)
+        earliest = max(int(midnight.timestamp()), int(start.timestamp()) - 3600)
         attempts, polls, seen, waiting = {}, {}, {}, deque(maxlen=100)
         next_poll = 0.
         while self.allowed():
             now = int(time.time())
             groups = self.groups
-            if groups and time.monotonic() >= next_poll:
+            if groups and now >= earliest and time.monotonic() >= next_poll:
                 group = min(groups, key=lambda g: attempts.get(g, 0))
                 if not self.reserve(polls=1):
                     return
                 attempts[group] = now
-                # Overlap for delayed receiver uploads. Dedup before decoding.
-                since = max(now - 300, polls.get(group, now - 65) - 20)
+                # Start live. Occasionally use the group's recent archive
+                # instead, to recover late uploads and calls before startup.
+                since = max(earliest, now - 300, polls.get(group, now - 65) - 20)
+                count, last = self.catchups.get(group, (0, 0))
+                catchup = (group in polls and since > max(earliest, now - _CATCHUP_SECONDS)
+                           and count < _CATCHUPS_PER_CHANNEL and now - last >= _CATCHUP_INTERVAL)
                 try:
-                    rows = api.live(credentials, group, since, now)
+                    if catchup:
+                        self.catchups[group] = count + 1, now
+                        rows = api.archive(credentials, group, max(earliest, now - _CATCHUP_SECONDS), now)
+                    else:
+                        rows = api.live(credentials, group, since, now)
                 except api.Backoff:
+                    self.report("archive_backoff" if catchup else "live_backoff")
                     next_poll = time.monotonic() + 300
                 except api.Unavailable:
+                    self.report("archive_unavailable" if catchup else "live_unavailable")
                     next_poll = time.monotonic() + 20
                 else:
+                    if catchup:
+                        self.report("archive_ok")
                     next_poll = time.monotonic() + max(5., 36 / len(groups))
                     polls[group] = now
                     seen = {k: t for k, t in seen.items() if now - t < _AGE}
@@ -229,6 +344,7 @@ class _Receiver:
             clip = recognize(row, secret, self.ident, self.allowed, self.reserve, self.report)
             if clip:
                 self.ready.append(clip)
+                self.replays.remember(self, clip)
             del clip, row
 
 
@@ -239,13 +355,21 @@ class BroadcastifyRadio:
         self.check_at = 0.
         self.cancel = threading.Event()
         self.recent = deque(maxlen=1200)
+        self.catchup_token = None
+        self.catchups = {}
+        self.replays = _ReplayStore(root)
+        self.visit = self.replaying = None
+        self.visit_used = False
 
     def stop(self):
         self.cancel.set()
         self.playing = self.clip = None
+        self.visit = self.replaying = None
+        self.visit_used = False
 
-    def close(self):
+    def close(self, now=None):
         self.stop()
+        self.replays.current(now or datetime.now(timezone.utc))
         if self.receiver:
             self.receiver.cancel.set()
             self.receiver.ready.clear()
@@ -254,13 +378,14 @@ class BroadcastifyRadio:
     def observe(self, status, config, now, tick, permitted):
         """Only a real, eligible operating scene in the visible deck can listen."""
         if not permitted or not self.root or config.get("guest_mode") is not False or config.get("demo") is not False:
-            self.close()
+            self.close(now)
             return
         if self.receiver and self.receiver.key != flight_key(status):
             self.close()
         if tick < self.check_at:
             return
         self.check_at = tick + 1
+        self.replays.current(now)
         try:
             scene = flight_scene(status, now, config)
             state = dict(status, view="flight_scene", demo=status.get("snapshot", {}).get("demo"))
@@ -287,11 +412,63 @@ class BroadcastifyRadio:
                 return
             self.close()
             if groups and granted(self.root, token, departure, now):
-                self.receiver = _Receiver(self.root, key, ident, departure, token, groups, self.recent)
+                # Brief display interruptions must not repeatedly rescan the
+                # same billable interval. Keep only the current leg's timers.
+                if token != self.catchup_token:
+                    self.catchup_token, self.catchups = token, {}
+                self.receiver = _Receiver(self.root, key, ident, departure, token, groups,
+                                          self.recent, self.catchups, self.replays)
                 self.receiver.worker.start()
         except (OSError, ValueError, TypeError, KeyError, RecursionError, RuntimeError, OverflowError):
             self.close()
             self.check_at = tick + 30
+
+    def replay(self, scene, now):
+        """One real-time call per visible day-reel visit. Never fetch or synthesize audio."""
+        scene.pop("radio", None)
+        try:
+            start, end, elapsed = scene["reel_start"], scene["reel_end"], scene["reel_elapsed"]
+            if (scene.get("day_reel") is not True or scene.get("history_replay") is not True
+                    or scene.get("preview") or scene.get("taxi_replay")
+                    or not all(type(v) in (float, int) and isfinite(v) for v in (start, end, elapsed))
+                    or not 0 < start < end <= now.timestamp()+1 or not 0 <= elapsed < 30
+                    or not start-1 <= stamp(scene["now"]).timestamp() < end+1):
+                self.stop()
+                return False
+            visit = (scene["history_key"], start, end)
+            if visit != self.visit:
+                self.close(now)
+                self.visit = visit
+            options, valid = self.replays.current(now, self.replaying)
+            if self.playing:
+                if not valid or not self.replaying.belongs(scene) or not self.playing.is_alive():
+                    self.cancel.set()
+                    self.playing = self.clip = self.replaying = None
+                    return False
+            elif not self.visit_used:
+                item = min((r for r in options if r.belongs(scene)), key=lambda r: r.clip.ts, default=None)
+                if item is None:
+                    return False
+                # Follow the compressed chapter clock but allow time to finish
+                # the clip at its original speed before the next card.
+                length = len(item.clip.pcm) / _HDMI_BYTES_PER_SECOND
+                offset = min(30*(item.clip.ts-start)/(end-start), 29.-length)
+                if elapsed < offset or elapsed + length > 30:
+                    return False
+                if not self.replays.take(item, now):
+                    return False
+                self.visit_used = True
+                self.replaying, self.clip = item, item.clip
+                self.cancel = threading.Event()
+                self.playing = threading.Thread(target=play_hdmi, args=(self.clip.pcm, self.cancel),
+                                                name="flightwall-reel-hdmi", daemon=True)
+                self.playing.start()
+            if self.playing:
+                scene["radio"] = dict(self.clip.caption(now), age_minutes=None, replay=True)
+                return True
+        except (OSError, ValueError, TypeError, KeyError, RuntimeError, OverflowError):
+            self.stop()
+        return False
 
     def present(self, scene, key, departure, now):
         """Audio starts on a new matching, focused frame, including a pinned card."""

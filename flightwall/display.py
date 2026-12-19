@@ -1944,8 +1944,9 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
                         except Exception:
                             error = "REFRESH NOT QUEUED / CONNECTION LOST"
             now = time.monotonic()
+            playing_reel = cursor.key == reel_key and radio.broadcast.replaying is not None
             if (radio.listen or radio.broadcast.playing) and (not running or lost_focus or not window_focused() or settings_open
-                                 or help_open or cursor.key != "flight_scene" or guest_hide_latch):
+                                 or help_open or (cursor.key != "flight_scene" and not playing_reel) or guest_hide_latch):
                 radio.stop()
             if notes.key and (cursor.key != notes.key or not window_focused()):
                 notes.stop()  # Stop before a potentially blocking status request.
@@ -2219,8 +2220,9 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
                 notes.dismiss()
             entries = build_rotation(current_status, config, wall_now,
                                      static_cards_open=not static_hours or now - display_started_at < static_hours * 3600)
-            radio.broadcast.observe(current_status, config, wall_now, now,
-                                    radio_allowed and any(e["key"] == "flight_scene" for e in entries))
+            if cursor.key != reel_key or not radio_allowed or any(e["view"] == "flight_scene" for e in entries):
+                radio.broadcast.observe(current_status, config, wall_now, now,
+                                        radio_allowed and any(e["key"] == "flight_scene" for e in entries))
             note_slots = notes.slots(now, wall_now, note_allowed)
             if note_slots:
                 # Leave priority aircraft, paired scenes and the home summary together.
@@ -2368,7 +2370,10 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
             guard = (transition_signature(current_status, config, entries, backend_available, wall_now)
                      if animations_allowed and state["view"] in ANIMATED_VIEWS else None)
             frame = card_transition.render(frame, entry["key"], guard, now, view=state["view"], enabled=animations_allowed)
-            if (entry["key"] != reel_key and "flight_scene" in frame.info and screen.gl and focused and private_display_ready
+            if (entry["key"] == reel_key and radio_allowed and focused and not card_transition.active
+                    and "flight_scene" in frame.info and "reel_start" in frame.info["flight_scene"][0]):
+                radio.broadcast.replay(frame.info["flight_scene"][0], wall_now)
+            elif (entry["key"] != reel_key and "flight_scene" in frame.info and screen.gl and focused and private_display_ready
                     and running and backend_available
                     and not (sleeping or lost_focus or guest_hide_latch or settings_open or help_open or error or card_transition.active
                              or getattr(screen, "scene_unavailable", False))):

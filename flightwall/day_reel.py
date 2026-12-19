@@ -1,15 +1,104 @@
 """Opt-in, date-limited highlight reel. Never contacts a provider or creates a live leg."""
 from bisect import bisect_right
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from math import isfinite
 from pathlib import Path
+import time
+from zoneinfo import ZoneInfo
 
+from .config import private_json
 from .echo_timers import read_private_exchange
-from .flight_history import Recording, _Frame, _utc, _ms
+from .flight_alerts import stamp
+from .flight_history import FlightHistory, Recording, _Frame, _utc, _ms
 from .operating_map import route_endpoints
 from .past_flights import _allowed
+from .rotation_grants import EARLY_TRACKING_FILE, MAX_BYTES, early_tracking, leg_id, permits
 
 KEY = "day_reel"
+_INDEX = "early-replay-index.json"
+_ERRORS = (ValueError, AttributeError, TypeError, KeyError, OverflowError, OSError, RecursionError)
+
+
+class MorningIndex:
+    """Index existing history only after an actual gate-in. Never write text or radio audio."""
+    def __init__(self, root):
+        self.root = Path(root)
+        self.key = self.done = None
+        self.hits = set()
+        self.check_at = 0.
+
+    def observe(self, feeds, config, leg, status, scene, key, now):
+        if not key or not scene or scene.get("schedule_only") or not _allowed(config):
+            return
+        tick = time.monotonic()
+        complete = scene["phase"] == "gate_in" and scene.get("ground_event_kind") == "actual_in"
+        if self.done == key or (not complete and tick < self.check_at):
+            return
+        self.check_at = tick + 10
+        try:
+            if not early_tracking(self.root, config, leg, now):
+                return
+            if key != self.key:
+                self.key, self.hits = key, set()
+            if not complete:
+                if config.get("datalink_enabled"):
+                    report = feeds.datalink_for_display(config, leg, status, now)
+                    if (report and report.get("source","").startswith("Airframes.io")
+                            and report.get("protocol") == "VDL2" and report.get("label") != "Q0"
+                            and len(self.hits) < 999):
+                        self.hits.add(int(stamp(report["observed_at"]).timestamp()))
+                return
+            zone = ZoneInfo(config["timezone"])
+            today = now.astimezone(zone).date().isoformat()
+            try:
+                data = read_private_exchange(self.root, _INDEX, 65536)
+            except FileNotFoundError:
+                data = {}
+            rows = data.get("legs", {}) if data.get("day") == today else {}
+            rows[key] = dict(start=leg["start"], link=sorted(self.hits))
+            private_json(self.root/_INDEX, dict(day=today, legs=dict(list(rows.items())[-2:])))
+            self.done = key
+        except _ERRORS:
+            return
+
+
+def _morning(root, config, now, local_day):
+    from .flight_radio import callsign
+    data = read_private_exchange(root, _INDEX, 65536)
+    if data["day"] != local_day.isoformat():
+        if date.fromisoformat(data["day"]) < local_day:
+            (root/_INDEX).unlink(missing_ok=True)
+        return []
+    grant = read_private_exchange(root, EARLY_TRACKING_FILE, MAX_BYTES)
+    if grant["timezone"] != config["timezone"] or not config.get("flightaware_enabled"):
+        return []
+    results = []
+    for flight in reversed(FlightHistory(root).flights(now)):
+        index = data["legs"].get(flight.key)
+        if not index or flight._samples[-1].phase != "gate_in":
+            continue
+        start = index["start"]
+        token = leg_id(callsign(flight.number), flight.origin, flight.destination, start)
+        if (not permits(grant, token, start, now) or flight.end < stamp(start)-timedelta(hours=1)
+                or flight.end.astimezone(ZoneInfo(config["timezone"])).date() != local_day):
+            continue
+        # Keep gaps explicit. If a phase was never observed, skip that chapter.
+        phases = {}
+        for point in flight._samples:
+            phases.setdefault(point.phase, (point.at-_ms(flight.start))/1000)
+        if "airborne" not in phases or flight.duration < 60:
+            continue
+        air = phases["airborne"]
+        down = phases.get("rollout", phases.get("taxi_in", phases["gate_in"]))
+        if down <= air:
+            continue
+        approach = min(240., (down-air)/4)
+        cuts = sorted({0., phases.get("taxi_out", air), air, air+approach,
+                       down-approach, phases["gate_in"], flight.duration})
+        hits = sorted({t for t in index["link"] if type(t) is int
+                       and flight.start.timestamp() <= t <= flight.end.timestamp()})
+        results.append((flight, cuts, hits))
+    return results
 
 
 def _leg(row, index, now):
@@ -46,12 +135,17 @@ class DayReel:
         self.day = self.anchor = None
         self.legs = []
         self.chapter = -1
+        self.check_at = 0.
+        self.manual = False
+        self.zone = ZoneInfo("UTC")
 
     def available(self, config, now, local_day):
         if not self.root or not _allowed(config) or not config.get("motion_effects", True):
             return False
         if self.day != local_day:
             self.day, self.legs, self.chapter, self.anchor = local_day, [], -1, None
+            self.manual, self.check_at = False, 0.
+            self.zone = ZoneInfo(config.get("timezone","UTC"))
             try:
                 data = read_private_exchange(self.root, "day-reel.json", 2_000_000)
                 day = date.fromisoformat(data["day"])
@@ -59,25 +153,41 @@ class DayReel:
                     (self.root/"day-reel.json").unlink(missing_ok=True)
                 elif day == local_day and isinstance(data["legs"], list) and 1 <= len(data["legs"]) <= 6:
                     self.legs = [_leg(row, i, now) for i,row in enumerate(data["legs"])]
+                    self.manual = True
             except (ValueError, AttributeError, TypeError, KeyError, OverflowError, OSError, RecursionError):
-                return False
+                pass
+        if not self.manual and time.monotonic() >= self.check_at:
+            self.check_at = time.monotonic()+30
+            try:
+                current = _morning(self.root, config, now, local_day)
+            except _ERRORS:
+                current = []
+            if [row[0].key for row in current] != [row[0].key for row in self.legs]:
+                self.anchor, self.chapter = None, -1
+            # A later gate-in sample may extend the final chapter.
+            self.legs = current
         return bool(self.legs)
 
     def scene(self, start, elapsed, config):
         if not self.legs or not _allowed(config) or not isfinite(elapsed):
             return None
-        if self.anchor != start:
+        chapters = [(i, j) for i, (_, cuts, _) in enumerate(self.legs) for j in range(len(cuts)-1)]
+        if self.anchor != start or self.chapter < 0:
             self.anchor = start
-            self.chapter = (self.chapter+1) % (6*len(self.legs))
-        index, part = divmod(self.chapter, 6)
+            self.chapter = (self.chapter+1) % len(chapters)
+        index, part = chapters[self.chapter]
         flight, cuts, hits = self.legs[index]
         speed = (cuts[part+1]-cuts[part])/30
         offset = cuts[part]+min(29.999, max(0., elapsed))*speed
         scene = flight.scene_at(offset)
         scene.update(day_reel=True, history_label=flight.label, history_elapsed=offset,
-                     cameo=2*index+int(part==5),
+                     cameo=2*index+int(part==len(cuts)-2),
                      history_duration=flight.duration, history_paused=False, history_speed=round(speed,1),
-                     chapter=f"LEG {index+1}/{len(self.legs)}    PART {part+1}/6")
+                     chapter=f"LEG {index+1}/{len(self.legs)}    PART {part+1}/{len(cuts)-1}",
+                     reel_clock=datetime.fromisoformat(scene["now"]).astimezone(self.zone).strftime("%I:%M %p %Z").lstrip("0"))
+        if not self.manual:
+            scene.update(reel_start=flight.start.timestamp()+cuts[part],
+                         reel_end=flight.start.timestamp()+cuts[part+1], reel_elapsed=elapsed)
         at = (_ms(flight.start)+round(offset*1000))//1000
         count = bisect_right(hits, at)
         recent = count-bisect_right(hits, at-900)

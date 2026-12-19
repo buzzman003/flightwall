@@ -1,6 +1,7 @@
 """Synthetic live TV, bounded transport and fake HDMI only."""
 from datetime import timedelta
 from threading import Event
+from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
@@ -179,3 +180,199 @@ def test_two_consecutive_matches_refresh_caption():
     first = bc.Clip("c-71143", 100, "first", b"pcm")
     second = bc.Clip("c-71143", 110, "second", b"pcm")
     assert first.caption(NOW)["id"] != second.caption(NOW)["id"]
+
+
+def _poll_times(job, monkeypatch, offsets):
+    """Drive one channel through fixed slots without sleeping or touching the network."""
+    pending = iter(offsets)
+    elapsed = [next(pending)]
+    job.groups = ("c-71149",)
+    job.deadline = 10_000.
+    monkeypatch.setattr(bc, "time", SimpleNamespace(
+        time=lambda: NOW.timestamp() + elapsed[0], monotonic=lambda: elapsed[0]))
+
+    def advance(seconds):
+        try:
+            elapsed[0] = next(pending)
+        except StopIteration:
+            job.cancel.set()
+
+    monkeypatch.setattr(job.cancel, "wait", advance)
+    job._receive()
+
+
+def test_recent_archive_recovers_late_upload_in_one_paid_slot(tmp_path, monkeypatch):
+    radio, status, _, token = setup_radio(tmp_path, monkeypatch)
+    radio.broadcast.observe(status, status["config"], NOW, 10, True)
+    job = radio.broadcast.receiver
+    ts = int(NOW.timestamp())
+    first = bc.api.Call("c-71149", ts-2, 2, "test-url")
+    late = bc.api.Call("c-71149", ts-100, 2, "test-url")
+    # The same call may have a different expiring URL on its second appearance.
+    again = bc.api.Call("c-71149", ts-2, 2, "other-url")
+    live = Mock(return_value=[first])
+    archive = Mock(return_value=[late, again, late])
+    monkeypatch.setattr(bc.api, "live", live)
+    monkeypatch.setattr(bc.api, "archive", archive)
+    monkeypatch.setattr(bc.api, "download", lambda call: b"audio")
+    monkeypatch.setattr(bc.audio, "decode", lambda data: (b"pcm", b"speech"))
+    transcribe = Mock(side_effect=["Delta 1234, test", "Delta 123, test"])
+    monkeypatch.setattr(bc.audio, "transcribe", transcribe)
+    _poll_times(job, monkeypatch, [0, 40, 80])
+    assert live.call_count == 2
+    archive.assert_called_once_with({"api_key": "synthetic"}, first.group, ts-140, ts+40)
+    assert transcribe.call_count == 2 and [clip.ts for clip in job.ready] == [late.ts]
+    assert bc.read_private_exchange(tmp_path, bc.USAGE, 8192)[token] == dict(polls=3, clips=2, seconds=2)
+    assert bc.read_private_exchange(tmp_path, "broadcastify-results.json", 16384)[token]["archive_ok"] == 1
+    assert all(b"Delta 123" not in p.read_bytes() and b"other-url" not in p.read_bytes()
+               for p in tmp_path.iterdir() if p.is_file())
+
+
+def test_archive_budget_survives_display_interruptions(tmp_path, monkeypatch):
+    radio, state, _, token = setup_radio(tmp_path, monkeypatch)
+    live, archive = Mock(return_value=[]), Mock(return_value=[])
+    monkeypatch.setattr(bc.api, "live", live)
+    monkeypatch.setattr(bc.api, "archive", archive)
+    for i, times in enumerate(([0, 40], [80, 120], [360, 400], [720, 760], [1080, 1120])):
+        radio.broadcast.observe(state, state["config"], NOW, 10+i, True)
+        _poll_times(radio.broadcast.receiver, monkeypatch, times)
+        radio.broadcast.close()
+    assert archive.call_count == 3
+    assert live.call_count == 7
+    assert bc.read_private_exchange(tmp_path, bc.USAGE, 8192)[token]["polls"] == 10
+
+
+def test_archive_backoff_never_falls_through_to_live(tmp_path, monkeypatch):
+    radio, state, _, token = setup_radio(tmp_path, monkeypatch)
+    radio.broadcast.observe(state, state["config"], NOW, 10, True)
+    live, archive = Mock(return_value=[]), Mock(side_effect=bc.api.Backoff)
+    monkeypatch.setattr(bc.api, "live", live)
+    monkeypatch.setattr(bc.api, "archive", archive)
+    _poll_times(radio.broadcast.receiver, monkeypatch, [0, 40, 80, 335, 340])
+    assert archive.call_count == 1 and live.call_count == 2
+    assert live.call_args.args[-1] == int(NOW.timestamp())+340
+    assert bc.read_private_exchange(tmp_path, bc.USAGE, 8192)[token]["polls"] == 3
+
+
+def test_archive_shares_live_grant_and_poll_ceiling(tmp_path, monkeypatch):
+    radio, state, _, token = setup_radio(tmp_path, monkeypatch)
+    radio.broadcast.observe(state, state["config"], NOW, 10, True)
+    assert bc._reserve(tmp_path, token, polls=bc._LIMITS["polls"]-1)
+    live, archive = Mock(return_value=[]), Mock(return_value=[])
+    monkeypatch.setattr(bc.api, "live", live)
+    monkeypatch.setattr(bc.api, "archive", archive)
+    _poll_times(radio.broadcast.receiver, monkeypatch, [0, 40])
+    assert live.call_count == 1 and not archive.called
+    assert bc.read_private_exchange(tmp_path, bc.USAGE, 8192)[token]["polls"] == bc._LIMITS["polls"]
+
+
+@pytest.mark.parametrize("zone,minutes,lookback", [("UTC", 59, 60), ("Asia/Dhaka", 5, 0)])
+def test_both_poll_types_respect_preflight_and_local_day(tmp_path, monkeypatch, zone, minutes, lookback):
+    radio, state, _, _ = setup_radio(tmp_path, monkeypatch)
+    radio.broadcast.observe(state, state["config"], NOW, 10, True)
+    job = radio.broadcast.receiver
+    local = NOW.astimezone(bc.ZoneInfo(zone))
+    job.departure = (NOW + timedelta(minutes=minutes)).isoformat()
+    job.token = bc.leg_id("DAL123", "ATL", "GRR", job.departure)
+    private_json(tmp_path / bc.GRANT, dict(schema=1, timezone=zone,
+                                          operating_day=local.date().isoformat(), legs=[job.token]))
+    job.generation = job._files()
+    live, archive = Mock(return_value=[]), Mock(return_value=[])
+    monkeypatch.setattr(bc.api, "live", live)
+    monkeypatch.setattr(bc.api, "archive", archive)
+    _poll_times(job, monkeypatch, [0, 40, 80])
+    earliest = int(NOW.timestamp()) - lookback
+    assert live.call_args_list[0].args[-2] == archive.call_args.args[-2] == earliest
+
+
+def _captured(root, monkeypatch, *, count=1, early=True, zone="Pacific/Honolulu"):
+    radio, state, departure, token = setup_radio(root, monkeypatch)
+    grant = dict(schema=2, timezone=zone, legs={token: int(bc.stamp(departure).timestamp())})
+    private_json(root / bc.GRANT, grant)
+    if early:
+        private_json(root / bc.EARLY_TRACKING_FILE, grant)
+    radio.broadcast.observe(state, state["config"], NOW, 10, True)
+    job = radio.broadcast.receiver
+    ts = int(NOW.timestamp())
+    calls = [bc.api.Call("c-71149", ts-50+i, 2, "test-url") for i in range(count)]
+    monkeypatch.setattr(bc.api, "live", Mock(return_value=calls))
+    monkeypatch.setattr(bc.api, "download", Mock(return_value=b"audio"))
+    monkeypatch.setattr(bc.audio, "decode", lambda raw: (b"pcm", b"speech"))
+    monkeypatch.setattr(bc.audio, "transcribe", Mock(return_value="Delta 123, test"))
+    _poll_times(job, monkeypatch, [0])
+    assert job.ready
+    radio.broadcast.close()
+    scene = dict(day_reel=True, history_replay=True, history_key=job.key, number="DL123",
+                 origin="ATL", destination="GRR", now=(NOW-timedelta(seconds=35)).isoformat(),
+                 reel_start=ts-60, reel_end=ts-10, reel_elapsed=15.)
+    return radio.broadcast, scene
+
+
+def test_replay_chapter_uses_one_exact_call_once_in_memory(tmp_path, monkeypatch):
+    radio, scene = _captured(tmp_path, monkeypatch, count=2)
+    played, release = Event(), Event()
+
+    def play(data, cancel):
+        assert data == b"pcm"
+        played.set()
+        release.wait(2)
+
+    output = Mock(side_effect=play)
+    monkeypatch.setattr(bc, "play_hdmi", output)
+    assert not radio.replay(scene | {"reel_elapsed": 0}, NOW)
+    assert radio.replay(scene, NOW) and played.wait(1)
+    assert scene["radio"]["replay"] and scene["radio"]["text"] == "Delta 123, test"
+    first = scene["radio"]["id"]
+    assert radio.replay(scene, NOW)
+    release.set()
+    radio.playing.join(2)
+    assert not radio.replay(scene, NOW) and not radio.replay(scene, NOW)
+    assert "radio" not in scene
+    assert output.call_count == 1
+    radio.stop()
+    assert radio.replay(scene, NOW) and first != scene["radio"]["id"]
+    radio.playing.join(2)
+    radio.stop()
+    assert not radio.replay(scene, NOW)
+    assert not radio.replays.items
+    assert bc.api.live.call_count == 1 and bc.api.download.call_count == bc.audio.transcribe.call_count == 2
+    assert all(b"Delta 123" not in p.read_bytes() and b"test-url" not in p.read_bytes()
+               for p in tmp_path.iterdir() if p.is_file())
+
+
+@pytest.mark.parametrize("change", [dict(number="DAL1234"), dict(origin="GRR", destination="ATL"),
+                                    dict(history_key="other"), dict(day_reel=False), dict(preview=True),
+                                    dict(history_replay=False), dict(reel_elapsed=30), dict(taxi_replay=True),
+                                    dict(reel_start=NOW.timestamp()-40), dict(now=NOW.isoformat())])
+def test_replay_mismatched_scene_cannot_consume_audio(tmp_path, monkeypatch, change):
+    radio, scene = _captured(tmp_path, monkeypatch)
+    output = Mock()
+    monkeypatch.setattr(bc, "play_hdmi", output)
+    assert not radio.replay(scene | change, NOW)
+    assert not output.called and len(radio.replays.items) == 1
+
+
+@pytest.mark.parametrize("removed", [bc.GRANT, bc.KEY, bc.EARLY_TRACKING_FILE, "openai.key", "next_day"])
+def test_replay_revocation_stops_output_and_forgets_clips(tmp_path, monkeypatch, removed):
+    radio, scene = _captured(tmp_path, monkeypatch, count=2)
+    monkeypatch.setattr(bc, "play_hdmi", lambda pcm, cancel: cancel.wait(2))
+    assert radio.replay(scene, NOW)
+    cancel, thread = radio.cancel, radio.playing
+    after = NOW
+    if removed == "next_day":
+        after += timedelta(days=1)
+    else:
+        (tmp_path / removed).unlink()
+    assert not radio.replay(scene, after)
+    thread.join(2)
+    assert cancel.is_set() and not radio.replays.items and not radio.playing and "radio" not in scene
+
+
+def test_replay_requires_opt_in_and_bounds_ram(tmp_path, monkeypatch):
+    for args in (dict(early=False), dict(zone="UTC")):
+        radio, scene = _captured(tmp_path, monkeypatch, **args)
+        assert not radio.replays.items
+    radio, scene = _captured(tmp_path, monkeypatch, count=10)
+    assert len(radio.replays.items) == 8
+    radio.observe({}, {}, NOW+timedelta(days=1), 20, False)
+    assert not radio.replays.items

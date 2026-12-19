@@ -81,6 +81,30 @@ def test_local_window_and_channel_validation(service):
     assert make.return_value.request.call_args.args[1].endswith(f"pos={NOW - 900}")
 
 
+def test_signed_recent_archive_uses_live_validation(service):
+    start = NOW - 180
+    make = service(dict(calls=[
+        row(), row(), row(ts=start), row(ts=start-1), row(ts=NOW+1),
+        row(groupId="c-71148"), row(freq=119.1), row(duration=21),
+        row(url="https://other.example/m.mp3")]))
+    assert api.archive(CREDS, GROUP, start, NOW) == [api.Call(GROUP, start, 2, URL), call()]
+    request = make.return_value.request.call_args
+    assert request.args == ("GET", f"/calls/v1/group_archives/{GROUP}/{start}/{NOW}")
+    assert request.kwargs["headers"]["Authorization"].startswith("Bearer ")
+    assert CREDS["api_key"] not in str(request)
+    make.assert_called_once_with("api.bcfy.io", timeout=5)
+
+
+@pytest.mark.parametrize("group,since", [
+    ("c-1", NOW-60), (GROUP+"/other", NOW-60), (GROUP, NOW), (GROUP, NOW+1),
+    (GROUP, NOW-601), (GROUP, float(NOW-60)), (GROUP, False)])
+def test_invalid_archive_windows_do_not_connect(service, group, since):
+    make = service({})
+    with pytest.raises(api.Unavailable):
+        api.archive(CREDS, group, since, NOW)
+    make.assert_not_called()
+
+
 def test_known_frequencies_only(service):
     assert len(api.CHANNELS) == 10
     for group, (_, khz) in api.CHANNELS.items():

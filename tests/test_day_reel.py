@@ -48,3 +48,47 @@ def test_disabled_and_invalid_day_reel(tmp_path):
     assert not reel.available(dict(CFG,demo=True), NOW, NOW.date())
     assert not reel.available(CFG, NOW, NOW.date())
     assert not reel.scene(0,1,CFG)
+
+
+def test_early_history_is_replayed_only_after_verified_gate_in(tmp_path):
+    from unittest.mock import Mock
+    from flightwall import rotation_grants as grants
+    from flightwall.flight_history import FlightHistory
+    row = fixture()["legs"][0]
+    key = "b"*32
+    cfg = dict(CFG, timezone="America/Chicago", flightaware_enabled=True,
+               flightaware_household_gate_tracking_enabled=True)
+    start = NOW-timedelta(seconds=7140)
+    end = start+timedelta(seconds=2040)
+    leg = dict(id="one", number=row["number"], origin=row["origin"], destination=row["destination"],
+               deadhead=False, start=start.isoformat(), end=end.isoformat())
+    token = grants.leg_id("DAL123", "ATL", "GRR", leg["start"])
+    grant = dict(schema=2, timezone=cfg["timezone"], legs={token:int(start.timestamp())})
+    private_json(tmp_path/grants.EARLY_TRACKING_FILE, grant)
+    private_json(FlightHistory(tmp_path).path, {key:["DL123","ATL","GRR",row["frames"]]})
+    feeds = Mock()
+    feeds.datalink_for_display.return_value = dict(source="Airframes.io", protocol="VDL2", label="H1",
+        observed_at=(start+timedelta(seconds=390)).isoformat(), text="Should never be saved")
+    index = day_reel.MorningIndex(tmp_path)
+    index.observe(feeds, cfg, leg, {}, {"phase":"airborne"}, key, start+timedelta(seconds=410))
+    reel = day_reel.DayReel(tmp_path)
+    assert not reel.available(cfg, NOW, NOW.date())
+    gate = dict(phase="gate_in",ground_event_kind="actual_in")
+    index.observe(feeds, cfg, dict(leg,deadhead=True), {}, gate, key, end)
+    assert not (tmp_path/day_reel._INDEX).exists()
+    index.observe(feeds, cfg, leg, {}, gate, key, end)
+    assert "Should never" not in (tmp_path/day_reel._INDEX).read_text()
+    reel.check_at = 0
+    assert reel.available(cfg, NOW, NOW.date())
+    for i in range(6):
+        scene = reel.scene(i, 2., cfg)
+        assert scene["history_key"] == key and scene["reel_start"] < scene["reel_end"]
+        assert "CST" in scene["reel_clock"] and scene["chapter"].endswith(f"{i+1}/6")
+        if i == 2:
+            assert scene["datalink"]["count"] == 1
+    assert not reel.available(dict(cfg,guest_mode=True),NOW,NOW.date())
+    (tmp_path/grants.EARLY_TRACKING_FILE).unlink()
+    reel.check_at = 0
+    assert not reel.available(cfg, NOW, NOW.date())
+    assert not reel.available(cfg, NOW+timedelta(days=1), NOW.date()+timedelta(days=1))
+    assert not (tmp_path/day_reel._INDEX).exists()

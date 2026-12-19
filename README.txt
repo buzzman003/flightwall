@@ -1,3 +1,21 @@
+FLIGHT WALL 0.4.115 — EARLY FLIGHTS
+
+On an approved early operating leg, the board can keep tracking during
+quiet hours. Both adults reporting Away still pauses paid tracking. The
+regular shared daily and monthly limits still apply. The wake schedule
+and early tracking are separate local settings.
+
+After a confirmed gate arrival, look for REPLAY in the rotation. The
+clock shows when it happened in the board's time zone. Each visit plays
+another 30-second chapter. Live flights take priority. Missing ground
+tracks remain illustrative. The morning replay ends at local midnight.
+
+An exact Broadcastify match can be heard once more during a corresponding
+chapter unless the display restarted. A callsign can be spoken by either
+the controller or the crew. A silent chapter does not imply radio silence.
+Only supported routine gate, ATIS and short weather uplinks can appear
+verbatim during the live animation. These are for family viewing only.
+
 FLIGHT WALL 0.4.114 — FLIGHT HIGHLIGHTS
 
 When a one-day reel has been prepared on the mini PC, look for REPLAY

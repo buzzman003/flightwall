@@ -1,6 +1,6 @@
 """Read-only Broadcastify Calls transport. The caller reserves each request.
 
-Use one verified Atlanta channel per live query. Never forward credentials
+Use one verified Atlanta channel per query. Never forward credentials
 to the audio host or retain responses, signed links or JWTs on disk.
 """
 from base64 import urlsafe_b64encode
@@ -115,13 +115,27 @@ def _path(url):
 
 
 def live(credentials: dict, group: str, since: int, now: int) -> list[Call]:
+    return _calls(credentials, group, since, now, archive=False)
+
+
+def archive(credentials: dict, group: str, since: int, now: int) -> list[Call]:
+    """Catch up on one recent interval, under the same checks as a live poll."""
+    return _calls(credentials, group, since, now, archive=True)
+
+
+def _calls(credentials, group, since, now, *, archive):
     """Fetch once, discarding early, future, malformed or off-channel rows."""
     try:
         if (group not in CHANNELS or type(now) is not int or type(since) is not int
                 or not 0 < since <= now):
             raise ValueError
-        since = max(since, now - 900)
-        path = "/calls/v1/live/?" + urlencode(dict(groups=group, pos=since))
+        if archive:
+            if not 0 < now - since <= 600:
+                raise ValueError
+            path = f"/calls/v1/group_archives/{group}/{since}/{now}"
+        else:
+            since = max(since, now - 900)
+            path = "/calls/v1/live/?" + urlencode(dict(groups=group, pos=since))
         data = json.loads(_get(path, jwt=_token(credentials, now)).decode("utf-8"))
         if data.get("errors") or data.get("error"):
             raise Backoff
