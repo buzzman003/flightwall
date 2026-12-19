@@ -1,3 +1,22 @@
+## 0.4.114 Private daily reel and receiver diagnostics
+
+The optional owner-only day-reel.json holds one local ISO day and at most
+six short-lived sets of replay samples and activity seconds. Only prepare
+these for completed legs. Source timestamps can be archive reception times.
+Never include message bodies, provider credentials or person identifiers.
+The display uses the same privacy and card gates as Past Flights, with a
+separate deck key. Live scenes preempt it. It never initiates tracking,
+grants permission to listen, or modifies the two-flight history.
+
+The receiver writes aggregate outcomes for up to twelve opaque grants
+to broadcastify-results.json. HDMI completion measures the output process,
+not TV volume or who spoke. flightaware-last-limit.json records the final
+daily reservation time, not a provider error or invoice.
+Broadcastify audio uses a speech-band filter and gpt-4o-transcribe
+with an English aviation prompt. The prompt contains no expected flight
+number, airline or itinerary. The exact match runs locally. Regular
+companion voice requests keep their existing transcription model.
+
 ## 0.4.112 Rotation listening and scheduled board wake
 
 Airframes and Broadcastify retain separate opt-ins. Their existing private

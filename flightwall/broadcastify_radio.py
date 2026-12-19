@@ -110,16 +110,19 @@ class Clip:
                     channel=f"ATL {role} {khz / 1000:.3f}")
 
 
-def recognize(call, key, ident, allowed, reserve):
+def recognize(call, key, ident, allowed, reserve, report=lambda event: None):
     """No target or household context goes to the speech service."""
     pair = audio.decode(api.download(call))
     if not pair or not allowed():
+        report("decode_or_expired")
         return None
     pcm, speech = pair
     if not reserve(seconds=(len(speech) + 31999) // 32000):
         return None
     words = audio.transcribe(key, speech)
+    report("transcribed" if words else "no_transcript")
     if matches(words, ident) and allowed():
+        report("matched")
         return Clip(call.group, call.ts, "".join(c for c in words if c.isprintable())[:200], pcm)
     return None
 
@@ -139,6 +142,28 @@ class _Receiver:
 
     def _files(self):
         return tuple(_generation(self.root / name) for name in _FILES)
+
+    def report(self, event):
+        # Separate from billing. Counters only, never text, URLs, audio or IDs
+        # supplied by the radio provider. No synchronous I/O on the render thread.
+        try:
+            with _file_lock(self.root, ".broadcastify.lock", _LOCK):
+                name = "broadcastify-results.json"
+                try:
+                    stats = read_private_exchange(self.root, name, 16384)
+                except FileNotFoundError:
+                    stats = {}
+                row = stats.setdefault(self.token, {})
+                row[event] = int(row.get(event, 0))+1
+                row["updated"] = int(time.time())
+                recent = sorted(stats, key=lambda k: stats[k]["updated"])[-12:]
+                private_json(self.root/name, {k:stats[k] for k in recent})
+        except (OSError, ValueError, TypeError, AttributeError, KeyError, OverflowError, RecursionError):
+            pass
+
+    def output(self, pcm, cancel):
+        played = play_hdmi(pcm, cancel)
+        self.report("output_complete" if played else "interrupted" if cancel.is_set() else "output_failed")
 
     def allowed(self):
         try:
@@ -201,7 +226,7 @@ class _Receiver:
             if not self.reserve(clips=1):
                 return
             self.recent.append(signature)
-            clip = recognize(row, secret, self.ident, self.allowed, self.reserve)
+            clip = recognize(row, secret, self.ident, self.allowed, self.reserve, self.report)
             if clip:
                 self.ready.append(clip)
             del clip, row
@@ -285,7 +310,7 @@ class BroadcastifyRadio:
                 continue
             self.clip = clip
             self.cancel = threading.Event()
-            self.playing = threading.Thread(target=play_hdmi, args=(clip.pcm, self.cancel),
+            self.playing = threading.Thread(target=job.output, args=(clip.pcm, self.cancel),
                                             name="flightwall-atl-hdmi", daemon=True)
             try:
                 self.playing.start()

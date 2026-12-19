@@ -157,7 +157,14 @@ def _cadet():
 def parts():
     adult, boots = _pickle(False)
     child, shoes = _pickle(True)
-    return {**_cat(), **_cadet(), "cabin_cradle": _cradle(), "cabin_pickle": adult,
+    tray = []
+    _box(tray,_NAVY,0.,.438,0.,.417,.876,.54)
+    _box(tray,_STEEL,0.,.875,0.,.455,.026,.566)
+    for y in (.18,.36,.54,.72):
+        _box(tray,_GOLD,0.,y,-.273,.212,.012,.013)
+    for y, radius, color in ((.894,.213,_WHITE),(.909,.208,_TEAL),(.915,.196,_WHITE)):
+        _rod(tray,color,(0.,y,0.),(0.,y+.008,0.),radius,sides=24)
+    return {**_cat(), **_cadet(), "cabin_lunch":tray, "cabin_cradle": _cradle(), "cabin_pickle": adult,
             "cabin_pickle_boot": boots, "cabin_sprout": child, "cabin_sprout_boot": shoes,
             "cabin_roller": _roller()}
 
@@ -202,6 +209,16 @@ def poses(name, t):
         yield "cabin_cat_head", head
         blink = abs(t-2.21) < .094 or abs(t-3.42) < .076
         yield "cabin_cat_blink" if blink else "cabin_cat_eyes", head
+    elif name == "Lunch break":
+        # The first course hops, then its little sidekick follows.
+        z = 5.32-.29*t
+        yield "cabin_lunch", (0.,0.,z)
+        for part,x,delay in (("cabin_pickle",-.071,0.),("cabin_sprout",.092,.31)):
+            jump = .214*max(0.,sin(4.2*(t-delay)))**2
+            y = .927+jump
+            yield part,(x,y,z)
+            for s in (-1,1):
+                yield part+"_boot",(x+s*(.041 if delay==0 else .026),y,z+.018*s)
     elif name == "Pickle parade":
         z = _parade_z(t)
         yield from _march("cabin_pickle", .055, z, 1., t)
@@ -218,6 +235,9 @@ def poses(name, t):
 
 def camera(name, t):
     f = t/4.5
+    if name == "Lunch break":
+        z = 5.32-.29*t
+        return ((-.17+.34*f,1.47,z-1.04), (0.,1.151,z), .788)
     if name == "Pilot cuddle":
         return ((.046+.217*f, 1.521, -1.273+.094*f), (.656, 1.428, -.031), .923)
     if name == "Seat inspector":

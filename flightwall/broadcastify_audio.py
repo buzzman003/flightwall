@@ -22,6 +22,7 @@ def decode(mp3: bytes) -> tuple[bytes, bytes] | None:
                    "-protocol_whitelist", "pipe", "-codec_whitelist", "mp3,mp3float",
                    "-max_streams", "1", "-f", "mp3", "-i", "pipe:0", "-map", "0:a:0",
                    "-vn", "-sn", "-dn", "-ac", "1", "-ar", "48000",
+                   "-af", "highpass=f=230,lowpass=f=3600,dynaudnorm=f=75:g=3:p=0.9:m=12:b=1",
                    "-c:a", "pcm_s16le", "-f", "s16le", "pipe:1"]
         # Do not pass -t. The pump rejects excess output instead of transcribing
         # a fragment that might end before the last digit of a callsign.
@@ -56,7 +57,7 @@ def transcribe(key: str, pcm16mono: bytes) -> str | None:
     if max(samples) - min(samples) < 128:
         return None
     try:
-        text = companion_voice.transcribe(key, pcm16mono)["text"]
+        text = companion_voice.transcribe(key, pcm16mono, radio=True)["text"]
     except Exception:
         # HTTP errors and malformed responses can contain provider details.
         return None

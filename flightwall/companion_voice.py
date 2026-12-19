@@ -21,7 +21,7 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def transcribe(key, pcm):
+def transcribe(key, pcm, *, radio=False):
     if not PCM_RATE // 2 <= len(pcm) <= MAX_PCM or len(pcm) % 2:
         raise ValueError
     audio = io.BytesIO()
@@ -29,7 +29,15 @@ def transcribe(key, pcm):
         track.setparams((1, 2, PCM_RATE, 0, "NONE", "NONE"))
         track.writeframes(pcm)
     boundary = secrets.token_hex(24)
-    opening = (f'--{boundary}\r\nContent-Disposition: form-data; name="model"\r\n\r\ngpt-transcribe\r\n'
+    model = "gpt-4o-transcribe" if radio else "gpt-transcribe"
+    context = ""
+    if radio:
+        # No airline, callsign, route or expected words from the roster.
+        context = (f'--{boundary}\r\nContent-Disposition: form-data; name="language"\r\n\r\nen\r\n'
+                   f'--{boundary}\r\nContent-Disposition: form-data; name="prompt"\r\n\r\n'
+                   'Air traffic control and pilots. Transcribe only audible speech. '
+                   'Write flight numbers as digits.\r\n')
+    opening = (f'--{boundary}\r\nContent-Disposition: form-data; name="model"\r\n\r\n{model}\r\n{context}'
                f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="request.wav"\r\n'
                'Content-Type: audio/wav\r\n\r\n')
     body = opening.encode() + audio.getvalue() + f"\r\n--{boundary}--\r\n".encode()

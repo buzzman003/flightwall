@@ -547,6 +547,14 @@ class FlightFeeds:
                     usage["nearby_day_count"] += 1
                     usage["nearby_reserved_milliusd"] += fee
                 private_json(self._budget_path, usage)
+                if usage["count"] == daily:
+                    # Rejections also rewrite the ledger. Preserve the actual last
+                    # reservation separately without storing an aircraft or route.
+                    try:
+                        private_json(self._budget_path.with_name("flightaware-last-limit.json"),
+                                     dict(at=now.isoformat(), limit=daily, nearby=usage["nearby_day_count"]))
+                    except OSError:
+                        pass
         except PaidLimitError:
             raise
         except (OSError, ValueError, TypeError, KeyError, PersonalError, InvalidOperation):

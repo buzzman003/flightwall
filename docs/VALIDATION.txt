@@ -1,3 +1,16 @@
+0.4.114 ONE-DAY FLIGHT HIGHLIGHTS
+
+Checked the archive split across a repeated flight number using gate
+times. Sampled the HUD and director for 18 chapters. The reported archive
+time can lag the actual fix. A missing ground track remains illustrative.
+Windows had no active OpenGL display during this check. Exercise native
+offscreen GL in Linux CI. Confirm playback and volume separately on HDMI.
+A successful synthetic speech test cannot establish past reception or
+speaker identity. Older releases counted reserved seconds only.
+Sampled Atlanta archive traffic yielded other identifiable callsigns.
+Reception at a particular time and an exact match are not guaranteed.
+The daily reel carries no audio or transcripts.
+
 0.4.113 GATE ANIMATION AND BROWSER ICONS
 
 On Batocera the bundled libstdc++ prevented Mesa from loading SPIRV-Tools

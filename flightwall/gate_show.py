@@ -69,7 +69,8 @@ def family_name(root):
 def banner(scene, shot):
     family = scene.get("holiday_family")
     if (not family or shot != "At the stand" or not _season(scene)
-            or any(scene.get(k) for k in ("preview", "history_replay", "taxi_replay"))):
+            or scene.get("preview") or scene.get("taxi_replay")
+            or (scene.get("history_replay") and not scene.get("day_reel"))):
         return ""
     try:
         now = datetime.fromisoformat(scene["now"])
@@ -152,10 +153,16 @@ def plan(scene, elapsed, cue=None, *, night=False):
                 order.insert(2, "Light crew")
         seed = crc32(str((scene.get("number"), scene.get("origin"), phase)).encode())
         shot = order[(seed + cycle - cycle//4) % len(order)]
+    if scene.get("day_reel") and t >= 18.5:
+        # A short reel may have just one visit per gate. Vary the inserts
+        # over the six gates even for a same-number out-and-back.
+        cast = ("Balance beam", "Pilot cuddle", "Mat practice",
+                "Stitch by stitch", "Story time", "Lunch break")
+        shot = cast[scene["cameo"] % len(cast)]
     return Gate(variant, arriving, sec, elapsed, shot, t-start, bridge, 0.)
 
 
-GUESTS = {"Pilot cuddle", "Seat inspector", "Pickle parade", "Space cadet"}
+GUESTS = {"Pilot cuddle", "Seat inspector", "Pickle parade", "Space cadet", "Lunch break"}
 CABIN = {"Welcome aboard", "Welcome home", "Cabin", "Boarding", "Deplaning"} | GUESTS
 CAMEOS = {"Stowaway", "Bob on the wing", "Sky circus", "Light dancer"}
 SURPRISES = CAMEOS | GUESTS | PERFORMERS
@@ -180,6 +187,9 @@ def lens(gate):
     if name in CAMEOS:
         return gate_friends.camera(name, t, f)
     if name in ("Bags on", "Bags off"):
+        if gate.arriving:
+            a = .75-.56*t
+            return (5.8+5.7*cos(a), .64+.44*t, -11.6+f+5.7*sin(a)), (5.,-1.71,-11.6+f), .87
         return (11.8-t*.46, 2.91-.24*t, -14.16+f), (5., -1.58, -11.6+f), .8
     if name == "Jet bridge":
         return (-19.+1.25*t, 5.9-t*.6, -10+f), (-5.5, -.15, -16.08+f), .73

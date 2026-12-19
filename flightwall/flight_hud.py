@@ -240,7 +240,7 @@ def _radio_inset(draw, scene, x, y, u, text, *, attributed):
             draw.line(box(cx-6, cy, cx+6, cy), fill=ICE, width=thick)
 
     mid, left, right = x+u(179), x+u(56), x+u(302)
-    heading = "DIGITAL RADIO"
+    heading = "ACARS / DATA" if protocol in ("ACARS", "VDL2") and label else "DIGITAL RADIO"
     start = mid + u(17) - _width(heading, thick)//2
     _text(draw, (start, y+u(31)-7*thick//2), heading, AQUA, thick)
     cx, cy = start-u(22), y+u(31)
@@ -251,9 +251,10 @@ def _radio_inset(draw, scene, x, y, u, text, *, attributed):
     draw.ellipse((cx-thick, cy-thick, cx+thick, cy+thick), fill=AQUA)
     for cy in (46, 128):
         draw.line(box(55, cy, 303, cy), fill="#355565", width=fine)
-    text(left, y+u(61), "LAST SEEN", 15, AQUA)
+    text(left, y+u(61), "REPLAY" if scene.get("day_reel") else "LAST SEEN", 15, AQUA)
     text(right, y+u(61), f"{age} MIN AGO" if age else "JUST NOW", 17, GOLD, "rm")
-    text(mid, y+u(87), topic_for(protocol, label), 25, ICE, "mm", True)
+    topic = "ACARS activity" if protocol == "VDL2" and scene.get("day_reel") else topic_for(protocol, label)
+    text(mid, y+u(87), topic, 25, ICE, "mm", True)
     total = ("LATEST MESSAGE" if link.get("count_incomplete")
              else f"{count} MESSAGE{'S' if count != 1 else ''} IN {WINDOW//60} MIN")
     text(mid, y+u(113), total, 16, ICE, "mm")
@@ -284,7 +285,7 @@ def _history_bar(draw, scene, x, y, u, text):
     pos = x-dx+round(2*dx*fraction)
     draw.line((x-dx,y+u(6),pos,y+u(6)),fill=AQUA,width=u(3))
     draw.ellipse((pos-u(4),y+u(2),pos+u(4),y+u(10)),fill=ICE)
-    text(x,y+u(20),"UP/DOWN SPEED     LEFT/RIGHT 1 MIN     ESC BACK",12,ICE,"mm")
+    text(x,y+u(20),scene.get("chapter","UP/DOWN SPEED     LEFT/RIGHT 1 MIN     ESC BACK"),12,ICE,"mm")
 
 
 def _callsign_panel(base, draw, item, x, y, u, text):
@@ -412,6 +413,8 @@ def hud(scene, size, inside, night, *, shot=None):
         caption += "   /   ADSB.lol TRACK"
     if "ADSB.lol" in caption:
         caption += "   /   ODbL 1.0"
+    if scene.get("day_reel"):
+        text(right,u(89),"Airframes.io and its community of feeders  /  https://airframes.io",12,AQUA,"rm")
     text(right,u(65),caption,16,ICE,"rm")
     if (scene.get("brief_label") and not history and not replay and not radio and not scene.get("preview")
             and not scene.get("top_reserved_fraction") and not scene.get("datalink")):

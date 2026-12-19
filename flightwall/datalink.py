@@ -34,7 +34,7 @@ _TOPICS = {
 
 
 def topic_for(protocol, label):
-    if protocol == "ACARS" and isinstance(label, str) and label in _TOPICS:
+    if protocol in ("ACARS", "VDL2") and isinstance(label, str) and label in _TOPICS:
         return _TOPICS[label]
     return "Digital message"
 
@@ -110,7 +110,7 @@ def _observation(frame, key, start, now):
         return None
     label = frame.get("label")
     # Even unfamiliar two-character codes aren't needed on the household TV.
-    if protocol != "acars" or not isinstance(label, str) or label not in _TOPICS:
+    if protocol not in ("acars", "vdl2") or not isinstance(label, str) or label not in _TOPICS:
         label = ""
     return at, protocol.upper(), label
 
@@ -363,7 +363,7 @@ def for_scene(state, config, phase, now):
             or row.get("provider_flight_id") != status.get("provider_flight_id")
             or row.get("protocol") not in PROTOCOLS or type(row.get("count")) is not int
             or not 1 <= row["count"] <= 999 or not isinstance(row.get("label"), str)
-            or row["label"] and (row["protocol"] != "ACARS" or row["label"] not in _TOPICS)):
+            or row["label"] and (row["protocol"] not in ("ACARS", "VDL2") or row["label"] not in _TOPICS)):
         return None
     try:
         latest, first = stamp(row["observed_at"]), stamp(row["oldest_at"])

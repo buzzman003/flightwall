@@ -1,3 +1,13 @@
+FLIGHT WALL 0.4.114 — FLIGHT HIGHLIGHTS
+
+When a one-day reel has been prepared on the mini PC, look for REPLAY
+in the normal rotation. Each visit advances to the next 30-second chapter.
+Live operating views take priority. The replay uses archive times in UTC,
+illustrated ground movements and a count of recent digital activity.
+Data from Airframes.io and its community of feeders (https://airframes.io).
+The reel is independent of Past Flights. It expires at local midnight.
+Restarting the display starts the reel over.
+
 FLIGHT WALL 0.4.112 — OPERATING ROTATIONS
 
 Radio listening and early display wake can be enabled for specific legs

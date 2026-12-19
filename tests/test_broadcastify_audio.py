@@ -77,7 +77,8 @@ def test_only_speech_reaches_transcription_without_callsign_bias(monkeypatch):
     request, = opener.open.call_args.args
     assert request.full_url == response.geturl.return_value
     assert request.get_header("Authorization") == "Bearer test"
-    assert b"gpt-transcribe" in request.data and b"prompt" not in request.data
+    assert b"gpt-4o-transcribe" in request.data and b"Transcribe only audible speech" in request.data
+    assert b'name="language"\r\n\r\nen' in request.data
     assert b"Delta" not in request.data and b"DAL" not in request.data
     with wave.open(BytesIO(request.data[request.data.index(b"RIFF"):])) as wav:
         assert (wav.getframerate(), wav.getnchannels(), wav.getsampwidth()) == (16000, 1, 2)

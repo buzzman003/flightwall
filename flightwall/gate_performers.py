@@ -10,7 +10,7 @@ from .gate_ramp import (_GROUND, _INK, _TIRE, _IVORY, _HONEY, _CONE, _RED,
                         _BLUE, _TEAL, _LIME, _ALLOY, _STEEL)
 
 SHOTS = frozenset(("Single wheel", "High bar", "Story time", "Duet",
-                   "Stitch by stitch", "Light crew"))
+                   "Stitch by stitch", "Light crew", "Balance beam", "Mat practice"))
 _SKIN = (1., .687, .48)
 _GOLD = (1., .808, .329)
 _CHESTNUT = (.49, .244, .116)
@@ -21,14 +21,16 @@ _FRONT = (0., 0., 1.)
 
 def _head(hair, *, long=False):
     m = _Toy()
-    m.oval(hair, 0., .045, -.045, .188, .208, .178)
-    m.oval(_SKIN, 0., 0., 0., .17, .195, .159)
+    m.oval(hair, 0., .045, -.045, .188, .208, .178, 10)
+    m.oval(_SKIN, 0., 0., 0., .17, .195, .159, 10)
     for s in (-1, 1):
-        m.oval(_SKIN, s*.161, -.031, 0., .041, .048, .035, 7)
-        m.oval(_INK, s*.068, .002, .148, .022, .029, .013, 8)
-        m.oval(_IVORY, s*.072, .011, .159, .007, .009, .004, 6)
-        m.oval((1.,.427,.344), s*.104, -.049, .123, .028,.014,.009, 7)
-        m.oval(hair, s*.139, .096, .062, .052, .093, .064, 8)
+        m.oval(_SKIN, s*.161, -.031, 0., .041, .048, .035, 6)
+        m.oval(_INK, s*.068, .002, .148, .022, .029, .013, 7)
+        # Flat painted highlights and cheeks, no hidden back halves.
+        for color,x,y,z,w,h in ((_IVORY,s*.072,.011,.163,.006,.008),
+                                 ((1.,.427,.344),s*.104,-.049,.132,.022,.011)):
+            m.panel(color,_FRONT,(x-w,y,z),(x,y-h,z),(x+w,y,z),(x,y+h,z))
+        m.oval(hair, s*.139, .096, .062, .052, .093, .064, 7)
         if long:
             m.oval(hair, s*.146, -.14, -.064, .079, .301, .109, 8)
             m.rod(_SAND, (s*.158,.084,.091), (s*.183,-.379,.01), .023, .007)
@@ -54,7 +56,7 @@ def _standing(m, color, y=0.):
     _shirt(m,color,y+1.17)
 
 
-def _seat(m):
+def _seat(m, denim=False):
     # Trunk, piping, clasps and two feet tucked underneath.
     m.shadow(0.,.94,.65)
     m.box(_TEAL, 0.,.259,-.066, .913,.49,.538)
@@ -62,8 +64,11 @@ def _seat(m):
         m.box(_IVORY, 0.,y,-.066,.93,.027,.552)
     for s in (-1,1):
         m.box(_HONEY, s*.355,.393,.214,.083,.084,.02)
-        m.rod(_TIRE, (s*.099,.59,0.), (s*.116,.57,.36), .089)
-        m.rod(_TIRE, (s*.116,.57,.36), (s*.129,.134,.373), .077,.065)
+        hem = (s*.110,.578,.22) if denim else (s*.116,.57,.36)
+        m.rod(_BLUE if denim else _TIRE, (s*.099,.59,0.), hem, .089)
+        if denim:
+            m.rod(_SKIN,hem,(s*.116,.57,.36),.087)
+        m.rod(_SKIN if denim else _TIRE, (s*.116,.57,.36), (s*.129,.134,.373), .077,.065)
         m.oval(_IVORY,s*.129,.104,.426,.088,.078,.145,8)
 
 
@@ -203,10 +208,14 @@ def _duet():
 
 def _embroidery():
     m = _Toy()
-    _seat(m)
+    _seat(m, denim=True)
     _shirt(m,_TEAL,1.012)
-    m.extend((x-.112,y+1.263,z,*tail) for x,y,z,*tail in _head(_CHESTNUT,long=True).turn(.34))
-    m.rod(_TEAL,(.155,1.,0.),(.371,.79,.168),.075,.061)
+    bob = _head(_CHESTNUT)
+    for side in (-1,1):
+        bob.oval(_CHESTNUT,side*.153,.012,-.048,.066,.123,.117,7)
+        m.rod(_TEAL,(side*.112,.969,.101),(side*.107,1.093,-.027),.044)
+    m.extend((x-.072,y+1.263,z,*tail) for x,y,z,*tail in bob.turn(.34))
+    m.rod(_SKIN,(.155,1.,0.),(.371,.79,.168),.075,.061)
     m.rod(_SKIN,(.371,.79,.168),(.45,.806,.413),.057,.05)
     m.oval(_SKIN,.45,.806,.422,.067,.074,.076,8)
     hoop = _Toy()
@@ -329,9 +338,45 @@ def _arm(part,t):
     return (base+x,_GROUND+y,5.7+z),angle,yaw
 
 
+def _sports():
+    # Fixed support points. The free leg rises around the hip, the gi bows at the belt.
+    beam, pose, leg, mat, gi = (_Toy() for _ in range(5))
+    beam.box(_TEAL,0.,.05,0.,3.32,.10,1.38)
+    for s in (-1,1):
+        beam.box(_PLUM,1.13*s,.33,0.,.085,.46,.18)
+        beam.box(_HONEY,1.13*s,.135,0.,.19,.07,.95)
+    beam.box(_SAND,0.,.63,0.,3.06,.14,.21)
+    pose.rod(_INK,(0.,.065,0.),(0.,.614,0.),.05,.082)
+    pose.box(_IVORY,.018,.036,0.,.161,.072,.105)
+    _shirt(pose,_PLUM,1.)
+    pose.rod(_MINT,(0.,.59,0.),(0.,.67,0.),.16)
+    leg.rod(_INK,(0.,0.,0.),(0.,-.56,0.),.079,.049)
+    leg.box(_IVORY,.02,-.58,0.,.147,.073,.099)
+    mat.box(_BLUE,0.,.046,0.,2.64,.092,1.75)
+    mat.box(_CONE,0.,.098,0.,2.22,.012,1.4)
+    _shirt(gi,_IVORY,.42)
+    for s in (-1,1):
+        pose.rod(_PINK,(s*.136,1.,0.),(s*.547,1.28,.04),.068,.045)
+        pose.box(_SKIN,s*.566,1.292,.04,.094,.086,.083)
+        mat.rod(_IVORY,(s*.266,.19,0.),(s*.073,.824,0.),.089,.113)
+        mat.box(_SKIN,s*.266,.149,.028,.143,.09,.216)
+        gi.rod(_IVORY,(s*.136,.417,0.),(s*.313,.215,.176),.094,.086)
+        gi.rod(_IVORY,(s*.313,.215,.176),(s*.123,.328,.311),.088,.067)
+        gi.box(_SKIN,s*.096,.345,.323,.112,.108,.116)
+        gi.rod(_BLUE,(s*.102,.457,.106),(-s*.106,.154,.142),.021)
+        gi.rod(_INK,(0.,.047,.173),(s*.123,-.084,.209),.024)
+    gi.rod(_INK,(0.,.01,0.),(0.,.084,0.),.182)
+    # Use the same faces as the gymnast and the violinist.
+    for body,hair,y in ((pose,_GOLD,1.232),(gi,_SAND,.66)):
+        body.extend((x,yy+y,z,*tail) for x,yy,z,*tail in _head(hair))
+    pose.oval(_GOLD,.151,1.368,-.076,.101,.115,.107,7)
+    return dict(beam=beam, balance=pose, lift=leg, dojo=mat, gi=gi)
+
+
 def parts(variant):
     meshes = _board() | _bar() | _story() | _duet() | _embroidery() | _lights()
-    for side,color in (("left",_BLUE),("right",_PLUM),("sew",_TEAL)):
+    meshes.update(_sports())
+    for side,color in (("left",_BLUE),("right",_PLUM),("sew",_SKIN)):
         length = .301 if side=="sew" else .365
         upper, fore = _Toy(), _Toy()
         upper.rod(color,(0.,0.,0.),(length,0.,0.),.077,.061)
@@ -350,6 +395,13 @@ def poses(name,t,variant):
     elif name == "High bar":
         yield "performer_mat",(7.6,_GROUND,5.65)
         yield "performer_gymnast",(7.6,_GROUND+2.12,5.65)
+    elif name == "Balance beam":
+        yield "performer_beam",(7.6,_GROUND,5.65)
+        yield "performer_balance",(7.6,_GROUND+.70,5.65)
+        yield "performer_lift",(7.69,_GROUND+1.31,5.65)
+    elif name == "Mat practice":
+        yield "performer_dojo",(7.6,_GROUND,5.65)
+        yield "performer_gi",(7.6,_GROUND+.80,5.65)
     elif name == "Story time":
         yield "performer_reader",(7.65,_GROUND,5.7)
         yield "performer_story_head",(7.65,_GROUND+1.236,5.7)
@@ -374,6 +426,8 @@ def poses(name,t,variant):
 
 def yaw_bank(part,t):
     key = part.removeprefix("performer_")
+    if key=="gi":
+        return 0., .67*sin(pi*min(1.,t/2.))**2 + .22*sin(5.*max(0.,t-2.))**2
     if key in ("board","tire","shadow"):
         yaw,bank = _ride(t)[1]
         return yaw,0. if key=="shadow" else bank
@@ -388,6 +442,10 @@ def yaw_bank(part,t):
 
 def spin(part,t):
     key = part.removeprefix("performer_")
+    if key=="lift":
+        return .08+1.71*sin(pi*min(1.,t/4.45))**2
+    if key=="gi":
+        return .23*sin(5.*max(0.,t-2.))
     if key=="board":
         return -.041+.049*cos(_RATE*t)
     if key=="tire":
@@ -416,6 +474,10 @@ def camera(name,t,f):
     if name=="Single wheel":
         (x,y,z),_ = _ride(t)
         return (x+1.45-.351*t,-2.26,8.54), (x+.13,-2.602,z), .865
+    if name in ("Balance beam","Mat practice"):
+        angle = .61-.22*t
+        target = (7.6,_GROUND+(1.125 if name=="Balance beam" else .92),5.65)
+        return (7.6+3.42*sin(angle),-1.51,5.65+3.42*cos(angle)),target,.81
     if name=="High bar":
         return (10.24+.164*t,-1.5,8.12-.2*t), (7.6,-2.175,5.65), .707
     if name=="Light crew":

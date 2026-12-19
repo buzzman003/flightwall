@@ -55,7 +55,9 @@ def test_only_label_categories_and_recent_dual_matches():
     assert link.topic_for("ACARS", "5U") == "Weather request"
     assert link.topic_for("ACARS", "H1") == "Aircraft systems"
     assert link.topic_for("ACARS", "Q2") == "Arrival estimate"
-    assert link.topic_for("VDL2", "5U") == "Digital message"
+    assert link.topic_for("VDL2", "5U") == "Weather request"
+    assert link.topic_for("VDL2", "H1") == "Aircraft systems"
+    assert link.topic_for("VDL2", "unknown") == "Digital message"
 
 
 @pytest.mark.parametrize(("index", "patch"), [

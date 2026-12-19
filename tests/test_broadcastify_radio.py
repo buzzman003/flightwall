@@ -70,8 +70,12 @@ def test_broadcastify_live_queue_to_hdmi(tmp_path, monkeypatch):
     assert "AI CALLSIGN MATCH" in str(text.call_args_list) and "Broadcastify" in str(text.call_args_list)
     radio.update(scene, job.key, NOW, 12, live_departure=departure)
     assert len(job.ready) == 0 and radio.holding
+    playing = radio.broadcast.playing
     radio.stop()
     assert stopped.wait(1) and not radio.holding
+    playing.join(2)
+    result = bc.read_private_exchange(tmp_path, "broadcastify-results.json", 16384)[token]
+    assert result["matched"] == 1 and result["transcribed"] == 2 and result["interrupted"] == 1
     assert bc.read_private_exchange(tmp_path, bc.USAGE, 8192) == {
         token: {"clips": 2, "polls": 1, "seconds": 2}}
     assert all(b"Delta 123" not in path.read_bytes() and b"test-url" not in path.read_bytes()

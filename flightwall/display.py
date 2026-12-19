@@ -1663,6 +1663,8 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
     if not isinstance(replay_dir, (str, Path)):
         replay_dir = None
     past = PastFlights(replay_dir)
+    from .day_reel import DayReel, KEY as reel_key
+    reel = DayReel(replay_dir)
     radio = RadioPlayback(replay_dir)
     from .gate_show import family_name
     greeting_name = family_name(replay_dir)
@@ -2229,6 +2231,10 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
             photos_permitted = not (settings_open or help_open or sleeping) and private_display_ready
             zone = ZoneInfo(config.get("timezone", "UTC"))
             photo_day = wall_now.astimezone(zone).date() if photos_permitted else None
+            if (radio_allowed and photo_day and (current_status.get("snapshot") or {}).get("demo") is False
+                    and not any(slot["view"] == "flight_scene" for slot in entries)
+                    and reel.available(config, wall_now, photo_day)):
+                entries = [*entries, {"view":"flight_scene", "key":reel_key, "duration_seconds":30}]
             album_presence = couple_photos_eligible(current_status, config)
             if couple_photos.refresh(now, photos_permitted, photo_day, presence_eligible=album_presence):
                 entries = [*entries, {"key": COUPLE_PHOTOS, "view": COUPLE_PHOTOS,
@@ -2332,7 +2338,13 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
             if (state["view"] == "flight_scene" and screen.gl and backend_available
                     and not (settings_open or help_open or sleeping or error or config.get("guest_mode"))):
                 state["scene_elapsed"] = max(0., now - logo_started) if animations_allowed else 0.
-            frame = notes.render(state, wall_now, zone) if entry["view"] == FAMILY_NOTE else render_frame(state, config)
+            if entry["key"] == reel_key:
+                recorded = reel.scene(logo_started, now-logo_started, config)
+                if recorded and greeting_name:
+                    recorded["holiday_family"] = greeting_name
+                frame = render_frame(state, config, replay_scene=recorded)
+            else:
+                frame = notes.render(state, wall_now, zone) if entry["view"] == FAMILY_NOTE else render_frame(state, config)
             if showing_movie and movies.picture is not None:
                 # Same aspect-preserving full-resolution presentation in GL and software.
                 frame.info["camera_highlight_video"] = ((14, 54, 484, 170), movies.picture)
@@ -2356,7 +2368,7 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
             guard = (transition_signature(current_status, config, entries, backend_available, wall_now)
                      if animations_allowed and state["view"] in ANIMATED_VIEWS else None)
             frame = card_transition.render(frame, entry["key"], guard, now, view=state["view"], enabled=animations_allowed)
-            if ("flight_scene" in frame.info and screen.gl and focused and private_display_ready
+            if (entry["key"] != reel_key and "flight_scene" in frame.info and screen.gl and focused and private_display_ready
                     and running and backend_available
                     and not (sleeping or lost_focus or guest_hide_latch or settings_open or help_open or error or card_transition.active
                              or getattr(screen, "scene_unavailable", False))):
