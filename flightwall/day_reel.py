@@ -41,12 +41,9 @@ class MorningIndex:
             if key != self.key:
                 self.key, self.hits = key, set()
             if not complete:
-                if config.get("datalink_enabled"):
-                    report = feeds.datalink_for_display(config, leg, status, now)
-                    if (report and report.get("source","").startswith("Airframes.io")
-                            and report.get("protocol") == "VDL2" and report.get("label") != "Q0"
-                            and len(self.hits) < 999):
-                        self.hits.add(int(stamp(report["observed_at"]).timestamp()))
+                if config.get("datalink_enabled") is True and len(self.hits) < 999:
+                    seconds = feeds.datalink_for_replay(config, leg, status, now)
+                    self.hits.update(sorted(seconds - self.hits)[:999 - len(self.hits)])
                 return
             zone = ZoneInfo(config["timezone"])
             today = now.astimezone(zone).date().isoformat()

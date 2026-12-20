@@ -338,6 +338,19 @@ class Datalink:
                 self._stop_stream()
                 self._next = time.monotonic() + 120
 
+    def replay_seconds(self, config, flight, private, now):
+        """Read confirmed Airframes activity before folding in the live stream."""
+        window = _identity(config, flight, private, now)
+        if not window or not self._airframes.enabled:
+            return set()
+        with self._lock:
+            if not self._window or window.key != self._window.key:
+                return set()
+            start = min(window.clocks.values())
+            return {int(at.timestamp()) for at, protocol, label in self._airframes_seen
+                    if protocol == "VDL2" and label != "Q0"
+                    and 0 <= (now - at).total_seconds() < WINDOW and at.timestamp() >= start}
+
     def snapshot(self, config, flight, private, now):
         window = _identity(config, flight, private, now)
         with self._lock:

@@ -1,3 +1,11 @@
+## 0.4.118 Mixed-source morning highlights
+
+Index only recent VDL2 seconds verified in the matched Airframes feed for
+the eligible leg. Ignore Q0 link tests, duplicate seconds and reports
+seen only on ADSB.lol. Keep the limit of 999 timestamps per leg and the
+same-day, gate-in and grant checks. Read the existing in-memory samples
+without a provider request or any new field in the live display response.
+
 ## 0.4.117 Family album sound and duplicate uploads
 
 Use 100% clip volume on the first visible turn of each new manual album

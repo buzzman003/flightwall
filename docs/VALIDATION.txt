@@ -1,3 +1,11 @@
+0.4.118 MORNING REPLAY
+
+Synthetic dual-feed test reproduced two missing Airframes VDL2 seconds
+when ADSB.lol was active. Verify both seconds survive and the live count
+is unchanged. Exclude link tests, stale and stream-only activity. Check
+guest mode, an unmatched leg, a paused feed and disabled Airframes.
+The test does not establish radio coverage or audible TV playback.
+
 0.4.117 FAMILY ALBUM SOUND AND DUPLICATES
 
 Offline decoder tests cover first-turn volume, silent resumptions, pause,

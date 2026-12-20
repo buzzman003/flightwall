@@ -1,3 +1,9 @@
+FLIGHT WALL 0.4.118 — MORNING REPLAY
+
+Morning highlights can now show confirmed Airframes VDL2 activity when
+ADSB.lol also reports the flight. The count represents distinct seconds
+of digital activity in the previous 15 minutes. Radio playback is unchanged.
+
 FLIGHT WALL 0.4.117 — FAMILY ALBUM SOUND AND DUPLICATES
 
 In Family photos & videos, open Video playback. Choose First play only

@@ -632,10 +632,21 @@ class FlightFeeds:
         if private:
             return self._taxi.snapshot(flight, private, now)
 
-    def datalink_for_display(self, config, flight, status, now):
+    def _datalink_status(self, config, flight, status, now):
         private = self._taxi_status(config, flight, status)
         if private and not self._paid_pause_reason(config, now, purpose="household", flight=flight):
+            return private
+
+    def datalink_for_display(self, config, flight, status, now):
+        private = self._datalink_status(config, flight, status, now)
+        if private:
             return self.datalink.snapshot(config, flight, private, now)
+
+    def datalink_for_replay(self, config, flight, status, now):
+        private = self._datalink_status(config, flight, status, now)
+        if private:
+            return self.datalink.replay_seconds(config, flight, private, now)
+        return set()
 
     def _poll_taxi(self, config, flight, now, allowed):
         private = None

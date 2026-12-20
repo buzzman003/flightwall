@@ -1,5 +1,6 @@
 """Private reel uses synthetic, deliberately short legs here."""
 from datetime import datetime, timedelta, timezone
+import json
 
 from flightwall import day_reel, gate_show
 from flightwall.config import private_json
@@ -67,8 +68,7 @@ def test_early_history_is_replayed_only_after_verified_gate_in(tmp_path):
     private_json(tmp_path/grants.EARLY_TRACKING_FILE, grant)
     private_json(FlightHistory(tmp_path).path, {key:["DL123","ATL","GRR",row["frames"]]})
     feeds = Mock()
-    feeds.datalink_for_display.return_value = dict(source="Airframes.io", protocol="VDL2", label="H1",
-        observed_at=(start+timedelta(seconds=390)).isoformat(), text="Should never be saved")
+    feeds.datalink_for_replay.return_value = {int(start.timestamp()) + 390}
     index = day_reel.MorningIndex(tmp_path)
     index.observe(feeds, cfg, leg, {}, {"phase":"airborne"}, key, start+timedelta(seconds=410))
     reel = day_reel.DayReel(tmp_path)
@@ -77,7 +77,8 @@ def test_early_history_is_replayed_only_after_verified_gate_in(tmp_path):
     index.observe(feeds, cfg, dict(leg,deadhead=True), {}, gate, key, end)
     assert not (tmp_path/day_reel._INDEX).exists()
     index.observe(feeds, cfg, leg, {}, gate, key, end)
-    assert "Should never" not in (tmp_path/day_reel._INDEX).read_text()
+    assert json.loads((tmp_path/day_reel._INDEX).read_text()) == {
+        "day": NOW.date().isoformat(), "legs": {key: {"start": leg["start"], "link": [int(start.timestamp()) + 390]}}}
     reel.check_at = 0
     assert reel.available(cfg, NOW, NOW.date())
     for i in range(6):

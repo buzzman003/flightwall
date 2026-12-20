@@ -102,6 +102,53 @@ def test_cross_provider_duplicates_and_source_fallback(tracker, monkeypatch):
     assert row["observed_at"] == (earlier + timedelta(milliseconds=234)).isoformat()
 
 
+def test_morning_index_tracks_airframes_seconds_even_with_newer_stream_data(tracker, tmp_path, monkeypatch):
+    from flightwall.day_reel import MorningIndex
+    from flightwall.feeds import FlightFeeds
+
+    config, flight, status = _target(_state())
+    # The synthetic flight departs at 21 UTC, before 09:00 local in this zone.
+    config.update(flightaware_household_gate_tracking_enabled=True, timezone="Asia/Tokyo")
+    flight.update(deadhead=False)
+    token = grants.leg_id("DAL123", "ATL", "VPS", flight["start"])
+    assert grants.early_tracking(tmp_path, config, flight, NOW) is False
+    private_json(tmp_path/grants.EARLY_TRACKING_FILE, dict(
+        schema=2, timezone=config["timezone"], legs={token:int(NOW.timestamp())-3600}))
+    assert grants.early_tracking(tmp_path, config, flight, NOW)
+    earlier = NOW-timedelta(seconds=35)
+    later = NOW-timedelta(seconds=16)
+    tracker._airframes.messages.return_value = [
+        message(earlier, sourceType="vdl2"), message(earlier, sourceType="vdl2"),
+        message(later, sourceType="vdl"), message(NOW, sourceType="vdl2", label="Q0"),
+        message(NOW-timedelta(seconds=6)), message(NOW-timedelta(seconds=900), sourceType="vdl2")]
+
+    def stream(key, stop, receive, **kwargs):
+        receive(_frame(NOW-timedelta(seconds=2), protocol="vdl2"))
+
+    monkeypatch.setattr("flightwall.datalink_transport.run_stream", stream)
+    tracker.poll(config, flight, status, NOW, lambda: "test", Mock(return_value=0), Mock())
+    tracker._airframes_worker.join(2)
+    tracker._worker.join(2)
+    feeds = FlightFeeds(tmp_path)
+    feeds.datalink = tracker
+    feeds._taxi_status = Mock(return_value=status)
+    feeds._paid_pause_reason = Mock(return_value=None)
+    args = config, flight, status, NOW
+    live = feeds.datalink_for_display(*args)
+    assert live["source"] == "ADSB.lol + Airframes.io"
+    index = MorningIndex(tmp_path)
+    index.observe(feeds, config, flight, status, {"phase": "airborne"}, "a"*32, NOW)
+    assert index.hits == {int(earlier.timestamp()), int(later.timestamp())}
+    assert feeds.datalink_for_display(*args) == live
+    feeds._paid_pause_reason.return_value = "household_away"
+    assert not feeds.datalink_for_replay(*args)
+    feeds._paid_pause_reason.return_value = None
+    assert not feeds.datalink_for_replay(dict(config, guest_mode=True), flight, status, NOW)
+    assert not feeds.datalink_for_replay(config, dict(flight, id="different"), status, NOW)
+    tracker._airframes.enabled = False
+    assert not feeds.datalink_for_replay(*args)
+
+
 def test_prefer_airframes_on_ties_but_allow_newer_stream_activity(tracker, monkeypatch):
     args = _target(_state())
     earlier = NOW - timedelta(seconds=2)
