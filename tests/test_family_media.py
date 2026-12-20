@@ -19,6 +19,7 @@ def library(phone, tmp_path, monkeypatch):
     phone.runtime.config.update({"couple_photos_enabled": True})
     join(phone, person="lisa", device="tablet")
     monkeypatch.setattr(media, "_available", lambda: True)
+    monkeypatch.setattr(media, "_decoder_available", lambda: False)
     monkeypatch.setattr(media.shutil, "disk_usage", lambda p: SimpleNamespace(free=40 * 1024**3))
 
     def synthetic(source, output):
@@ -74,8 +75,31 @@ def test_companion_video_upload_retry_no_public_reads(phone, library):
         server.stop()
 
 
+def test_first_turn_defaults_migrate_without_unmuting_old_movies(phone, library):
+    prefs = dict(seconds=30, muted=False, volume=100, first_only=True)
+    assert media.settings(library) == prefs
+    assert upload(phone).status == 200
+    index = library / media._INDEX
+    legacy = json.loads(index.read_bytes())
+    assert legacy.pop("first_only") and legacy["settings"]["muted"]  # silent rollback
+    legacy["items"][0].pop("new_upload")
+    legacy["settings"]["volume"] = 30
+    media.private_json(index, legacy)
+    assert media.settings(library) == legacy["settings"]
+    assert phone("apply", change("video_settings", **prefs)).status == 200
+    assert media.settings(library) == prefs
+    join(phone, "chris")
+    assert upload(phone).value()["media"]["count"] == 1
+    result = upload(phone, b"fake2").value()["media"]
+    assert result["first_only"] and result["volume"] == 100 and not result["muted"]
+    fresh, old = media.videos(library, True)
+    assert fresh.new_upload and not old.new_upload
+    assert phone("apply", change("video_settings", **dict(prefs, muted=True))).status == 400
+    assert phone("apply", change("video_settings", **dict(prefs, first_only=1))).status == 400
+
+
 def test_settings_are_shared_but_removal_is_owner_only(phone, library):
-    assert media.settings(library) == {"seconds": 30, "muted": True, "volume": 30}
+    assert media.settings(library) == {"seconds": 30, "muted": False, "volume": 100, "first_only": True}
     first = upload(phone).value()["media"]["uploads"][0]
     assert first["hasAudio"] and first["duration"] == 64.5 and len(first["key"]) == 32
     for prefs in [dict(seconds=0, muted=False, volume=81), dict(seconds=10, muted=True, volume=0),
@@ -100,7 +124,31 @@ def test_settings_are_shared_but_removal_is_owner_only(phone, library):
 def test_video_settings_are_bounded_and_confirmed(phone, library, fields):
     prefs = dict(seconds=30, muted=True, volume=30)
     assert phone("apply", change("video_settings", **prefs) | fields).status == 400
-    assert media.settings(library) == prefs
+    assert media.settings(library) == media._DEFAULTS
+
+
+def test_reencoded_video_requires_picture_and_audio_agreement(phone, library, monkeypatch):
+    import struct
+    sound = struct.pack("<hh", 203, -202) * 4000
+    image = bytes([100, 60, 70]) * (48 * 32 * 4)
+    assert media._same_sound(sound, struct.pack("<hh", 201, -200) * 4000)
+    assert not media._same_sound(sound, b"\0" * len(sound))
+    assert not media._same_sound(sound, sound[:-2])
+    assert not media._same_sound(sound, struct.pack("<hh", -203, 202) * 4000)
+    assert media._same_frames(image, bytes([101, 61, 71]) * (48 * 32 * 4))
+    assert not media._same_frames(image, b"\0" + image[1:])
+    assert not media._same_frames(image, image[3:])
+    assert upload(phone).status == 200
+    join(phone, "chris")
+    monkeypatch.setattr(media, "_decoder_available", lambda: True)
+    monkeypatch.setattr(media, "open_video", lambda video: os.open(video.path, os.O_RDONLY))
+    monkeypatch.setattr(media, "_sample", lambda fd, t, audio: sound if audio else image)
+    assert upload(phone, b"fake2").value()["media"]["count"] == 1
+    assert len(list((library / "family-videos").rglob("*.mp4"))) == 1
+    def fail(*args, **kwargs):
+        raise OSError
+    monkeypatch.setattr(media, "_sample", fail)
+    assert upload(phone, b"fake3").value()["media"]["count"] == 2
 
 
 @pytest.mark.parametrize("headers,expected", [

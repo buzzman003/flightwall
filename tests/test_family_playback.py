@@ -1,5 +1,6 @@
 """Offline tests using a counted decoder. No private album or audio output."""
 from datetime import date, timedelta
+from dataclasses import replace
 import json
 from unittest.mock import Mock
 
@@ -31,6 +32,50 @@ def library(tmp_path, monkeypatch):
     monkeypatch.setattr(media, "settings", lambda root: prefs.copy())
     monkeypatch.setattr(playback, "start_job", start)
     return clips, prefs, started
+
+
+def test_first_turn_audio_is_once_per_upload_across_restarts(tmp_path, library):
+    clips, prefs, started = library
+    clips[0] = replace(clips[0], new_upload=True)
+    prefs.update(muted=False, volume=100, first_only=True)
+    deck = playback.FamilyVideos(tmp_path)
+    assert deck.slot(0, True, DAY, True)
+    assert deck.update(0, True, False)
+    deck.job.frames = FPS
+    assert deck.update(1, True, False)  # one second, before the usual checkpoint
+    assert deck.update(2, True, True)
+    assert deck.update(4, True, False)
+    assert [call[-1] for call in started] == [100, 100]
+    deck.job.status = "finished"
+    assert not deck.update(34, True, False)
+    for i in range(3):
+        deck = playback.FamilyVideos(tmp_path)
+        assert deck.slot(0, True, DAY + timedelta(days=i), True)
+        assert deck.update(0, True, False)
+        deck.job.status = "finished"
+        assert not deck.update(30, True, False)
+    assert [call[1:] for call in started[2:]] == [(30,30,0), (60,4.25,0), (0,30,0)]
+    clips.insert(0, replace(clips[0], key="b"*64))
+    assert deck.slot(31, True, DAY + timedelta(days=2), True)
+    assert deck.update(31, True, False)
+    assert started[-1][-1] == 100
+    assert "volume=1.00" in playback.command(7, 0, 30, 100)
+
+
+def test_first_play_skips_old_clips_and_waits_for_a_real_frame(tmp_path, library):
+    clips, prefs, started = library
+    prefs.update(muted=False, volume=100, first_only=True)
+    deck = playback.FamilyVideos(tmp_path)
+    assert deck.slot(0, True, DAY, True)
+    assert deck.update(0, True, False) and started[-1][-1] == 0
+    deck.close()
+    clips[0] = replace(clips[0], new_upload=True)
+    for tick, volume in enumerate([100, 100, 0]):
+        assert deck.slot(tick+1, True, DAY, True)
+        assert deck.update(tick+1, True, False) and started[-1][-1] == volume
+        if tick:
+            deck.job.frames = 1
+        deck.close()
 
 
 def test_movie_segments_resume_from_disk_even_across_midnight(tmp_path, library):

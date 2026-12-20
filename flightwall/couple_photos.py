@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 from datetime import date
+from functools import lru_cache
 import hashlib
+import heapq
 import io
 import json
 import os
@@ -14,7 +16,7 @@ import stat
 import tempfile
 import threading
 
-from PIL import Image, ImageOps
+from PIL import Image, ImageChops, ImageOps, ImageStat
 from .config import private_json
 
 VIEW = "couple_photos"
@@ -162,8 +164,104 @@ def _archived(directory, data):
     return target, True
 
 
-def save_prepared(data_dir, data):
+def _fingerprint(raw):
+    """A cheap, in-memory shortlist only. Never rely on a thumbnail to skip a save."""
+    with Image.open(io.BytesIO(raw), formats=("JPEG",)) as image:
+        w, h = image.size
+        if min(w, h) < 256 or max(w, h) > MAX_DIMENSION or w * h > MAX_PIXELS:
+            return None
+        image.draft("L", (24, 24))
+        return w / h, image.convert("L").resize((24, 24)).tobytes()
+
+
+@lru_cache(maxsize=2 * (ARCHIVE_WINDOW + MAX_PHOTOS - ALBUM_SLOTS))
+def _stored_fingerprint(path, identity):
+    raw = _read_file(path, identity, MAX_BYTES)
+    return _fingerprint(raw) if raw else None
+
+
+@lru_cache(maxsize=2)
+def _recent_uploads(folder, stamp):
+    # A new archive entry changes the directory stamp. Never decode the
+    # whole archive for a retry. Exact matches still cover every upload.
+    return heapq.nlargest(ARCHIVE_WINDOW, (
+        (path, identity) for path in folder.iterdir()
+        if re.fullmatch(r"family-photo-[a-f0-9]{64}\.jpg", path.name)
+        and (identity := _file_identity(path, MAX_BYTES))
+    ), key=lambda row: row[1][-1])
+
+
+def _upload_candidates(folder):
+    for slot in range(ALBUM_SLOTS + 1, MAX_PHOTOS + 1):
+        path = folder / f"{slot:02d}.jpg"
+        identity = _file_identity(path, MAX_BYTES)
+        if identity:
+            yield path, identity
+    archive = folder.parent / ARCHIVE
+    try:
+        info = archive.lstat()
+        if stat.S_ISDIR(info.st_mode):
+            yield from _recent_uploads(archive, _identity(info))
+    except OSError:
+        return
+
+
+def _same_photo(a, b):
+    """Allow slight JPEG noise but preserve edits and separate burst shots."""
+    if a is None or b is None:
+        return False
+    small = a.resize((256, 256))
+    if max(ImageStat.Stat(small).stddev) < 10:
+        return False  # Too little detail to tell similar images apart.
+    diff = ImageChops.difference(small, b.resize(small.size))
+    if max(hi for _, hi in diff.getextrema()) > 9 or sum(ImageStat.Stat(diff).mean) / 3 > .65:
+        return False
+    # Compare every pixel at the smaller native resolution. A local change
+    # (e.g. a face moving) can be lost in an otherwise tiny global average.
+    resized = a.size != b.size
+    if resized:
+        if a.width < b.width:
+            a, b = b, a
+        a = a.resize(b.size)
+    diff = ImageChops.difference(a, b)
+    if sum(ImageStat.Stat(diff).mean) / 3 > (5 if resized else 2.5):
+        return False
+    blocks = diff.resize((b.width // 16, b.height // 16), Image.Resampling.BOX)
+    return max(hi for _, hi in blocks.getextrema()) <= 24
+
+
+def matching_upload(data_dir, data):
+    """Find a possible re-encode before the shared mutation lock. Recheck at commit."""
+    folder = _album(Path(data_dir), True)
+    wanted = _fingerprint(data) if folder else None
+    if not wanted:
+        return data
+    image = None
+    for path, identity in _upload_candidates(folder):
+        try:
+            other = _stored_fingerprint(path, identity)
+            if not other or wanted[0] != other[0]:
+                continue
+            if sum(abs(a - b) for a, b in zip(wanted[1], other[1])) > .75 * len(wanted[1]):
+                continue
+            candidate = _read_file(path, identity, MAX_BYTES)
+            if not candidate:
+                continue
+            if candidate == data:
+                return data
+            if image is None:
+                image = _decode(data)
+            if _same_photo(image, _decode(candidate)):
+                return candidate
+        except (OSError, ValueError, Image.DecompressionBombError):
+            continue
+    return data
+
+
+def save_prepared(data_dir, data, *, match=None):
     """The 28 newest slots survive weekly sync. Retire older TV copies to an independent library."""
+    if match is None:
+        match = matching_upload(data_dir, data)
     with _UPLOAD_LOCK:
         folder = _album(Path(data_dir), True)
         if folder is None:
@@ -189,7 +287,8 @@ def save_prepared(data_dir, data):
                     continue
                 if not stat.S_ISREG(current.st_mode):
                     raise OSError("Invalid phone photo slot.")
-                if current.st_size == len(data) and _read_file(target, _identity(current), MAX_BYTES) == data:
+                if (current.st_size in (len(data), len(match))
+                        and _read_file(target, _identity(current), MAX_BYTES) in (data, match)):
                     return slot  # A retried request must never evict another memory.
                 candidates.append((True, current.st_mtime_ns, slot))
             full, _, slot = min(candidates)
@@ -198,7 +297,7 @@ def save_prepared(data_dir, data):
                 archive.mkdir(mode=0o700, exist_ok=True)
                 if not stat.S_ISDIR(archive.lstat().st_mode):
                     raise OSError("Invalid photo archive.")
-                if _archived(archive, data)[1]:
+                if _archived(archive, data)[1] or (match is not data and _archived(archive, match)[1]):
                     return 0  # An older, already retained upload.
             if shutil.disk_usage(folder).free < RESERVE + len(data):
                 raise OSError("Not enough space.")
@@ -335,6 +434,18 @@ class LocalPhotoDeck:
     def _available(self, entry):
         return entry not in self._invalid and self._history.get(self._hashes.get(entry), 0) < MAX_DAILY
 
+    def _distinct(self, entries):
+        # Keep the complete inventory so a copy can take over after weekly
+        # refresh. Until a file has actually been read it gets its own slot.
+        unique = {}
+        for entry in entries:
+            if entry in self._invalid:
+                continue
+            key = self._hashes.get(entry, entry)
+            if entry == self._file or key not in unique:
+                unique[key] = entry  # Never interrupt an already visible picture.
+        return tuple(unique.values())
+
     def refresh(self, tick, permitted, local_day, *, presence_eligible=True):
         if not permitted:
             self._entries = self._order = ()
@@ -365,7 +476,7 @@ class LocalPhotoDeck:
             # Break ties between unseen photos in favor of phone uploads.
             # Once shown, the normal least-recently-seen rule takes over.
             entries.sort(key=lambda item: -item[2][-1] if item[0] > ALBUM_SLOTS else 0)
-            self._order = tuple(entries)
+            self._order = self._distinct(entries)
         # Finish displaying a third showing, including a paused frame.
         available = self._journal_ok and (self._file in self._order or any(map(self._available, self._order)))
         if not available:
@@ -402,7 +513,8 @@ class LocalPhotoDeck:
                 continue
             if self._hashes.get(entry) != digest:
                 self._hashes[entry] = digest
-                if digest in rank:
+                self._order = featured = self._distinct(featured)
+                if digest in rank or entry not in featured:
                     continue
             picture = _decode(raw)
             if picture is not None:

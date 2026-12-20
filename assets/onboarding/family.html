@@ -144,9 +144,14 @@
 <form id="savePlayback">
 <label class="row">Time per turn<select id="videoLength"></select></label>
 <p class="hint">Longer videos pick up where they left off on their next turn.</p>
-<label class="row soundToggle">Play sound<input type="checkbox" id="videoSound" role="switch"></label>
+<label class="row">Sound<select id="videoSound" aria-describedby="videoSoundHint">
+<option value="first">First play only</option>
+<option value="always">Every play</option>
+<option value="muted">Muted</option>
+</select></label>
+<p class="hint" id="videoSoundHint"></p>
 <div class="row"><label for="videoVolume">Video volume</label><output id="volumeLevel" for="videoVolume"></output></div>
-<input type="range" min="0" max="100" value="30" id="videoVolume">
+<input type="range" min="0" max="100" value="100" id="videoVolume">
 <button class="primary" id="saveVideo" disabled>Save for all family videos</button>
 <p class="hint" id="playbackStatus" role="status"></p>
 </form></details>

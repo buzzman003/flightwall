@@ -1,3 +1,19 @@
+0.4.117 FAMILY ALBUM SOUND AND DUPLICATES
+
+Offline decoder tests cover first-turn volume, silent resumptions, pause,
+navigation, daily rollover, restart, old files and duplicate uploads.
+Checked all sound modes in a headless browser at phone, tablet and desktop
+sizes with synthetic selections. A local dry run on Batocera compared
+recompressed photos and clips across resolutions without playing media.
+Photo similarity checks cover phone slots and the 128 newest archived
+uploads. Video similarity checks require matching duration, audible
+waveforms and matching sampled frames. Exact retries use content hashes.
+Similarity is conservative and may miss edited or silent copies.
+With HDMI selected, the mini PC decoded a synthetic one-second movie
+to 24 frames and nonzero audio at 100%, then 24 frames with no audio
+output on replay. This check redirected audio to temporary PCM instead
+of playing it over the physical TV speakers.
+
 0.4.116 COMPANION MEDIA
 
 Checked the paired page in a headless Chromium browser at phone, tablet

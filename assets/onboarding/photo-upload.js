@@ -4,6 +4,7 @@
   const picks = mediaPicker('album', choose, picker, queue);
   const subtitle = $('albumSubtitle').textContent;
   const length = $('videoLength'), sound = $('videoSound'), volume = $('videoVolume');
+  const soundMode = prefs => prefs.muted ? 'muted' : prefs.first_only ? 'first' : 'always';
   const note = message => { $('photoResult').textContent = message; };
   const time = seconds => seconds ? (seconds < 60 ? seconds + ' sec' :
     Math.floor(seconds / 60) + ' min' + (seconds % 60 ? ' ' + seconds % 60 + ' sec' : '')) : 'Full video';
@@ -21,8 +22,12 @@
     send.disabled = working || !batch.length;
     for (const button of $('videoList').querySelectorAll('button')) button.disabled = working;
     length.disabled = sound.disabled = working;
-    volume.disabled = working || !sound.checked;
-    $('volumeLevel').textContent = sound.checked ? volume.value + '%' : 'Muted';
+    const muted = sound.value === 'muted';
+    volume.disabled = working || muted;
+    $('volumeLevel').textContent = muted ? 'Muted' : volume.value + '%';
+    $('videoSoundHint').textContent = sound.value === 'first' ?
+      'Each new video plays with sound on its first turn. Later turns are muted, even when the video resumes.' :
+      muted ? 'All family album videos play silently.' : 'Family album videos play with sound every time.';
     $('saveVideo').disabled = working || !dirty;
   }
 
@@ -52,7 +57,7 @@
       $('mediaUnavailable').textContent = 'Turn on family photos in Flight Wall setup to add to the album.';
       return;
     }
-    if (media && (media.seconds !== next.seconds || media.muted !== next.muted || media.volume !== next.volume))
+    if (media && (media.seconds !== next.seconds || soundMode(media) !== soundMode(next) || media.volume !== next.volume))
       $('playbackStatus').textContent = dirty ? 'TV settings changed elsewhere. Save to use your choices.' : '';
     media = next;
     const video = media.videoEnabled;
@@ -68,10 +73,11 @@
       'If space runs low, new uploads stop and your existing copies stay safe.';
     if (!dirty) {
       length.value = String(media.seconds);
-      sound.checked = !media.muted;
+      sound.value = soundMode(media);
       volume.value = media.volume;
     }
-    $('playbackSummary').textContent = time(media.seconds) + ' · ' + (media.muted ? 'Muted' : media.volume + '%');
+    $('playbackSummary').textContent = time(media.seconds) + ' · ' + (media.muted ? 'Muted' :
+      media.volume + (media.first_only ? '% first play' : '% every play'));
     const clips = media.uploads || [];
     $('myVideos').hidden = !clips.length;
     $('videoCount').textContent = String(clips.length);
@@ -124,7 +130,8 @@
   };
   $('savePlayback').onsubmit = event => {
     event.preventDefault();
-    if (dirty) change({action:'video_settings',seconds:Number(length.value),muted:!sound.checked,
+    if (dirty) change({action:'video_settings',seconds:Number(length.value),
+      muted:sound.value === 'muted',first_only:sound.value === 'first',
       volume:Number(volume.value)}, $('playbackStatus'), 'Saved for the family TV.');
   };
 

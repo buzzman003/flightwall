@@ -1,3 +1,15 @@
+## 0.4.117 Family album sound and duplicate uploads
+
+Use 100% clip volume on the first visible turn of each new manual album
+video for new albums. Preserve legacy preferences until changed and leave
+pre-upgrade clips silent in first-play mode. Pause within a turn keeps its
+sound. A later turn, including a continuation, is silent. Journal membership
+survives midnight and a normal restart. Never raise the system mixer.
+Treat an inconclusive comparison as a distinct upload. Compare private
+TV copies locally, recheck matches on commit, and keep signatures, frames
+and audio out of responses and logs. Do not change temporary shares,
+security playback or the separate family message player.
+
 ## 0.4.115 Early operating legs
 
 The optional local early-tracking.json uses the same owner-only schema 2

@@ -1,19 +1,21 @@
 """Validate local photo privacy and high-resolution display with fictional images."""
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
+import hashlib
 import io
 import json
 import os
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from PIL import Image
+from PIL import Image, ImageDraw
 import pytest
 
 from flightwall import display
 from flightwall.config import ConfigStore, DEFAULTS
 from flightwall.couple_photos import (ALWAYS_ON, LocalPhotoDeck, VIEW, eligible, MAX_DAILY,
-                                      MAX_PHOTOS, MAX_UPLOAD, save_jpeg)
+                                      MAX_PHOTOS, MAX_UPLOAD, matching_upload, prepare_upload,
+                                      save_jpeg, save_prepared)
 from flightwall.render import compose_display_overlays
 
 
@@ -225,6 +227,87 @@ def test_phone_import_keeps_orientation_sheds_metadata_and_deduplicates_retries(
     (album.parent / "config.json").write_text("{}")
     with pytest.raises(ValueError):
         save_jpeg(album.parent, _upload(2))
+
+
+def test_weekly_phone_and_archived_copies_share_one_turn_and_survive_replacement(album):
+    assert save_jpeg(album.parent, _upload()) == 101
+    phone = album / "101.jpg"
+    data = phone.read_bytes()
+    weekly = album / "01.jpg"
+    weekly.write_bytes(data)
+    archive = album.parent / "family-photos"
+    archive.mkdir()
+    saved = archive / ("family-photo-" + hashlib.sha256(data).hexdigest() + ".jpg")
+    saved.write_bytes(data)
+    other = (album / "02.jpg").read_bytes()
+
+    deck = LocalPhotoDeck(album.parent)
+    assert deck.refresh(0, True, NOW.date())
+    assert not deck._hashes  # Inventory scans don't read all the pictures.
+    for i in range(2 * MAX_DAILY):
+        if i == 4:
+            # Change the inventory during a showing. Keep the same picture
+            # until the next turn, then resume using the saved copy.
+            held = deck.select(True)
+            weekly.unlink()
+            phone.unlink()
+            assert deck.refresh(i, True, NOW.date())
+            assert deck.select(True) is held
+            deck = LocalPhotoDeck(album.parent)
+        deck.select(False)
+        assert deck.refresh(i, True, NOW.date())
+        assert deck.select(True) is not None
+        assert deck._file[1].read_bytes() == (data if i % 2 == 0 else other)
+        if i == 2:
+            assert len(deck._entries) == 4 and len(deck._order) == 2
+    deck.select(False)
+    assert not deck.refresh(10, True, NOW.date())
+    assert saved.read_bytes() == data
+    assert save_jpeg(album.parent, _upload()) == 0
+    assert not phone.exists()
+
+
+def _scene(quality, *, smaller=False, edit=False):
+    image = Image.linear_gradient("L").resize((1600, 1200)).convert("RGB")
+    draw = ImageDraw.Draw(image)
+    for i in range(40):
+        x, y = i * 83 % 1050, i * 53 % 790
+        draw.ellipse((x, y, x + 120, y + 90), fill=(i * 53 % 256, 50 + i, 150 + i))
+    if edit:
+        draw.ellipse((408, 650, 417, 659), fill="red")
+    if smaller:
+        image = image.resize((1280, 960))
+    output = io.BytesIO()
+    image.save(output, "JPEG", quality=quality)
+    return output.getvalue()
+
+
+def test_recompressed_photo_matches_only_the_same_full_image(album):
+    assert save_jpeg(album.parent, _scene(90)) == 101
+    stored = (album / "101.jpg").read_bytes()
+    for retry in (_scene(91), _scene(91, smaller=True)):
+        assert prepare_upload(retry) != stored
+        assert save_jpeg(album.parent, retry) == 101
+        assert not (album / "102.jpg").exists()
+    # A small localized edit is almost invisible in the thumbnail.
+    assert save_jpeg(album.parent, _scene(91, edit=True)) == 102
+    assert (album / "101.jpg").read_bytes() == stored
+
+
+def test_recompressed_photo_retry_checks_archive_and_revalidates(album):
+    archive = album.parent / "family-photos"
+    archive.mkdir()
+    stored = prepare_upload(_scene(90))
+    path = archive / ("family-photo-" + hashlib.sha256(stored).hexdigest() + ".jpg")
+    path.write_bytes(stored)
+    retry = prepare_upload(_scene(91))
+    assert save_prepared(album.parent, retry) == 0
+    assert not (album / "101.jpg").exists()
+    match = matching_upload(album.parent, retry)
+    assert match == stored
+    path.unlink()  # Disappears between preflight and commit.
+    assert save_prepared(album.parent, retry, match=match) == 101
+    assert (album / "101.jpg").read_bytes() == retry
 
 
 def test_phone_upload_fills_28_independent_slots_then_archives_oldest_phone_copy(album):

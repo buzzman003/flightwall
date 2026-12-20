@@ -509,7 +509,7 @@ class Companion:
         return value
 
     def _upload_photo(self, handler, slot, origin):
-        from .couple_photos import MAX_UPLOAD, prepare_upload, save_prepared
+        from .couple_photos import MAX_UPLOAD, matching_upload, prepare_upload, save_prepared
         from .heic import MAX_HEIC
 
         def allowed():
@@ -541,10 +541,13 @@ class Companion:
             if not allowed():
                 return blocked
             data = prepare_upload(raw, kind)
+            if not allowed():
+                return blocked
+            match = matching_upload(self.parent.data_dir, data)
             with self.lock:
                 if not allowed():
                     return blocked
-                save_prepared(self.parent.data_dir, data)
+                save_prepared(self.parent.data_dir, data, match=match)
             return 200, {"saved": True}
         except ValueError:
             return 400, {"error": "Couldn’t decode this photo. Try exporting the still image from your gallery."}

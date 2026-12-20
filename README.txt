@@ -1,3 +1,20 @@
+FLIGHT WALL 0.4.117 — FAMILY ALBUM SOUND AND DUPLICATES
+
+In Family photos & videos, open Video playback. Choose First play only
+to hear each new upload at the selected volume on its first TV turn.
+Later turns are silent, including the next part of a longer video.
+Pause and resume on the same card to keep listening. Choose Full video
+for Time per turn if you want the whole clip in a single showing.
+
+New albums start at 100% for the first play. Existing saved settings
+stay in effect until changed. Every play and Muted are also available.
+The slider controls the video, leaving the TV volume where you set it.
+Temporary shares, calls and family messages have separate controls.
+
+Flight Wall keeps one copy of a repeated upload, even from another
+phone. It also checks for recompressed photos and videos. When it
+cannot confirm a match, it keeps both. Keep your originals.
+
 FLIGHT WALL 0.4.116 — COMPANION CAMERA AND SAVED ALBUM
 
 Open Family photos & videos just below Share to TV. Tap Take photo or
@@ -630,9 +647,9 @@ Phone controls
    Uploads stop before using the last 4 GiB of disk space. Existing
    uploads stay on disk. In My videos you can remove your own uploads.
    In Video playback choose 10-second
-   steps or Full video, switch sound on if wanted, set the volume and tap
-   Save for all family videos. The board starts muted with 30 seconds per
-   turn and picks up each clip where it left off on its next turn.
+   steps or Full video, choose when to play sound, set the volume and tap
+   Save for all family videos. Each 30-second turn resumes the video
+   where it left off when you use the default duration.
    The Quick control for a shopping item edits the separate Flight Wall
    list. Recipe shopping needs the optional bridge in docs/ALEXA-SETUP.txt.
 

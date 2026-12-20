@@ -1,5 +1,6 @@
 """Private family video library. The TV opens local files, never browser URLs."""
 from contextlib import contextmanager, suppress
+from array import array
 from dataclasses import dataclass
 import hashlib
 import json
@@ -14,6 +15,8 @@ import subprocess
 import tempfile
 import threading
 import time
+
+from PIL import Image, ImageChops, ImageStat
 
 from .config import private_json
 from .couple_photos import _album, _identity, _read_file
@@ -30,7 +33,7 @@ _MAX_NORMALIZED = 512 * 1024 ** 2
 _RESERVE = 4 * 1024 ** 3
 _FOLDER = "family-videos"
 _INDEX = "family-videos.json"
-_DEFAULTS = {"seconds": 30, "muted": True, "volume": 30}
+_DEFAULTS = {"seconds": 30, "muted": False, "volume": 100, "first_only": True}
 _OWNERS = ("chris", "lisa")
 _UPLOAD = threading.Lock()
 _WRITE = threading.RLock()
@@ -60,6 +63,7 @@ class Video:
     added: float
     has_audio: bool
     identity: tuple
+    new_upload: bool = False
 
 
 def _available():
@@ -91,7 +95,10 @@ def _folder(data_dir, owner=None, *, create=False):
 
 
 def _validate(prefs):
-    if (set(prefs) != set(_DEFAULTS) or type(prefs["seconds"]) is not int
+    if (not isinstance(prefs, dict) or set(prefs) not in (set(_DEFAULTS), set(_DEFAULTS) - {"first_only"})
+            or type(prefs.get("first_only", False)) is not bool
+            or (prefs.get("first_only") and prefs["muted"])
+            or type(prefs["seconds"]) is not int
             or prefs["seconds"] not in range(0, MAX_SECONDS + 1, 10)
             or type(prefs["muted"]) is not bool or type(prefs["volume"]) is not int
             or not 0 <= prefs["volume"] <= 100):
@@ -99,12 +106,29 @@ def _validate(prefs):
     return prefs
 
 
+def _set_preferences(doc, fields):
+    # Keep the old three-field record readable and silent on a rollback.
+    prefs = dict(_validate(fields))
+    doc["first_only"] = prefs.pop("first_only", False)
+    if doc["first_only"]:
+        prefs["muted"] = True
+    doc["settings"] = prefs
+
+
+def _preferences(doc):
+    if doc.get("first_only"):
+        return dict(doc["settings"], muted=False, first_only=True)
+    return dict(doc["settings"])
+
+
 def _index(data_dir):
     path = Path(data_dir) / _INDEX
     try:
         info = _check_private(path.lstat())
     except FileNotFoundError:
-        return {"settings": dict(_DEFAULTS), "items": []}
+        doc = {"items": []}
+        _set_preferences(doc, _DEFAULTS)
+        return doc
     if not 0 < info.st_size <= _INDEX_BYTES:
         raise ValueError
     raw = _read_file(path, _identity(info), _INDEX_BYTES)
@@ -112,6 +136,9 @@ def _index(data_dir):
         raise ValueError
     doc = json.loads(raw)
     _validate(doc["settings"])
+    if (type(doc.get("first_only", False)) is not bool or "first_only" in doc["settings"]
+            or (doc.get("first_only") and not doc["settings"]["muted"])):
+        raise ValueError
     items = doc["items"]
     if not isinstance(items, list) or len(items) > MAX_SLOTS:
         raise ValueError
@@ -121,7 +148,7 @@ def _index(data_dir):
                 or type(row["size"]) is not int or not 0 < row["size"] <= _MAX_NORMALIZED
                 or type(row["added"]) is not int or row["added"] < 0
                 or type(row["duration"]) not in (int, float) or not 0 < row["duration"] <= MAX_SECONDS
-                or type(row["audio"]) is not bool):
+                or type(row["audio"]) is not bool or type(row.get("new_upload", False)) is not bool):
             raise ValueError
     if any(len({r[k] for r in items}) != len(items) for k in ("token", "key", "source")):
         raise ValueError
@@ -137,7 +164,8 @@ def _video(data_dir, row):
     info = _check_private(path.lstat())
     if info.st_size != row["size"]:
         raise ValueError
-    return Video(row["key"], path, row["duration"], row["added"], row["audio"], _identity(info))
+    return Video(row["key"], path, row["duration"], row["added"], row["audio"], _identity(info),
+                 row.get("new_upload", False))
 
 
 def open_video(video):
@@ -185,9 +213,9 @@ def videos(data_dir, presence_eligible=False):
 
 def settings(data_dir):
     try:
-        return _index(data_dir)["settings"]
+        return _preferences(_index(data_dir))
     except _INVALID:
-        return dict(_DEFAULTS)
+        return dict(_DEFAULTS, muted=True, first_only=False)
 
 
 def summary(data_dir, owner, enabled):
@@ -199,7 +227,8 @@ def summary(data_dir, owner, enabled):
     try:
         doc = _index(data_dir)
         items = doc["items"]
-        result.update(doc["settings"], videoEnabled=_available(), count=len(items), uploads=[
+        result.update(first_only=False)
+        result.update(_preferences(doc), videoEnabled=_available(), count=len(items), uploads=[
             {"key": row["token"], "added": row["added"], "duration": row["duration"],
              "hasAudio": row["audio"]} for row in items if row["owner"] == owner])
     except _INVALID:
@@ -214,7 +243,7 @@ def change(data_dir, owner, action, fields):
     with _WRITE:
         doc = _index(data_dir)
         if action == "video_settings":
-            doc["settings"] = _validate(fields)
+            _set_preferences(doc, fields)
             private_json(Path(data_dir) / _INDEX, doc)
         elif action == "remove_video" and set(fields) == {"key"}:
             row = next((r for r in doc["items"] if r["owner"] == owner and r["token"] == fields["key"]), None)
@@ -309,7 +338,70 @@ def _receive(body, size, source, folder):
     return digest.hexdigest()
 
 
-def _commit(data_dir, pending, entry):
+def _sample(fd, duration, *, audio):
+    """Read only normalized local copies. Discard the comparison data after this upload."""
+    os.lseek(fd, 0, os.SEEK_SET)
+    stream = (["-map", "0:a:0", "-ac", "1", "-ar", "4000", "-f", "s16le"]
+              if audio else ["-map", "0:v:0", "-vf", "fps=2,scale=48:32:flags=area",
+                             "-pix_fmt", "rgb24", "-threads", "1", "-f", "rawvideo"])
+    return subprocess.run(
+        [str(DECODER), "-nostdin", "-loglevel", "error", "-xerror", "-filter_threads", "1",
+         "-max_alloc", "134217728", "-max_pixels", "8847360", *_input(fd),
+         "-t", str(duration), *stream, "pipe:1"], pass_fds=(fd,), env=_decoder_env(),
+        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+        timeout=90, check=True).stdout
+
+
+def _same_sound(left, right):
+    # A shared duration or a silent track alone is insufficient evidence.
+    if len(left) != len(right) or len(left) < 16000:
+        return False
+    a, b = array("h", left), array("h", right)
+    energy = sum(x*x for x in a) * sum(y*y for y in b)
+    return energy > 0 and sum(x*y for x, y in zip(a, b)) >= .995 * math.sqrt(energy)
+
+
+def _same_frames(left, right):
+    if len(left) != len(right) or len(left) < 4 * 48 * 32 * 3 or len(left) % (48 * 32 * 3):
+        return False
+    size = (48, len(left) // (48 * 3))
+    delta = ImageChops.difference(Image.frombytes("RGB", size, left), Image.frombytes("RGB", size, right))
+    return (max(hi for _, hi in delta.getextrema()) <= 26
+            and sum(ImageStat.Stat(delta).mean) / 3 <= 1.8)
+
+
+def _reencoded(data_dir, output, entry, items):
+    """Two phones can export the same clip at different resolutions.
+
+    Only pay for a comparison when the canonical durations agree. Check
+    the waveform first and then frames across the entire movie. A missing
+    signal, changed file or inconclusive comparison always keeps both.
+    """
+    duration = entry["duration"]
+    if not entry["audio"] or duration < 2 or not _decoder_available():
+        return None
+    candidates = [row for row in items if row["audio"] and row["duration"] == duration]
+    if any(row["key"] == entry["key"] for row in candidates):
+        return None  # _commit handles exact matches.
+    sound = frames = None
+    for row in candidates[:4]:
+        try:
+            video = _video(data_dir, row)
+            with os.fdopen(open_video(video), "rb") as f:
+                if sound is None:
+                    sound = _sample(output.fileno(), duration, audio=True)
+                if not _same_sound(sound, _sample(f.fileno(), duration, audio=True)):
+                    continue
+                if frames is None:
+                    frames = _sample(output.fileno(), duration, audio=False)
+                if _same_frames(frames, _sample(f.fileno(), duration, audio=False)):
+                    return video
+        except (OSError, ValueError, subprocess.SubprocessError):
+            continue
+    return None
+
+
+def _commit(data_dir, pending, entry, matched=None):
     with _WRITE:
         if not _album(Path(data_dir), True):
             raise Unavailable
@@ -318,6 +410,10 @@ def _commit(data_dir, pending, entry):
             if row["key"] == entry["key"] or row["source"] == entry["source"]:
                 _video(data_dir, row)  # Never report a missing or inaccessible file as a success.
                 return
+            if matched and row["key"] == matched.key:
+                with suppress(OSError, ValueError):
+                    if _video(data_dir, row) == matched:
+                        return
         if len(doc["items"]) >= MAX_SLOTS:
             raise LibraryFull
         _require_space(pending.parent, _INDEX_BYTES)
@@ -397,9 +493,10 @@ def prepare(data_dir, owner, body, size, *, check_access=None):
                         digest.update(chunk)
                     entry = dict(key=digest.hexdigest(), source=source_key, size=output.tell(),
                                  owner=owner, token=secrets.token_hex(16), added=int(time.time()),
-                                 duration=duration, audio=audio)
+                                 duration=duration, audio=audio, new_upload=True)
+                    matched = _reencoded(data_dir, output, entry, items)
                 if not 0 < entry["size"] <= _MAX_NORMALIZED:
                     raise ValueError
-                yield lambda: _commit(data_dir, pending, entry)
+                yield lambda: _commit(data_dir, pending, entry, matched)
             finally:
                 pending.unlink(missing_ok=True)

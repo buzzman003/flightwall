@@ -242,20 +242,20 @@ dialog::backdrop{background:#030810bb}#sub{overflow-wrap:anywhere}#code{font:20p
 #familyMedia details summary small{color:#acd2ee;text-align:right;font-size:13px;margin-left:auto}
 #familyMedia details:not(#mediaStorage) summary:after{content:'⌄';color:var(--cyan)}
 #familyMedia details:not(#mediaStorage)[open] summary:after{content:'⌃'}
+@media(max-width:380px){
+  #familyMedia #playback summary{display:grid;grid-template-columns:1fr auto;gap:2px 8px}
+  #familyMedia #playbackSummary{margin:0;text-align:left}
+  #familyMedia #playback summary:after{grid-column:2;grid-row:1/3}
+}
 #familyMedia #mediaStorage{padding:0;border:0;background:none;margin:0}
 #mediaStorage summary{font-size:13px;color:var(--cyan);padding:12px 0}
 #mediaStorage summary:after{content:'＋'}
 #mediaStorage[open] summary:after{content:'−'}
 #savePlayback{border-top:1px solid var(--line);padding:12px 0}
-#videoLength{font:inherit;font-size:16px;min-height:44px;min-width:0;background:#122b42;
+#savePlayback select{font:inherit;font-size:16px;min-height:44px;min-width:0;background:#122b42;
   border:1px solid #36526d;border-radius:10px;padding:6px;color:var(--ink)}
-#videoLength:focus-visible,#familyMedia summary:focus-visible{outline:2px solid var(--cyan)}
-.soundToggle{min-height:48px;border-top:1px solid var(--line);margin-top:12px}
-#videoSound{margin:0;appearance:none;flex:none;width:44px;height:26px;border:none;border-radius:22px;
-  background:#53677b;padding:3px;cursor:pointer}
-#videoSound:before{content:'';display:block;width:20px;height:20px;background:#fff;border-radius:50%}
-#videoSound:checked{background:var(--cyan)}
-#videoSound:checked:before{background:#08121f;transform:translateX(18px)}
+#savePlayback select:focus-visible,#familyMedia summary:focus-visible{outline:2px solid var(--cyan)}
+#savePlayback .hint+.row{border-top:1px solid var(--line);padding-top:12px;margin-top:12px}
 #videoVolume{padding:0;height:44px;accent-color:var(--cyan);margin:0 0 8px}
 #volumeLevel{color:var(--cyan);font-variant-numeric:tabular-nums}
 #videoList button{color:#ffb4a5;font-size:14px;padding:7px 10px;flex:none}

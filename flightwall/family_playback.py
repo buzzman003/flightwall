@@ -1,7 +1,7 @@
 """One private Together video slot with resumable, bounded turns.
 
 The display owns playback and the progress journal. Only the local, normalized
-file descriptor reaches the decoder. No audio path is opened by default.
+file descriptor reaches the decoder. First-play sound is scoped to one TV turn.
 """
 from __future__ import annotations
 
@@ -94,7 +94,7 @@ class FamilyVideos:
 
     def _save(self, finished=False):
         item = self.active
-        if item is None or self.failed:
+        if item is None or self.failed or (not finished and self.position <= self.start):
             return
         count = self.progress.get(item.key, (0, 0))[1]
         at_end = finished and self.end >= item.duration - .001
@@ -112,6 +112,9 @@ class FamilyVideos:
             self.job = None
 
     def close(self):
+        if self.active is not None and self.job is not None:
+            # A navigation key can arrive between the first frame and update().
+            self.position = max(self.position, min(self.end, self.base + self.job.frames / FPS))
         self._stop()
         if self.active is not None:
             self.select_at = float("-inf")
@@ -197,10 +200,14 @@ class FamilyVideos:
             return False
         if self.active is None:
             self.active = self.candidate
+            # Journal membership persists through midnight, unlike the daily
+            # replay count. Latch the decision across pause/resume in this turn.
+            self.first_turn = self.active.new_upload and self.active.key not in self.progress
             self.volume = 0
             self.muted_fallback = False
         try:
             volume = (0 if self.prefs["muted"] or not self.active.has_audio or self.muted_fallback
+                      or (self.prefs.get("first_only") and not self.first_turn)
                       else self.prefs["volume"])
             if self.job is not None:
                 job = self.job
@@ -219,7 +226,8 @@ class FamilyVideos:
                 if paused or volume != self.volume:
                     self._stop()
                     self._save()
-                elif self.position - self.progress.get(self.active.key, (0, 0))[0] >= 5:
+                elif (self.position - self.progress.get(self.active.key, (0, 0))[0] >= 5
+                      or (job.frames and self.active.key not in self.progress)):
                     self._save()
             if self.job is None and not paused:
                 self.volume = volume
