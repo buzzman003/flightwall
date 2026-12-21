@@ -1,3 +1,11 @@
+## 0.4.120 Delayed radio calls
+
+Atlanta group archives use a three-minute window ending 610 seconds ago.
+Start only when the full window falls within the authorized local day
+and preflight bounds. Only a successful live read advances the live
+cursor. Keep the existing request limits, deduplication, callsign
+filter and 15-minute age limit.
+
 ## 0.4.119 Find Buzz and return highlights
 
 The optional owner-only flight-highlights.json uses rotation grant schema 2.

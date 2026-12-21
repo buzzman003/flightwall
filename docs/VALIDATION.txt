@@ -1,3 +1,12 @@
+0.4.120 DELAYED RADIO CALLS
+
+Check the provider archive with a three-minute interval ending more
+than ten minutes ago. A request ending now can fail even with a valid
+start time. Test the initial preflight and midnight bounds, late uploads,
+duplicate URLs, resumed live cursor, backoff and existing poll ceiling.
+A successful archive query can be empty and cannot prove that the
+aircraft was heard or that the TV speakers played audio.
+
 0.4.119 FIND BUZZ
 
 Check a synthetic two-leg day with no early grant. Both directions need

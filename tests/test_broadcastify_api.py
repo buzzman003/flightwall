@@ -81,7 +81,8 @@ def test_local_window_and_channel_validation(service):
     assert make.return_value.request.call_args.args[1].endswith(f"pos={NOW - 900}")
 
 
-def test_signed_recent_archive_uses_live_validation(service):
+def test_signed_recent_archive_uses_live_validation(service, monkeypatch):
+    monkeypatch.setattr(api.time, "time", lambda: NOW + 610)
     start = NOW - 180
     make = service(dict(calls=[
         row(), row(), row(ts=start), row(ts=start-1), row(ts=NOW+1),
@@ -91,6 +92,9 @@ def test_signed_recent_archive_uses_live_validation(service):
     request = make.return_value.request.call_args
     assert request.args == ("GET", f"/calls/v1/group_archives/{GROUP}/{start}/{NOW}")
     assert request.kwargs["headers"]["Authorization"].startswith("Bearer ")
+    payload = request.kwargs["headers"]["Authorization"].split(".")[1]
+    claims = json.loads(urlsafe_b64decode(payload + "=="))
+    assert (claims["iat"], claims["exp"]) == (NOW + 610, NOW + 700)
     assert CREDS["api_key"] not in str(request)
     make.assert_called_once_with("api.bcfy.io", timeout=5)
 

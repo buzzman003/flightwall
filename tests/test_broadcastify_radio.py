@@ -207,9 +207,9 @@ def test_recent_archive_recovers_late_upload_in_one_paid_slot(tmp_path, monkeypa
     job = radio.broadcast.receiver
     ts = int(NOW.timestamp())
     first = bc.api.Call("c-71149", ts-2, 2, "test-url")
-    late = bc.api.Call("c-71149", ts-100, 2, "test-url")
+    late = bc.api.Call("c-71149", ts-700, 2, "test-url")
     # The same call may have a different expiring URL on its second appearance.
-    again = bc.api.Call("c-71149", ts-2, 2, "other-url")
+    again = bc.api.Call("c-71149", late.ts, 2, "other-url")
     live = Mock(return_value=[first])
     archive = Mock(return_value=[late, again, late])
     monkeypatch.setattr(bc.api, "live", live)
@@ -220,12 +220,26 @@ def test_recent_archive_recovers_late_upload_in_one_paid_slot(tmp_path, monkeypa
     monkeypatch.setattr(bc.audio, "transcribe", transcribe)
     _poll_times(job, monkeypatch, [0, 40, 80])
     assert live.call_count == 2
-    archive.assert_called_once_with({"api_key": "synthetic"}, first.group, ts-140, ts+40)
+    archive.assert_called_once_with({"api_key": "synthetic"}, first.group, ts-750, ts-570)
     assert transcribe.call_count == 2 and [clip.ts for clip in job.ready] == [late.ts]
     assert bc.read_private_exchange(tmp_path, bc.USAGE, 8192)[token] == dict(polls=3, clips=2, seconds=2)
     assert bc.read_private_exchange(tmp_path, "broadcastify-results.json", 16384)[token]["archive_ok"] == 1
     assert all(b"Delta 123" not in p.read_bytes() and b"other-url" not in p.read_bytes()
                for p in tmp_path.iterdir() if p.is_file())
+
+
+def test_archive_delay_preserves_live_cursor(tmp_path, monkeypatch):
+    radio, state, _, _ = setup_radio(tmp_path, monkeypatch)
+    radio.broadcast.observe(state, state["config"], NOW, 10, True)
+    live, archive = Mock(return_value=[]), Mock(return_value=[])
+    monkeypatch.setattr(bc.api, "live", live)
+    monkeypatch.setattr(bc.api, "archive", archive)
+    _poll_times(radio.broadcast.receiver, monkeypatch, [0, 40, 80])
+    ts = int(NOW.timestamp())
+    start, end = archive.call_args.args[-2:]
+    assert ts + 40 - bc._AGE < start < end < ts + 40 - 600
+    assert end - start == 180
+    assert live.call_args_list[1].args[-2:] == (ts - 20, ts + 80)
 
 
 def test_archive_budget_survives_display_interruptions(tmp_path, monkeypatch):
@@ -280,8 +294,10 @@ def test_both_poll_types_respect_preflight_and_local_day(tmp_path, monkeypatch, 
     live, archive = Mock(return_value=[]), Mock(return_value=[])
     monkeypatch.setattr(bc.api, "live", live)
     monkeypatch.setattr(bc.api, "archive", archive)
-    _poll_times(job, monkeypatch, [0, 40, 80])
+    boundary = bc._ARCHIVE_DELAY + bc._CATCHUP_SECONDS - lookback
+    _poll_times(job, monkeypatch, [0, 40, boundary - 40, boundary])
     earliest = int(NOW.timestamp()) - lookback
+    assert live.call_count == 3 and archive.call_count == 1
     assert live.call_args_list[0].args[-2] == archive.call_args.args[-2] == earliest
 
 

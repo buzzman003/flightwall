@@ -1,3 +1,10 @@
+FLIGHT WALL 0.4.120 — ATLANTA RADIO
+
+Flight Wall now checks for delayed Atlanta calls once the provider
+makes them available. A delayed call can be over ten minutes old.
+The caption shows the original UTC time. Live listening resumes from
+the previous live check. Station coverage and callsign matches vary.
+
 FLIGHT WALL 0.4.119 — FIND BUZZ
 
 Press F on the TV keyboard or tap Find Buzz on TV under Where’s Buzz?

@@ -136,7 +136,9 @@ def _calls(credentials, group, since, now, *, archive):
         else:
             since = max(since, now - 900)
             path = "/calls/v1/live/?" + urlencode(dict(groups=group, pos=since))
-        data = json.loads(_get(path, jwt=_token(credentials, now)).decode("utf-8"))
+        # For archive requests, 'now' is the end of a historical interval.
+        signed_at = int(time.time()) if archive else now
+        data = json.loads(_get(path, jwt=_token(credentials, signed_at)).decode("utf-8"))
         if data.get("errors") or data.get("error"):
             raise Backoff
         if not isinstance(data.get("calls"), list):

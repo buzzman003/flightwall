@@ -32,6 +32,9 @@ _AGE = 900
 _LIMITS = {"polls": 700, "clips": 900, "seconds": 3600}
 # Records read from an archive can be billable even when already seen.
 # Replace a few normal poll slots, never issue a second request in a slot.
+# The archive clamps its upper bound to ten minutes ago. Allow a little
+# clock skew, keeping the entire interval inside the 15-minute live queue.
+_ARCHIVE_DELAY = 610
 _CATCHUP_SECONDS = 180
 _CATCHUP_INTERVAL = 360
 _CATCHUPS_PER_CHANNEL = 3
@@ -312,12 +315,14 @@ class _Receiver:
                 # instead, to recover late uploads and calls before startup.
                 since = max(earliest, now - 300, polls.get(group, now - 65) - 20)
                 count, last = self.catchups.get(group, (0, 0))
-                catchup = (group in polls and since > max(earliest, now - _CATCHUP_SECONDS)
+                archive_end = now - _ARCHIVE_DELAY
+                archive_start = archive_end - _CATCHUP_SECONDS
+                catchup = (group in polls and archive_start >= earliest and since > archive_end
                            and count < _CATCHUPS_PER_CHANNEL and now - last >= _CATCHUP_INTERVAL)
                 try:
                     if catchup:
                         self.catchups[group] = count + 1, now
-                        rows = api.archive(credentials, group, max(earliest, now - _CATCHUP_SECONDS), now)
+                        rows = api.archive(credentials, group, archive_start, archive_end)
                     else:
                         rows = api.live(credentials, group, since, now)
                 except api.Backoff:
@@ -329,8 +334,10 @@ class _Receiver:
                 else:
                     if catchup:
                         self.report("archive_ok")
+                    else:
+                        # An archive read says nothing about new live calls.
+                        polls[group] = now
                     next_poll = time.monotonic() + max(5., 36 / len(groups))
-                    polls[group] = now
                     seen = {k: t for k, t in seen.items() if now - t < _AGE}
                     for row in rows:
                         uid = (row.group, row.ts)
