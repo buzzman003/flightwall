@@ -21,7 +21,7 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def transcribe(key, pcm, *, radio=False):
+def transcribe(key, pcm, *, radio=False, spoken_numbers=False):
     if not PCM_RATE // 2 <= len(pcm) <= MAX_PCM or len(pcm) % 2:
         raise ValueError
     audio = io.BytesIO()
@@ -33,10 +33,13 @@ def transcribe(key, pcm, *, radio=False):
     context = ""
     if radio:
         # No airline, callsign, route or expected words from the roster.
+        prompt = ("Aviation radio. Keep spoken numbers and call signs verbatim. "
+                  "Spell out numbers as heard and leave unclear speech blank." if spoken_numbers else
+                  "Air traffic control and pilots. Transcribe only audible speech. "
+                  "Write flight numbers as digits.")
         context = (f'--{boundary}\r\nContent-Disposition: form-data; name="language"\r\n\r\nen\r\n'
                    f'--{boundary}\r\nContent-Disposition: form-data; name="prompt"\r\n\r\n'
-                   'Air traffic control and pilots. Transcribe only audible speech. '
-                   'Write flight numbers as digits.\r\n')
+                   f'{prompt}\r\n')
     opening = (f'--{boundary}\r\nContent-Disposition: form-data; name="model"\r\n\r\n{model}\r\n{context}'
                f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="request.wav"\r\n'
                'Content-Type: audio/wav\r\n\r\n')

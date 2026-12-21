@@ -18,6 +18,11 @@ from .call_media import _environment
 
 _RATE = 48_000
 _BYTES_PER_SECOND = _RATE * 4
+_WAKE_CYCLE_FRAMES = _RATE // 400
+_WAKE_CYCLES = 800
+_TAIL_BYTES = _BYTES_PER_SECOND // 4
+_SINK_TIMEOUT = .75
+_DRAIN_TIMEOUT = 2.
 _MAX_MS = 25_000
 _MAX_OGG = 1_000_000
 _ERRORS = (OSError, ValueError, subprocess.SubprocessError)
@@ -141,12 +146,18 @@ def decode_ogg(data: bytes, duration_ms: int) -> bytes | None:
     return array("h", (int(value * gain) for value in samples)).tobytes()
 
 
+def hdmi_playback_budget(pcm: bytes) -> float:
+    """Allow for both subprocess timeouts without constructing padded audio."""
+    wake = _WAKE_CYCLE_FRAMES * _WAKE_CYCLES / _RATE
+    return _SINK_TIMEOUT + wake + (len(pcm) + _TAIL_BYTES) / _BYTES_PER_SECOND + _DRAIN_TIMEOUT
+
+
 def _padded(pcm):
     # A tiny nonzero 400 Hz carrier (~-75 dBFS) wakes idle HDMI receivers.
     # Ramp only the first and last 8 ms of speech, leaving timing intact.
     tone = bytearray()
-    for i in range(120):
-        value = round(6 * math.sin(math.tau * i / 120))
+    for i in range(_WAKE_CYCLE_FRAMES):
+        value = round(6 * math.sin(math.tau * i / _WAKE_CYCLE_FRAMES))
         tone.extend(struct.pack("<hh", value, value))
     samples = array("h", pcm)
     fade = min(_RATE * 8 // 1000, len(samples) // 4)
@@ -154,7 +165,7 @@ def _padded(pcm):
         gain = (i // 2) / fade
         samples[i] = int(samples[i] * gain)
         samples[-1-i] = int(samples[-1-i] * gain)
-    return bytes(tone) * 800 + samples.tobytes() + bytes(_BYTES_PER_SECOND // 4)
+    return bytes(tone) * _WAKE_CYCLES + samples.tobytes() + bytes(_TAIL_BYTES)
 
 
 def play_hdmi(pcm: bytes, cancel: threading.Event) -> bool:
@@ -163,7 +174,7 @@ def play_hdmi(pcm: bytes, cancel: threading.Event) -> bool:
             or cancel.is_set()):
         return False
     try:
-        raw = _pipe([_tool("pactl"), "get-default-sink"], b"", 256, .75, cancel)
+        raw = _pipe([_tool("pactl"), "get-default-sink"], b"", 256, _SINK_TIMEOUT, cancel)
         if not raw or cancel.is_set():
             return False
         sink = raw.decode("ascii").strip()
@@ -175,6 +186,6 @@ def play_hdmi(pcm: bytes, cancel: threading.Event) -> bool:
                    "--property=node.dont-move=true", "--property=node.dont-reconnect=true",
                    "--property=node.dont-fallback=true"]
         payload = _padded(pcm)
-        return _pipe(command, payload, 0, len(payload) / _BYTES_PER_SECOND + 2., cancel) is not None
+        return _pipe(command, payload, 0, len(payload) / _BYTES_PER_SECOND + _DRAIN_TIMEOUT, cancel) is not None
     except _ERRORS:
         return False

@@ -70,6 +70,15 @@ def delta_callsign(text: str) -> str | None:
     return found.pop() if len(found) == 1 else None
 
 
+def unresolved(text: str) -> bool:
+    """Never shop for a different result after identifying another flight."""
+    if not isinstance(text, str) or not text.strip() or len(text) > 600:
+        return False
+    normalized = text.lower().replace("‑", "-").replace("–", "-")
+    return (not _OTHER.search(normalized) and len(_PREFIX.findall(normalized)) <= 1
+            and delta_callsign(normalized) is None)
+
+
 def matches(text: str, target: str) -> bool:
     """Only accept a canonical, exact target. Missing input never matches."""
     return isinstance(target, str) and delta_callsign(text) == target

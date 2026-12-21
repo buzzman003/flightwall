@@ -9,8 +9,8 @@ from zoneinfo import ZoneInfo
 
 from . import broadcastify_api as api, broadcastify_audio as audio
 from .airframes_listen import _generation, live_leg
-from .airframes_output import play_hdmi
-from .broadcastify_match import matches
+from .airframes_output import hdmi_playback_budget, play_hdmi
+from .broadcastify_match import matches, unresolved
 from .config import private_json
 from .echo_timers import read_private_exchange, read_private_exchange_bytes
 from .flight_alerts import stamp
@@ -55,7 +55,7 @@ def granted(root, token, departure, now):
             == stamp(departure).astimezone(zone).date().isoformat())
 
 
-def _reserve(root, token, **charges):
+def _reserve(root, token, *, alternate=False, **charges):
     """Reserve before spending. The developer account's dollar cap also applies."""
     with _file_lock(root, ".broadcastify.lock", _LOCK):
         try:
@@ -73,6 +73,9 @@ def _reserve(root, token, **charges):
             counts[name] += charges.get(name, 0)
             if counts[name] > limit:
                 return False
+        # Leave the final third of the leg's speech allowance for new calls.
+        if alternate and counts["seconds"] > _LIMITS["seconds"] * 2 // 3:
+            return False
         usage[token] = counts
         # A replacement grant can drop the previous day's opaque counters.
         grant = read_private_exchange(root, GRANT, MAX_BYTES)
@@ -123,7 +126,8 @@ class Clip:
 
 def recognize(call, key, ident, allowed, reserve, report=lambda event: None):
     """No target or household context goes to the speech service."""
-    pair = audio.decode(api.download(call))
+    raw = api.download(call)
+    pair = audio.decode(raw)
     if not pair or not allowed():
         report("decode_or_expired")
         return None
@@ -132,6 +136,15 @@ def recognize(call, key, ident, allowed, reserve, report=lambda event: None):
         return None
     words = audio.transcribe(key, speech)
     report("transcribed" if words else "no_transcript")
+    # No target in either prompt. A missing response, competing flight,
+    # or revoked grant must never initiate another paid transcription.
+    if unresolved(words) and allowed():
+        original = audio.original_speech(raw)
+        if original and allowed() and reserve(alternate=True, seconds=(len(original) + 31999) // 32000):
+            report("alternate_attempt")
+            words = audio.transcribe(key, original, spoken_numbers=True)
+            if matches(words, ident) and allowed():
+                report("alternate_matched")
     if matches(words, ident) and allowed():
         report("matched")
         return Clip(call.group, call.ts, "".join(c for c in words if c.isprintable())[:200], pcm)
@@ -280,9 +293,10 @@ class _Receiver:
         except (OSError, ValueError, TypeError, KeyError, RecursionError, OverflowError):
             return False
 
-    def reserve(self, **charges):
-        if not self.allowed() or not _reserve(self.root, self.token, **charges):
-            self.cancel.set()
+    def reserve(self, *, alternate=False, **charges):
+        if not self.allowed() or not _reserve(self.root, self.token, alternate=alternate, **charges):
+            if not alternate:
+                self.cancel.set()
             return False
         return True
 
@@ -462,11 +476,11 @@ class BroadcastifyRadio:
                 item = min((r for r in options if r.belongs(scene)), key=lambda r: r.clip.ts, default=None)
                 if item is None:
                     return False
-                # Follow the compressed chapter clock but allow time to finish
-                # the clip at its original speed before the next card.
-                length = len(item.clip.pcm) / _HDMI_BYTES_PER_SECOND
-                offset = min(30*(item.clip.ts-start)/(end-start), 29.-length)
-                if elapsed < offset or elapsed + length > 30:
+                # Allow a second of frame jitter on top of the sink check,
+                # wake tone, full-speed speech, silent tail and output drain.
+                budget = hdmi_playback_budget(item.clip.pcm)
+                offset = min(30*(item.clip.ts-start)/(end-start), 29.-budget)
+                if elapsed < offset or elapsed + budget > 30:
                     return False
                 if not self.replays.take(item, now):
                     return False

@@ -87,6 +87,7 @@ def test_only_named_hdmi_with_faint_wakeup_short_fades_and_silent_tail(calls):
     assert {"--device=" + SINK.decode().strip(), "--format=s16le", "--channels=2", "--raw",
             "--rate=48000", "--latency-msec=120", "--property=node.dont-fallback=true"} <= set(cmd)
     assert event is stop and 2.35 <= timeout <= 5 and limit == 0
+    assert audio.hdmi_playback_budget(PCM) == pytest.approx(sum(c.args[3] for c in calls.call_args_list))
     assert len(payload) == len(PCM) + 2250 * 192
     assert 0 < max(array("h", payload[:384000])) <= 8
     actual = payload[384000:-48000]

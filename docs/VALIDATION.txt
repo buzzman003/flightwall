@@ -1,3 +1,11 @@
+0.4.121 RADIO HIGHLIGHTS
+
+Check both transcription paths using synthetic audio. Confirm one
+download, both reservations, no expected callsign in the prompts,
+conflicting flights rejected and continued listening at the optional
+cutoff. Verify late chapter playback includes the full HDMI time budget.
+These tests cannot establish who spoke, receiver coverage or TV volume.
+
 0.4.120 DELAYED RADIO CALLS
 
 Check the provider archive with a three-minute interval ending more

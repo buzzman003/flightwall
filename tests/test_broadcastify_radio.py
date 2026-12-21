@@ -130,6 +130,46 @@ def test_queued_clip_cannot_cross_live_scene_boundary(tmp_path, monkeypatch, cha
     assert "radio" not in scene
 
 
+def test_alternate_radio_pass_recovers_exact_call(tmp_path, monkeypatch):
+    radio, state, _, token = setup_radio(tmp_path, monkeypatch)
+    radio.broadcast.observe(state, state["config"], NOW, 10, True)
+    job = radio.broadcast.receiver
+    call = bc.api.Call("c-71149", int(NOW.timestamp())-2, 2, "test-url")
+    download = Mock(return_value=b"audio")
+    monkeypatch.setattr(bc.api, "download", download)
+    monkeypatch.setattr(bc.audio, "decode", lambda data: (b"pcm", b"speech"))
+    original = Mock(return_value=b"unfiltered")
+    monkeypatch.setattr(bc.audio, "original_speech", original)
+    send = Mock(side_effect=["Tower, checking in", "Delta one two three, checking in"])
+    monkeypatch.setattr(bc.audio, "transcribe", send)
+    heard = bc.recognize(call, "fake", job.ident, job.allowed, job.reserve, job.report)
+    assert heard and heard.text == "Delta one two three, checking in" and heard.pcm == b"pcm"
+    download.assert_called_once_with(call)
+    original.assert_called_once_with(b"audio")
+    assert send.call_count == 2
+    send.assert_called_with("fake", b"unfiltered", spoken_numbers=True)
+    assert bc.read_private_exchange(tmp_path, bc.USAGE, 8192)[token]["seconds"] == 2
+    stats = bc.read_private_exchange(tmp_path, "broadcastify-results.json", 16384)[token]
+    assert stats["alternate_attempt"] == stats["alternate_matched"] == stats["matched"] == 1
+    # A spent optional allowance must leave the live receiver running.
+    assert bc._reserve(tmp_path, token, seconds=2398)
+    send.side_effect = ["Tower, checking in"]
+    assert not bc.recognize(call, "fake", job.ident, job.allowed, job.reserve)
+    assert send.call_count == 3 and not job.cancel.is_set()
+    assert bc.read_private_exchange(tmp_path, bc.USAGE, 8192)[token]["seconds"] == 2401
+
+
+@pytest.mark.parametrize("words", [None, "", "Delta 1234", "American 123", "Delta 456, Delta 789"])
+def test_no_alternate_for_provider_failure_or_other_flight(monkeypatch, words):
+    monkeypatch.setattr(bc.api, "download", Mock(return_value=b"mp3"))
+    monkeypatch.setattr(bc.audio, "decode", Mock(return_value=(b"pcm", b"speech")))
+    send = Mock(return_value=words)
+    monkeypatch.setattr(bc.audio, "transcribe", send)
+    monkeypatch.setattr(bc.audio, "original_speech", lambda data: pytest.fail("unexpected retry"))
+    assert not bc.recognize(Mock(), "fake", "DAL123", lambda: True, Mock(return_value=True))
+    assert send.call_count == 1
+
+
 def test_phase_routing_does_not_bleed_to_other_airports():
     outgoing = dict(origin="ATL", destination="GRR", phase="taxi_out")
     inbound = dict(origin="GRR", destination="ATL", phase="taxi_in")
@@ -336,6 +376,32 @@ def test_afternoon_audio_needs_both_live_and_highlight_grants(tmp_path, monkeypa
     assert not radio.replay(scene, NOW)
     thread.join(2)
     assert stopped.is_set() and not radio.replays.items
+
+
+def test_replay_reserves_hdmi_wakeup_and_drain(tmp_path, monkeypatch):
+    radio, scene = _captured(tmp_path, monkeypatch)
+    clip = radio.replays.items[0].clip
+    clip.pcm = bytes(4 * bc._HDMI_BYTES_PER_SECOND)
+    # This call would start 27.5 s into a 30 s chapter. Four seconds of
+    # speech need nine seconds total, plus one second of frame slack.
+    scene.update(reel_start=clip.ts-55, reel_end=clip.ts+5,
+                 now=(NOW-timedelta(seconds=65)).isoformat())
+    output = Mock(return_value=True)
+    monkeypatch.setattr(bc, "play_hdmi", output)
+    assert not radio.replay(scene | {"reel_elapsed": 19.9}, NOW)
+    assert radio.replay(scene | {"reel_elapsed": 20.}, NOW)
+    radio.playing.join(2)
+    output.assert_called_once_with(clip.pcm, radio.cancel)
+
+
+def test_replay_defers_when_remaining_time_only_fits_speech(tmp_path, monkeypatch):
+    radio, scene = _captured(tmp_path, monkeypatch)
+    radio.replays.items[0].clip.pcm = bytes(4 * bc._HDMI_BYTES_PER_SECOND)
+    output = Mock()
+    monkeypatch.setattr(bc, "play_hdmi", output)
+    assert not radio.replay(scene | {"reel_elapsed": 25.}, NOW)
+    output.assert_not_called()
+    assert len(radio.replays.items) == 1
 
 
 def test_replay_chapter_uses_one_exact_call_once_in_memory(tmp_path, monkeypatch):

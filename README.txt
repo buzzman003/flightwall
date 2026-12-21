@@ -1,3 +1,10 @@
+FLIGHT WALL 0.4.121 — RADIO HIGHLIGHTS
+
+An unclear Atlanta call can get a second transcription using the
+original audio. This can use more of the existing speech allowance.
+Playback still requires the exact flight number. Highlights allow
+time to wake the HDMI speakers before a call near a chapter boundary.
+
 FLIGHT WALL 0.4.120 — ATLANTA RADIO
 
 Flight Wall now checks for delayed Atlanta calls once the provider

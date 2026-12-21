@@ -1,3 +1,13 @@
+## 0.4.121 Radio recognition and replay timing
+
+An unresolved Atlanta call can get one additional transcription of
+the same download, without the speech filter and with spoken numbers.
+No target goes to either prompt. Skip conflicting calls, service failures
+and revoked grants. Reserve both passes under the same leg counter.
+Alternate passes stop at two thirds of the existing seconds allowance.
+Replay must allow for the HDMI probe, wake sound, speech and drain.
+If the chapter has too little time left, keep the clip for a later visit.
+
 ## 0.4.120 Delayed radio calls
 
 Atlanta group archives use a three-minute window ending 610 seconds ago.

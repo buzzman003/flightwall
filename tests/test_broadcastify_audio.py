@@ -56,6 +56,17 @@ def test_quiet_clip_has_limited_boost_and_downmix(pump):
     assert speech == array("h", [400, -400]).tobytes() * 5600
 
 
+def test_alternate_input_resamples_same_mp3_without_filter(pump):
+    pump.return_value = SPEECH
+    assert audio.original_speech(MP3) == SPEECH
+    args, data, limit, timeout = pump.call_args.args
+    assert args[args.index("-ar")+1] == "16000" and "-af" not in args
+    assert data is MP3 and limit == 640000 and timeout == 4
+    assert audio.original_speech(b"invalid") is None and pump.call_count == 1
+    pump.return_value = SPEECH + b"x"
+    assert audio.original_speech(MP3) is None
+
+
 def test_rejects_silence_invalid_lengths_and_decoder_errors(pump):
     for raw in (None, bytes(67200), b"\xff\x7f" * 33600, SPEECH * 3 + b"x",
                 (SPEECH * 3)[:-2], SPEECH * 86):
@@ -83,6 +94,10 @@ def test_only_speech_reaches_transcription_without_callsign_bias(monkeypatch):
     with wave.open(BytesIO(request.data[request.data.index(b"RIFF"):])) as wav:
         assert (wav.getframerate(), wav.getnchannels(), wav.getsampwidth()) == (16000, 1, 2)
         assert wav.readframes(wav.getnframes()) == SPEECH
+    assert audio.transcribe("test", SPEECH, spoken_numbers=True)
+    alternate = opener.open.call_args.args[0].data
+    assert b"Spell out numbers" in alternate and b"Write flight numbers" not in alternate
+    assert b"Delta" not in alternate and b"DAL" not in alternate
 
 
 def test_does_not_send_malformed_inputs_or_leak_errors(monkeypatch, capsys):
