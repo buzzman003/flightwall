@@ -12,7 +12,7 @@ from .flight_alerts import stamp
 from .flight_history import FlightHistory, Recording, _Frame, _utc, _ms
 from .operating_map import route_endpoints
 from .past_flights import _allowed
-from .rotation_grants import EARLY_TRACKING_FILE, MAX_BYTES, early_tracking, leg_id, permits
+from .rotation_grants import highlight_permitted, index_highlights, leg_id
 
 KEY = "day_reel"
 _INDEX = "early-replay-index.json"
@@ -36,7 +36,7 @@ class MorningIndex:
             return
         self.check_at = tick + 10
         try:
-            if not early_tracking(self.root, config, leg, now):
+            if not index_highlights(self.root, config, leg, now):
                 return
             if key != self.key:
                 self.key, self.hits = key, set()
@@ -59,15 +59,25 @@ class MorningIndex:
             return
 
 
-def _morning(root, config, now, local_day):
+def highlights_ready(root, config, now):
+    """A paired phone only needs to know whether the TV has chapters today."""
+    if not _allowed(config) or not config.get("motion_effects", True):
+        return False
+    try:
+        day = now.astimezone(ZoneInfo(config["timezone"])).date()
+        return bool(_morning(root, config, now, day, prune=False))
+    except _ERRORS:
+        return False
+
+
+def _morning(root, config, now, local_day, *, prune=True):
     from .flight_radio import callsign
     data = read_private_exchange(root, _INDEX, 65536)
     if data["day"] != local_day.isoformat():
-        if date.fromisoformat(data["day"]) < local_day:
+        if prune and date.fromisoformat(data["day"]) < local_day:
             (root/_INDEX).unlink(missing_ok=True)
         return []
-    grant = read_private_exchange(root, EARLY_TRACKING_FILE, MAX_BYTES)
-    if grant["timezone"] != config["timezone"] or not config.get("flightaware_enabled"):
+    if config.get("flightaware_enabled") is not True:
         return []
     results = []
     for flight in reversed(FlightHistory(root).flights(now)):
@@ -76,7 +86,8 @@ def _morning(root, config, now, local_day):
             continue
         start = index["start"]
         token = leg_id(callsign(flight.number), flight.origin, flight.destination, start)
-        if (not permits(grant, token, start, now) or flight.end < stamp(start)-timedelta(hours=1)
+        if (not highlight_permitted(root, token, start, now, config["timezone"])
+                or flight.end < stamp(start)-timedelta(hours=1)
                 or flight.end.astimezone(ZoneInfo(config["timezone"])).date() != local_day):
             continue
         # Keep gaps explicit. If a phase was never observed, skip that chapter.
@@ -159,8 +170,13 @@ class DayReel:
                 current = _morning(self.root, config, now, local_day)
             except _ERRORS:
                 current = []
-            if [row[0].key for row in current] != [row[0].key for row in self.legs]:
+            previous = [row[0].key for row in self.legs]
+            if [row[0].key for row in current] != previous:
                 self.anchor, self.chapter = None, -1
+                # On the return, lead with the newly completed leg rather than
+                # replaying the entire outbound leg before the first new clip.
+                if previous and current and current[-1][0].key not in previous:
+                    self.chapter += sum(len(row[1])-1 for row in current[:-1])
             # A later gate-in sample may extend the final chapter.
             self.legs = current
         return bool(self.legs)
@@ -169,8 +185,10 @@ class DayReel:
         if not self.legs or not _allowed(config) or not isfinite(elapsed):
             return None
         chapters = [(i, j) for i, (_, cuts, _) in enumerate(self.legs) for j in range(len(cuts)-1)]
-        if self.anchor != start or self.chapter < 0:
-            self.anchor = start
+        # Space holds the card. The 30-second chapters keep playing on it.
+        turn, elapsed = divmod(max(0., elapsed), 30.)
+        if self.anchor != (start, turn) or self.chapter < 0:
+            self.anchor = (start, turn)
             self.chapter = (self.chapter+1) % len(chapters)
         index, part = chapters[self.chapter]
         flight, cuts, hits = self.legs[index]

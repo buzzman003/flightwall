@@ -19,7 +19,8 @@ from .flight_radio import callsign
 from .flight_scene_data import flight_scene
 from .operating_map import distance_miles
 from .shopping import _file_lock
-from .rotation_grants import EARLY_TRACKING_FILE, leg_id, permits, legs as rotation_legs, MAX_BYTES
+from .rotation_grants import (EARLY_TRACKING_FILE, HIGHLIGHTS_FILE, highlight_permitted,
+                              leg_id, permits, legs as rotation_legs, MAX_BYTES)
 
 
 GRANT = "broadcastify-listen.json"
@@ -34,7 +35,6 @@ _LIMITS = {"polls": 700, "clips": 900, "seconds": 3600}
 _CATCHUP_SECONDS = 180
 _CATCHUP_INTERVAL = 360
 _CATCHUPS_PER_CHANNEL = 3
-_REPLAY_FILES = _FILES + (EARLY_TRACKING_FILE,)
 _HDMI_BYTES_PER_SECOND = 48_000 * 2 * 2
 
 
@@ -165,25 +165,32 @@ class _ReplayStore:
         self.items = deque(maxlen=8)
 
     def generation(self):
-        return tuple(_generation(self.root / name) for name in _REPLAY_FILES)
+        # Always require the live grant and keys. Both replay files are
+        # optional, but editing or removing either drops previously queued audio.
+        live = tuple(_generation(self.root / name) for name in _FILES)
+        def optional(name):
+            try:
+                return _generation(self.root / name)
+            except FileNotFoundError:
+                return None
+        return live + (optional(EARLY_TRACKING_FILE), optional(HIGHLIGHTS_FILE))
 
     def remember(self, job, clip):
         # Only the receiver worker reaches here after successful recognition.
         # An absent replay grant must not disturb normal live listening.
         try:
             gen = self.generation()
-            if (gen[:-1] != job.generation or not job.allowed() or not matches(clip.text, job.ident)
+            if (gen[:len(_FILES)] != job.generation or not job.allowed() or not matches(clip.text, job.ident)
                     or not job.key or clip.group not in api.CHANNELS
                     or not 0 < len(clip.pcm) <= 20 * _HDMI_BYTES_PER_SECOND):
                 return
-            grant = read_private_exchange(self.root, EARLY_TRACKING_FILE, MAX_BYTES)
             live = read_private_exchange(self.root, GRANT, MAX_BYTES)
             now = datetime.now(timezone.utc)
-            if not permits(grant, job.token, job.departure, now) or grant["timezone"] != live["timezone"]:
+            if not highlight_permitted(self.root, job.token, job.departure, now, live["timezone"]):
                 return
-            zone = ZoneInfo(grant["timezone"])
+            zone = ZoneInfo(live["timezone"])
             start = stamp(job.departure).astimezone(zone)
-            if (start.hour >= 9 or not 0 <= now.timestamp()-clip.ts < _AGE
+            if (not 0 <= now.timestamp()-clip.ts < _AGE
                     or clip.ts < start.timestamp()-3600
                     or datetime.fromtimestamp(clip.ts, zone).date() != start.date()
                     or self.generation() != gen):
@@ -213,8 +220,7 @@ class _ReplayStore:
     def take(self, item, now):
         """Recheck both private grants just before a one-time playback."""
         with self.lock:
-            grant = read_private_exchange(self.root, EARLY_TRACKING_FILE, MAX_BYTES)
-            if (not permits(grant, item.token, item.departure, now)
+            if (not highlight_permitted(self.root, item.token, item.departure, now, item.zone.key)
                     or not granted(self.root, item.token, item.departure, now)
                     or not item.current(now, self.generation())):
                 self.items.clear()

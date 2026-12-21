@@ -1,3 +1,19 @@
+## 0.4.119 Find Buzz and return highlights
+
+The optional owner-only flight-highlights.json uses rotation grant schema 2.
+It authorizes indexing existing observations for the bound operating legs
+and same-day playback only. It cannot wake the board, change tracking,
+request audio, authorize uplink text or enable live radio. Existing early
+legs retain their separate permissions. Broadcastify replay still needs a
+matching live grant, an exact callsign and an unexpired clip in memory.
+Changing either replay grant invalidates queued audio.
+
+The native F shortcut only selects an eligible slot. A paired browser can
+queue that same action for up to eight seconds on an awake board. Only
+the next authenticated awake native display poll can consume the tap.
+Return only the availability flag to the paired family page. Do not add
+flight history, radio clips or identifiers to the shortcut payload.
+
 ## 0.4.118 Mixed-source morning highlights
 
 Index only recent VDL2 seconds verified in the matched Airframes feed for

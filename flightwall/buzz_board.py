@@ -317,6 +317,12 @@ def draw_buzz(draw, image, state, config, now):
     _text(draw, (497, 40), tag, accent, 2 if _width(tag, 2) < 320 else 1, align="right")
     tick = state.get("weather_motion_tick", 0) if config.get("motion_effects", True) is True else 0
     image.paste(postcard(now.astimezone(zone).month, tick if type(tick) is int else 0), (15, 62))
+    shortcut = state.get("buzz_shortcut")
+    if shortcut in ("F  WATCH IN 3D", "F  WATCH REPLAY"):
+        draw.rectangle((19, 132, 128, 147), fill=PANEL, outline=CYAN)
+        draw.rectangle((20, 133, 35, 146), fill=CYAN)
+        _text(draw, (25, 136), "F", PANEL)
+        _text(draw, (42, 136), shortcut[3:], CYAN, max_width=83)
     route = f"{model['origin']} > {model['destination']}"
     _text(draw, (223, 64), route, WHITE, 4)
     if warning:

@@ -549,8 +549,11 @@ function drawLibrary() {
     day.append(content);days.append(day);
   }
 }
-function drawBuzz(b) {
-  $('route').textContent=b ? b.origin+' → '+b.destination : 'No trip to show';
+function drawBuzz(b,highlightsReady) {
+  $('route').textContent=b ? b.origin+' → '+b.destination : highlightsReady?'Today’s highlights':'No trip to show';
+  $('watchFlight').hidden=!b&&!highlightsReady;
+  $('watchHint').textContent=(highlightsReady?'Replay ready. Live flights play first. ':'')+
+    'On the TV keyboard, press F to find Buzz. Press Space to stay on the card or resume rotation.';
   $('flightDetails').replaceChildren();
   if(b) {
     const event={scheduled_departure:'Departs · planned',scheduled_arrival:'Arrives · planned',
@@ -588,7 +591,7 @@ function drawBuzz(b) {
       },'wide');
       $('flightDetails').append(radio,details);
     }
-  } else $('flightDetails').append(node('span','A current flight schedule is needed for this view.'));
+  } else if(!highlightsReady) $('flightDetails').append(node('span','A current flight schedule is needed for this view.'));
 }
 function drawYesterday(meal) {
   const panel=$('yesterdayDinner');
@@ -777,7 +780,7 @@ function draw(next) {
   $('renewHelp').textContent='In Setup → Helpful connections → Family phone companion, choose '+name+' and '+device+', then Create pairing code.';
   updateCountdown();
   $('zone').textContent='Board time · '+next.timezone.replaceAll('_',' ');
-  drawBuzz(next.buzz);
+  drawBuzz(next.buzz,next.highlightsReady);
   drawFlightReport(next.flightReport);
   drawYesterday(next.yesterdayDinner);
   $('meals').replaceChildren();
@@ -1356,6 +1359,22 @@ $('close').onclick=()=>$('editor').close();
 $('editor').addEventListener('close',()=>{
   if(pantryDirty && data){pantryDirty=false;refresh();shopping.reload();}
 });
+let buzzNotice;
+$('findBuzz').onclick=async()=>{
+  const button=$('findBuzz'),status=$('watchStatus');
+  clearTimeout(buzzNotice);
+  button.disabled=true;
+  status.hidden=false;
+  status.textContent='Contacting Flight Wall…';
+  try {
+    await api('apply',{action:'watch_buzz',id:newId(),confirm:true});
+    status.textContent='Request sent. Look for the flight, replay or schedule on TV.';
+  } catch(e) { status.textContent=e.message; }
+  finally {
+    button.disabled=false;
+    buzzNotice=setTimeout(()=>{status.hidden=true;},8000);
+  }
+};
 for(const start of [true,false]) $(start?'fireStart':'fireStop').onclick=async()=>{
   $('fireStart').disabled=$('fireStop').disabled=true;
   try {

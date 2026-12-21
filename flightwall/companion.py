@@ -118,7 +118,19 @@ class Companion:
         self.photo_lock = threading.Lock()
         self.lock = threading.RLock()
         self.share = QuickShare(parent.data_dir, self._sharing_allowed)
+        self._buzz_request = None
         self.ai = PhoneAI(parent.data_dir, self.callbacks.get("companion_key"))
+
+    def take_buzz_request(self):
+        """One short-lived navigation tap for the native board, never a wake command."""
+        if self._buzz_request is None:
+            return False
+        with self.lock:
+            pending, self._buzz_request = self._buzz_request, None
+            try:
+                return bool(pending and time.monotonic() < pending[0] and self._sharing_allowed(pending[1]))
+            except (OSError, ValueError, TypeError, KeyError):
+                return False
 
     def _sharing_allowed(self, owner):
         config = self.parent.config_getter()
@@ -333,7 +345,9 @@ class Companion:
             flights = report(person, board, config, now) if callable(report) else None
         except (OSError, ValueError, KeyError, TypeError, OverflowError):
             flights = None
+        from .day_reel import highlights_ready
         return {"person": person, "today": str(day), "tomorrow": str(day + timedelta(days=1)),
+                "highlightsReady": highlights_ready(self.parent.data_dir, config, now),
                 "flightReport": flights,
                 "alexaShoppingCount": len(alexa_items) if alexa_items is not None else None,
                 "pantryPick": pantry_pick,
@@ -349,13 +363,24 @@ class Companion:
                 "recipe": recipe if recipe in RESULTS else None,
                 "ideas": ideas.get("status"), "voice": callable(self.callbacks.get("companion_key"))}
 
-    def _change(self, person, body, now):
+    def _change(self, person, body, now, *, slot=None):
         if body.get("confirm") is not True or not re.fullmatch(r"[a-f0-9]{32}", str(body.get("id", ""))):
             raise ValueError
         request = "family-" + person + "-" + body["id"]
         action = body.get("action")
         fields = {k: v for k, v in body.items() if k not in ("id", "confirm", "action")}
         args = {"request_id": request}
+        if action == "watch_buzz" and not fields and BROWSER_OWNERS.get(slot) == person:
+            from .past_flights import _allowed
+            config = self.parent.config_getter()
+            state = self.share.family_state()
+            if not _allowed(config):
+                raise SetupError("The flight cards are turned off.")
+            if state["boardState"] != "awake" or state["share"]:
+                raise SetupError("Open Flight Wall on the TV and end any active share first.")
+            owner = (config["public_url"].rstrip("/"), slot, self._devices()[slot]["digest"])
+            self._buzz_request = time.monotonic() + 8, owner
+            return {"queued": True}
         if action == "fireplace" and set(fields) == {"start"} and type(fields["start"]) is bool:
             from . import fireplace
             config = self.parent.config_getter()
@@ -854,7 +879,7 @@ class Companion:
                     if (self._browser_slot(handler) != slot or current.get("demo") is not False
                             or current.get("guest_mode") is not False or current["timezone"] != config["timezone"]):
                         raise ValueError
-                    result = self._change(person, body, now)
+                    result = self._change(person, body, now, slot=slot)
                 return reply(200, result)
             return reply(404, {"error": "Unsupported family action."})
         except SetupError as exc:

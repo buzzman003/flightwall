@@ -280,6 +280,12 @@ class RotationCursor:
         else:
             self._preferred_column = None
             self.index = self._automatic_index(entries, 0) if automatic else 0
+            # A family watching a pinned replay can stay on the flight when
+            # the next leg opens, and follow it back to eligible highlights.
+            if not automatic and self.key in ("flight_scene", "day_reel"):
+                replacement = "flight_scene" if self.key == "day_reel" else "day_reel"
+                self.index = next((i for i, slot in enumerate(entries)
+                                   if slot["key"] == replacement and not slot.get("manual_only")), self.index)
             self.started_at = now
             self.stopped_at = now if self.stopped_at is not None else None
             self.key = keys[self.index] if keys else None
@@ -290,6 +296,17 @@ class RotationCursor:
             self.index = index % len(entries)
             self.key, self.started_at = entries[self.index]["key"], now
             self.stopped_at = now if self.stopped_at is not None else None
+
+    def find_buzz(self, entries, now):
+        """Navigate within the current deck without enabling hidden cards or restarting a scene."""
+        from .day_reel import KEY
+        for key in ("flight_scene", KEY, "buzz_board"):
+            for index, slot in enumerate(entries):
+                if slot["key"] == key and not slot.get("manual_only"):
+                    if self.key != key:
+                        self.select(entries, index, now)
+                    return True
+        return False
 
     def _step(self, entries, index, now, *, back=False, timed=False):
         if not entries:
@@ -1732,9 +1749,9 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
                     "S SETTINGS / L LED EFFECT ON-OFF", "G HIDE MESSAGES & PRIVATE CARDS",
                     "R REFRESH CALENDAR / ESC EXIT", "GAMEPAD: D-PAD/STICK BACK/NEXT",
                     "A NEXT / B SETTINGS / SELECT EXIT", "CAMERA / V ONE / A FROM HERE / B LIST",
-                    "W WAKE THIS NIGHT / T TAXI REPLAY",
+                    "F FIND BUZZ / T TAXI REPLAY / W WAKE",
                 )):
-                    _text(draw, (52, 66 + 20 * i), line, WHITE if i < 6 else MUTED)
+                    _text(draw, (52, 64 + 19 * i), line, CYAN if i == 8 else WHITE if i < 6 else MUTED)
         if error:
             draw = ImageDraw.Draw(frame)
             draw.rectangle((0, 233, 511, 255), fill=PANEL)
@@ -1783,6 +1800,7 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
     try:
         while running:
             camera_actions = []
+            find_buzz = False
             taxi_requested = False
             wake_requested = False
             reply = None
@@ -1901,6 +1919,8 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
                         continue  # Do not navigate or change playback on the hidden board.
                     elif event.key == pygame.K_w and not (settings_open or help_open):
                         wake_requested = True
+                    elif event.key == pygame.K_f and not (settings_open or help_open or getattr(event, "repeat", False)):
+                        find_buzz = True
                     elif event.key == pygame.K_t and cursor.key == "flight_scene" and not (settings_open or help_open):
                         taxi_requested = True
                     elif event.key == pygame.K_SPACE:
@@ -1969,6 +1989,7 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
                             updated = connection.status()
                     if not updated.get("idle_only"):
                         config = dict(updated["config"])
+                        find_buzz |= updated.pop("watch_buzz", False) is True
                     status, error = updated, None
                     backend_available = True
                     if guest_hide_latch:
@@ -2236,7 +2257,10 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
             if (radio_allowed and photo_day and (current_status.get("snapshot") or {}).get("demo") is False
                     and not any(slot["view"] == "flight_scene" for slot in entries)
                     and reel.available(config, wall_now, photo_day)):
-                entries = [*entries, {"view":"flight_scene", "key":reel_key, "duration_seconds":30}]
+                # Keep highlights next to the family flight card, even in the afternoon deck.
+                insert = next((i+1 for i, slot in enumerate(entries) if slot["key"] == "buzz_board"), 1)
+                entries = [*entries[:insert], {"view":"flight_scene", "key":reel_key, "duration_seconds":30},
+                           *entries[insert:]]
             album_presence = couple_photos_eligible(current_status, config)
             if couple_photos.refresh(now, photos_permitted, photo_day, presence_eligible=album_presence):
                 entries = [*entries, {"key": COUPLE_PHOTOS, "view": COUPLE_PHOTOS,
@@ -2285,6 +2309,9 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
                 # Keep automatic arrival priority and manual controls intact.
                 cursor.started_at = now
             finishing_clip = cursor.key == "flight_scene" and radio.holding
+            if (find_buzz and note_allowed and private_display_ready and not error
+                    and not (settings_open or help_open or highlights.active or notes.job or finishing_clip)):
+                cursor.find_buzz(entries, now)
             entries, entry = _select_rotation_entry(entries, cursor, couple_photos, now,
                                                     automatic and not highlights.active and not finishing_clip,
                                                     fallback=original_entries,
@@ -2299,6 +2326,10 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
             video = highlights.video_frame(now, wall_now) if camera_card_active and camera_controls else None
             thumbnail = highlights.thumbnail_frame(now, wall_now, visible=camera_card_active and photos_permitted and not error)
             state = entry_render_state(current_status, config, entry, wall_now)
+            if entry["view"] == "buzz_board":
+                state["buzz_shortcut"] = ("F  WATCH IN 3D" if any(e["key"] == "flight_scene" for e in entries)
+                                          else "F  WATCH REPLAY" if any(e["key"] == reel_key for e in entries)
+                                          else None)
             if camera_card_active:
                 state["camera_highlights"] = highlights.view(zone) | {"playing": video is not None}
             # Entries have already passed per-frame presence/privacy gates.

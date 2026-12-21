@@ -93,3 +93,82 @@ def test_early_history_is_replayed_only_after_verified_gate_in(tmp_path):
     assert not reel.available(cfg, NOW, NOW.date())
     assert not reel.available(cfg, NOW+timedelta(days=1), NOW.date()+timedelta(days=1))
     assert not (tmp_path/day_reel._INDEX).exists()
+
+
+def test_return_highlights_are_independent_of_early_tracking(tmp_path):
+    from unittest.mock import Mock
+    from flightwall import rotation_grants as grants
+    from flightwall.flight_history import FlightHistory
+
+    cfg = dict(CFG, timezone="UTC", flightaware_enabled=True, flightaware_household_gate_tracking_enabled=True)
+    index = day_reel.MorningIndex(tmp_path)
+    reel = day_reel.DayReel(tmp_path)
+    history, grant = {}, dict(schema=2, timezone="UTC", legs={})
+    for i, (number, origin, dest) in enumerate((("123", "ATL", "NAS"), ("456", "NAS", "ATL"))):
+        row = fixture()["legs"][0]
+        for point in row["frames"]:
+            for column in (0, 2, 11):
+                if point[column] is not None:
+                    point[column] += i*3600_000
+        start = NOW - timedelta(seconds=7140-i*3600)
+        end = start + timedelta(seconds=2040)
+        leg = dict(id="leg"+number, number="DL"+number, origin=origin, destination=dest,
+                   deadhead=False, start=start.isoformat(), end=end.isoformat())
+        key = str(i)*32
+        history[key] = [leg["number"], origin, dest, row["frames"]]
+        private_json(FlightHistory(tmp_path).path, history)
+        token = grants.leg_id("DAL"+number, origin, dest, leg["start"])
+        assert not grants.index_highlights(tmp_path, cfg, leg, start)
+        grant["legs"][token] = int(start.timestamp())
+        private_json(tmp_path/grants.HIGHLIGHTS_FILE, grant)
+        assert not grants.early_tracking(tmp_path, cfg, leg, start)
+        assert grants.index_highlights(tmp_path, cfg, leg, start)
+        assert not grants.index_highlights(tmp_path, cfg, dict(leg, number="DL789"), start)
+        assert not grants.index_highlights(tmp_path, cfg, dict(leg, deadhead=True), start)
+        assert not grants.index_highlights(tmp_path, cfg, dict(leg, cancelled=True), start)
+        gate = dict(phase="gate_in", ground_event_kind="actual_in")
+        index.observe(Mock(), cfg, leg, {}, dict(gate, schedule_only=True), key, end)
+        assert day_reel.highlights_ready(tmp_path, cfg, NOW) is bool(i)
+        index.observe(Mock(), cfg, leg, {}, gate, key, end)
+        assert day_reel.highlights_ready(tmp_path, cfg, NOW)
+        reel.check_at = 0
+        assert reel.available(cfg, NOW, NOW.date())
+        scene = reel.scene(i, 0, cfg)
+        assert scene["number"] == leg["number"] and scene["chapter"].endswith("1/6")
+        assert reel.scene(i, 29.99, cfg)["chapter"] == scene["chapter"]
+        held = reel.scene(i, 31, cfg)
+        assert held["chapter"].endswith("2/6") and held["reel_elapsed"] == 1
+    assert len(reel.legs) == 2
+    assert not day_reel.highlights_ready(tmp_path, cfg | {"guest_mode":True}, NOW)
+    assert not day_reel.highlights_ready(tmp_path, cfg, NOW+timedelta(days=1))
+    assert (tmp_path/day_reel._INDEX).exists()  # Checking the phone must not edit the TV.
+    (tmp_path/grants.HIGHLIGHTS_FILE).unlink()
+    assert not day_reel.highlights_ready(tmp_path, cfg, NOW)
+
+
+def test_find_buzz_prefers_live_then_highlights_then_schedule():
+    from flightwall.display import RotationCursor
+    entries = [dict(key=s, duration_seconds=30) for s in ("home", "buzz_board", "day_reel", "flight_scene")]
+    cursor = RotationCursor(entries, 0.)
+    for length, target in ((4, "flight_scene"), (3, "day_reel"), (2, "buzz_board")):
+        assert cursor.find_buzz(entries[:length], 2.)
+        assert cursor.key == target
+        assert cursor.find_buzz(entries[:length], 3.)
+        assert cursor.started_at == 2.
+    cursor.select(entries, 0, 4.)
+    assert not cursor.find_buzz(entries[:1], 5.) and cursor.key == "home"
+
+
+def test_pinned_highlights_follow_return_and_back_without_exposing_hidden_slots():
+    from flightwall.display import RotationCursor
+    home, reel, live = [dict(key=s, duration_seconds=30) for s in ("home", "day_reel", "flight_scene")]
+    cursor = RotationCursor([home, reel], 0.)
+    assert cursor.find_buzz([home, reel], 1.)
+    assert cursor.tick([home, reel], 61., automatic=False) == reel
+    assert cursor.tick([home, live], 62., automatic=False) == live
+    assert cursor.tick([home, reel], 300., automatic=False) == reel
+    assert cursor.tick([home, live | {"manual_only": True}], 301., automatic=False) == home
+    cursor.select([home, live], 1, 302.)
+    assert cursor.tick([home], 303., automatic=False) == home
+    cursor.select([home, reel], 1, 304.)
+    assert cursor.tick([home, live], 305., automatic=True) == home

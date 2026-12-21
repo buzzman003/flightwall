@@ -1,3 +1,20 @@
+FLIGHT WALL 0.4.119 — FIND BUZZ
+
+Press F on the TV keyboard or tap Find Buzz on TV under Where’s Buzz?
+on a paired phone or tablet. Flight Wall looks for the current flight
+animation first, then today's highlights, then the schedule. Turn on
+the TV and open Flight Wall first. A tap won't wake a sleeping board,
+interrupt a call, or override a photos-only session.
+
+With a replay on screen, press Space to stay on the card. It keeps
+playing the next 30-second chapter. Press Space again to resume the
+usual rotation. S then P opens Past Flights for individual playback.
+
+An owner can now opt a later flight into same-day highlights separately
+from early tracking. A flight needs an observed airborne track and
+confirmed gate arrival. Highlights take a back seat to a live scene
+and end at local midnight. Radio coverage and callsign matches vary.
+
 FLIGHT WALL 0.4.118 — MORNING REPLAY
 
 Morning highlights can now show confirmed Airframes VDL2 activity when

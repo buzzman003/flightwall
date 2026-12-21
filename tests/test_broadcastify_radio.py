@@ -285,12 +285,14 @@ def test_both_poll_types_respect_preflight_and_local_day(tmp_path, monkeypatch, 
     assert live.call_args_list[0].args[-2] == archive.call_args.args[-2] == earliest
 
 
-def _captured(root, monkeypatch, *, count=1, early=True, zone="Pacific/Honolulu"):
+def _captured(root, monkeypatch, *, count=1, early=True, zone="Pacific/Honolulu", highlights=False):
     radio, state, departure, token = setup_radio(root, monkeypatch)
     grant = dict(schema=2, timezone=zone, legs={token: int(bc.stamp(departure).timestamp())})
     private_json(root / bc.GRANT, grant)
     if early:
         private_json(root / bc.EARLY_TRACKING_FILE, grant)
+    if highlights:
+        private_json(root / bc.HIGHLIGHTS_FILE, grant)
     radio.broadcast.observe(state, state["config"], NOW, 10, True)
     job = radio.broadcast.receiver
     ts = int(NOW.timestamp())
@@ -306,6 +308,18 @@ def _captured(root, monkeypatch, *, count=1, early=True, zone="Pacific/Honolulu"
                  origin="ATL", destination="GRR", now=(NOW-timedelta(seconds=35)).isoformat(),
                  reel_start=ts-60, reel_end=ts-10, reel_elapsed=15.)
     return radio.broadcast, scene
+
+
+def test_afternoon_audio_needs_both_live_and_highlight_grants(tmp_path, monkeypatch):
+    radio, scene = _captured(tmp_path, monkeypatch, count=2, early=False, zone="UTC", highlights=True)
+    monkeypatch.setattr(bc, "play_hdmi", lambda pcm, cancel: cancel.wait(2))
+    assert not (tmp_path / bc.EARLY_TRACKING_FILE).exists()
+    assert radio.replay(scene, NOW)
+    stopped, thread = radio.cancel, radio.playing
+    (tmp_path / bc.HIGHLIGHTS_FILE).unlink()
+    assert not radio.replay(scene, NOW)
+    thread.join(2)
+    assert stopped.is_set() and not radio.replays.items
 
 
 def test_replay_chapter_uses_one_exact_call_once_in_memory(tmp_path, monkeypatch):

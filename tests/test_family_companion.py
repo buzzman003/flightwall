@@ -59,6 +59,33 @@ def join(phone, person="lisa", **selection):
     return invite
 
 
+def test_watch_buzz_is_a_single_paired_awake_only_request(phone):
+    from flightwall.display import BackendConnection
+    join(phone, "lisa", device="tablet")
+    router = phone.router
+    server = RemoteServer(router.data_dir, phone.runtime.config.get, router.callbacks, port=0).start()
+    server._onboarding = router
+    tv = BackendConnection(router.data_dir, {"control_port":server.address[1]})
+    try:
+        tv.board_sleeping = True
+        tv.status()
+        assert phone("apply", change("watch_buzz")).status != 200
+        tv.board_sleeping = False
+        assert "watch_buzz" not in tv.status()
+        assert phone("apply", change("watch_buzz", card="settings")).status != 200
+        assert phone("apply", change("watch_buzz")).value() == {"queued":True}
+        tv.board_sleeping = None
+        assert "watch_buzz" not in tv.status()
+        tv.board_sleeping = False
+        assert tv.status().get("watch_buzz") is True
+        assert "watch_buzz" not in tv.status()
+        assert phone("apply", change("watch_buzz")).status == 200
+        router.companion.admin(dict(action="revoke", person="lisa", device="tablet"))
+        assert "watch_buzz" not in tv.status()
+    finally:
+        server.stop()
+
+
 def test_companion_real_loopback_handler_and_privilege_separation(phone, tmp_path):
     from http.client import HTTPConnection
     server = RemoteServer(tmp_path, phone.runtime.config.get, phone.router.callbacks, port=0).start()

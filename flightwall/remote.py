@@ -536,6 +536,8 @@ class RemoteServer:
                             result = owner._redact(callback())
                             if share:
                                 result["quick_share"] = share
+                            elif board == ["awake"] and router is not None and router.companion.take_buzz_request():
+                                result["watch_buzz"] = True
                             self._reply(200, result, headers)
                         except Exception:
                             self._reply(500, {"error": "Display status failed; inspect the local application"})

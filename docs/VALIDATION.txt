@@ -1,3 +1,15 @@
+0.4.119 FIND BUZZ
+
+Check a synthetic two-leg day with no early grant. Both directions need
+observed flight data and an actual gate arrival. Check that the second
+leg leads on completion and that holding a card advances chapters.
+Verify a pinned replay follows the next live leg and returns to highlights.
+Check the original early-only behavior, guest, grant revocation, silent
+fallback, a paired tablet, a sleeping display and a rejected extra field.
+Mocked HDMI and receiver tests cannot guarantee a future radio match.
+The keyboard shortcut needs the TV display running. The paired action
+acknowledges a request, not proof of what a viewer saw.
+
 0.4.118 MORNING REPLAY
 
 Synthetic dual-feed test reproduced two missing Airframes VDL2 seconds

@@ -12,6 +12,7 @@ from .flight_alerts import operating_ident, stamp
 
 WAKE_FILE = "rotation-wake.json"
 EARLY_TRACKING_FILE = "early-tracking.json"
+HIGHLIGHTS_FILE = "flight-highlights.json"
 MAX_BYTES = 4096
 
 
@@ -44,6 +45,27 @@ def permits(grant, token, departure, now):
 
 def early_tracking(root, config, flight, now):
     """Check a separate private grant on each use. The caller checks roster freshness and presence."""
+    return _operating_grant(root, config, flight, now, replay=False)
+
+
+def highlight_permitted(root, token, departure, now, timezone):
+    """A replay-only opt-in never authorizes a provider call or quiet-hours override."""
+    early = stamp(departure).astimezone(ZoneInfo(timezone)).hour < 9
+    for filename in ((EARLY_TRACKING_FILE, HIGHLIGHTS_FILE) if early else (HIGHLIGHTS_FILE,)):
+        try:
+            grant = read_private_exchange(root, filename, MAX_BYTES)
+            if permits(grant, token, departure, now) and grant["timezone"] == timezone:
+                return True
+        except (OSError, ValueError, TypeError, KeyError, RecursionError, OverflowError):
+            continue
+    return False
+
+
+def index_highlights(root, config, flight, now):
+    return _operating_grant(root, config, flight, now, replay=True)
+
+
+def _operating_grant(root, config, flight, now, *, replay):
     from .flight_radio import callsign
     if (not root or config.get("demo") is not False or config.get("guest_mode") is not False
             or config.get("flightaware_enabled") is not True
@@ -56,15 +78,17 @@ def early_tracking(root, config, flight, now):
         start, end = stamp(flight["start"]), stamp(flight["end"])
         if (not start < end <= start + timedelta(hours=48)
                 or not start - timedelta(hours=1) <= now < end + timedelta(hours=1)
-                or start.astimezone(ZoneInfo(config["timezone"])).hour >= 9):
+                or (not replay and start.astimezone(ZoneInfo(config["timezone"])).hour >= 9)):
             return False
         ident = callsign(operating_ident(flight, config.get("airline")))
         origin, destination = flight["origin"], flight["destination"]
         if (not ident or origin == destination
                 or not all(re.fullmatch("[A-Z]{3}", code) for code in (origin, destination))):
             return False
-        grant = read_private_exchange(root, EARLY_TRACKING_FILE, MAX_BYTES)
         token = leg_id(ident, origin, destination, flight["start"])
+        if replay:
+            return highlight_permitted(root, token, flight["start"], now, config["timezone"])
+        grant = read_private_exchange(root, EARLY_TRACKING_FILE, MAX_BYTES)
         return (legs(grant).get(token) == start.timestamp() and grant["timezone"] == config["timezone"])
     except (ValueError, TypeError, OSError, KeyError, RecursionError, OverflowError):
         return False
