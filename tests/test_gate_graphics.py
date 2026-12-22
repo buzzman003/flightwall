@@ -115,7 +115,8 @@ def test_ground_scene_gl_transition_restores_program_and_never_reuses_field_as_p
                                  ("gate_out",False,"apron",8.5), ("gate_out",False,"apron",12.),
                                  ("gate_out",False,"apron",20.), ("taxi_out",True,"ATL",6.),
                                  ("taxi_in",False,"taxi",6.), ("gate_in",False,"apron",6.)):
-            renderer.draw(gl, _scene(phase,fix), (0,28,512,260), elapsed, .7)
+            # Pin exterior establishing shots on both gate transitions.
+            renderer.draw(gl, dict(_scene(phase,fix), camera_visit=0), (0,28,512,260), elapsed, .7)
             assert renderer.terminals.site == site
             assert gl.glGetError() == gl.GL_NO_ERROR
             assert int(gl.glGetIntegerv(gl.GL_CURRENT_PROGRAM)) == 0

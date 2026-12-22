@@ -1,4 +1,4 @@
-"""Temporary boost for live sharing on a quiet Batocera display."""
+"""Temporary boost for visible 3D scenes and live sharing on a quiet Batocera display."""
 
 import os
 from pathlib import Path

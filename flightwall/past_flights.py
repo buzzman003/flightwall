@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import math
 
+from .radio_review import Review, markers
 from .card_preferences import card_enabled
 from .flight_history import FlightHistory, RETENTION
 
@@ -25,14 +26,17 @@ class PastFlights:
 
     def __init__(self, data_dir):
         self._data_dir = data_dir
+        self.review = Review(data_dir)
         self._history = None
         self.seek_serial = 0
         self.radio_status = "ATC OFF / SETUP NEEDED"
         self.clear()
 
     def clear(self):
+        self.review.close()
         self.stop()
         self.radio_summary = ""
+        self.available_calls = {}
         self.flights = ()
         self.selected = 0
         self._refresh_at = 0
@@ -66,6 +70,7 @@ class PastFlights:
             self.flights = tuple(f for f in recordings if cutoff <= f.start and f.end <= now
                                  and math.isfinite(f.duration) and f.duration > 0)[:2]
             self.selected = next((i for i, f in enumerate(self.flights) if f.key == selected), 0)
+            self.available_calls = {f.key: len(markers(self._data_dir, f, now)) for f in self.flights}
             self._failed = False
         except (AttributeError, KeyError, OSError, OverflowError, TypeError, ValueError):
             self.flights, self.selected, self._failed = (), 0, True
@@ -86,12 +91,12 @@ class PastFlights:
         if event.type == pygame.KEYDOWN:
             key = event.key
             if getattr(event, "repeat", False) and key in (
-                    pygame.K_SPACE, pygame.K_RETURN, pygame.K_ESCAPE, pygame.K_s):
+                    pygame.K_SPACE, pygame.K_RETURN, pygame.K_ESCAPE, pygame.K_s, pygame.K_r, pygame.K_KP_ENTER):
                 return True
         elif event.type == pygame.JOYBUTTONDOWN:
             if event.button in (6, 8):
                 return False
-            key = {0: pygame.K_RETURN, 1: pygame.K_ESCAPE, 2: pygame.K_ESCAPE}.get(event.button)
+            key = {0: pygame.K_RETURN, 1: pygame.K_ESCAPE, 2: pygame.K_ESCAPE, 3: pygame.K_r}.get(event.button)
         elif event.type == pygame.JOYHATMOTION:
             x, y = event.value
             key = {(0, 1): pygame.K_UP, (0, -1): pygame.K_DOWN,
@@ -103,11 +108,25 @@ class PastFlights:
         play = key in (pygame.K_RETURN, pygame.K_SPACE, pygame.K_KP_ENTER)
         vertical = key in (pygame.K_UP, pygame.K_DOWN)
         if not self.active:
-            if not (play or vertical):
+            if self.review.opened:
+                if not _allowed(config):
+                    self.clear()
+                elif key in (pygame.K_ESCAPE, pygame.K_s, pygame.K_r):
+                    self.review.close()
+                elif vertical:
+                    self.review.select(1 if key == pygame.K_DOWN else -1)
+                elif play:
+                    self.review.toggle()
+                else:
+                    return False
+                return True
+            if not (play or vertical or key == pygame.K_r):
                 return False
             self.refresh(config, now, tick)
             if self.flights:
-                if play:
+                if key == pygame.K_r:
+                    self.review.open(self.flights[self.selected], now)
+                elif play:
                     self._playing = self.flights[self.selected]
                     self.speed = _start_speed(self._playing)
                     self.seek_serial += 1
@@ -169,6 +188,28 @@ def draw_past_flights(draw, config, past):
 
     allowed = _allowed(config)
     flights = past.flights if allowed and past else ()
+    if flights and past.review.opened:
+        review = past.review
+        _text(draw, (48, 49), "RADIO ONLY  /  " + flights[past.selected].label, CYAN, max_width=364)
+        _text(draw, (462, 49), "ATC", AMBER, align="right")
+        if not review.rows:
+            _text(draw, (256, 99), "NO VERIFIED CALLS", WHITE, 2, align="center")
+            _text(draw, (256, 123), "Only matched calls with archive access appear here.", MUTED, align="center")
+        for i in range(len(review.rows)):
+            j = i - review.index // 5 * 5
+            if 0 <= j < 5:
+                y = 64 + j*20
+                chosen = review.index == i
+                if chosen:
+                    draw.rectangle((48, y, 462, y+16), fill=(20, 34, 37), outline=AMBER)
+                _text(draw, (57, y+5), f"{i+1:02}   {review.rows[i].label()}", AMBER if chosen else WHITE)
+                if chosen:
+                    _text(draw, (453, y+5), "STOP" if review.busy else "PLAY", CYAN, align="right")
+        _text(draw, (48, 172), review.status or "Broadcastify / Archive audio plays on demand", CYAN)
+        draw.line((48, 185, 462, 185), fill=LINE)
+        _text(draw, (48, 192), "UP/DOWN SELECT   ENTER/A PLAY OR STOP   ESC/B BACK", WHITE)
+        _text(draw, (48, 207), "Archive calls can take 11 minutes to appear.", MUTED)
+        return
     _text(draw, (48, 49), "LAST TWO OPERATING FLIGHTS", MUTED, tracking=1)
     _text(draw, (462, 49), "LOCAL REPLAY", AMBER, align="right")
     if not flights:
@@ -194,12 +235,14 @@ def draw_past_flights(draw, config, past):
         minutes, seconds = divmod(int(flight.duration), 60)
         _text(draw, (79, y+27), f"{minutes//60}:{minutes%60:02}:{seconds:02}  /  STARTS AT {_start_speed(flight)}X", MUTED)
         if selected:
-            _text(draw, (453, y+27), "ENTER OR A TO PLAY", CYAN, align="right")
+            _text(draw, (453, y+27), "ENTER/A PLAY  R/Y RADIO", CYAN, align="right")
     if allowed and past:
         _text(draw, (48, 159), past.radio_status, CYAN, max_width=412)
-        _text(draw, (48, 172), (past.radio_summary if flights else "") or
-              "Replay waits for radio clips to finish.", MUTED)
+        count = past.available_calls.get(flights[past.selected].key, 0) if flights else 0
+        summary = (f"BROADCASTIFY   {count} VERIFIED CALL{'S' if count != 1 else ''}   /   R FOR RADIO ONLY"
+                   if count else past.radio_summary if flights else "")
+        _text(draw, (48, 172), summary or "Replay waits for radio clips to finish.", CYAN if count else MUTED)
     draw.line((48, 185, 462, 185), fill=LINE)
     _text(draw, (48, 192), "UP/DOWN SELECT   TAB/RB NEXT GROUP   ESC/B CLOSE", WHITE)
     _text(draw, (48, 207), "IN REPLAY   SPACE/A PAUSE   UP/DOWN SPEED   ESC/B BACK", MUTED)
-    _text(draw, (48, 219), "LEFT/RIGHT SEEK 1 MIN   HOME RESTART", MUTED)
+    _text(draw, (48, 219), "LEFT/RIGHT SEEK 1 MIN   HOME RESTART   R/Y RADIO ONLY", MUTED)

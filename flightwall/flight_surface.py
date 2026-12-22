@@ -121,6 +121,19 @@ def nearest_field(scene):
     return code if airfield(code) else None
 
 
+def _atl_markings(image, data):
+    """Bake the chart once per field load. White runway paint is drawn last in GL."""
+    factor = image.width / (2*data["radius"])
+    center = image.width / 2
+    lines = [[(round(center+x*factor), round(center+y*factor)) for x,y in points]
+             for _,points in data["ways"]["taxiway"] if len(points) >= 2]
+    draw = ImageDraw.Draw(image)
+    # All shoulders, then all paving, then lead-ins so junctions stay open.
+    for meters, color in ((37, (119,119,111)), (26, (162,160,150)), (2, (238,186,64))):
+        for line in lines:
+            draw.line(line, fill=color, width=max(1,round(meters*factor)), joint="curve")
+
+
 def field_texture(code):
     """An RGB relief tile, plus the geographic texture transform."""
     data = airfield(code)
@@ -133,7 +146,10 @@ def field_texture(code):
         with Image.open(ASSETS / "field" / (code + ".jpg")) as im:
             if im.size != (4096, 4096) or im.format != "JPEG":
                 return None
-            return im.convert("RGB"), (lon-dx, lat+dy, .5/dx, -.5/dy)
+            image = im.convert("RGB")
+            if code == "ATL":
+                _atl_markings(image, data)
+            return image, (lon-dx, lat+dy, .5/dx, -.5/dy)
     except (OSError, ValueError, Image.DecompressionBombError):
         return None
 

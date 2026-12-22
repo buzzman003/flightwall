@@ -39,7 +39,7 @@ def test_director_positions_and_choreography(variant):
             for t in (1., 5., 8., 12., 15., 20.):
                 now = NOW+timedelta(minutes=i, seconds=t)
                 scene = dict(_scene("gate_out" if delta > 0 else "gate_in"), now=now.isoformat(),
-                             aircraft_type=variant, ground_event_at=(now+timedelta(seconds=delta)).isoformat())
+                             aircraft_type=variant, camera_visit=100*delta+i, ground_event_at=(now+timedelta(seconds=delta)).isoformat())
                 gate = show.plan(scene, t)
                 seen.add(gate.shot)
                 eye, aim, width = show.lens(gate)
@@ -54,11 +54,11 @@ def test_director_positions_and_choreography(variant):
     assert seen >= show.CLOSEUPS - {"Pushback"}
 
 
-def test_one_surprise_per_turn_with_quiet_turns_and_a_clear_fan():
+def test_varied_surprises_with_quiet_and_double_turns_and_a_clear_fan():
     base = _scene("gate_out")
     found = set()
-    quiet = 0
-    for i in range(56):
+    counts, times = set(), set()
+    for i in range(160):
         shots = set()
         for t in (0, 4.3, 8, 10.5, 12, 15, 18.5, 19, 21, 22.9):
             elapsed = i*23+t
@@ -67,14 +67,16 @@ def test_one_surprise_per_turn_with_quiet_turns_and_a_clear_fan():
             gate = show.plan(scene, elapsed, night=True)
             if gate.shot in show.SURPRISES:
                 shots.add(gate.shot)
-                assert t >= 18.5
+                assert t >= 4
+                times.add(t)
+                assert show.plan(scene, elapsed+.01, night=True).shot == gate.shot
             if gate.shot == "Fan detail":
                 assert not any(z < 0 and (name == "ramp_loader" or name.startswith("ramp_bag"))
                                for name, (_, _, z) in show.poses(gate))
-        assert len(shots) <= 1
+        counts.add(len(shots))
         found.update(shots)
-        quiet += not shots
-    assert quiet == 14 and found == show.SURPRISES
+    assert counts == {0, 1, 2} and found == show.SURPRISES
+    assert min(times) < 8 and max(times) > 18.5
 
 
 def test_seasonal_window_and_private_greeting(tmp_path):

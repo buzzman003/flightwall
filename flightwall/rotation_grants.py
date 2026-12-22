@@ -65,7 +65,12 @@ def index_highlights(root, config, flight, now):
     return _operating_grant(root, config, flight, now, replay=True)
 
 
-def _operating_grant(root, config, flight, now, *, replay):
+def routine_text(root, config, flight, now):
+    """Explicit daytime opt-in does not confer tracking, replay or wake access."""
+    return _operating_grant(root, config, flight, now, replay=False, text=True)
+
+
+def _operating_grant(root, config, flight, now, *, replay, text=False):
     from .flight_radio import callsign
     if (not root or config.get("demo") is not False or config.get("guest_mode") is not False
             or config.get("flightaware_enabled") is not True
@@ -78,7 +83,7 @@ def _operating_grant(root, config, flight, now, *, replay):
         start, end = stamp(flight["start"]), stamp(flight["end"])
         if (not start < end <= start + timedelta(hours=48)
                 or not start - timedelta(hours=1) <= now < end + timedelta(hours=1)
-                or (not replay and start.astimezone(ZoneInfo(config["timezone"])).hour >= 9)):
+                or (not replay and not text and start.astimezone(ZoneInfo(config["timezone"])).hour >= 9)):
             return False
         ident = callsign(operating_ident(flight, config.get("airline")))
         origin, destination = flight["origin"], flight["destination"]
@@ -86,6 +91,9 @@ def _operating_grant(root, config, flight, now, *, replay):
                 or not all(re.fullmatch("[A-Z]{3}", code) for code in (origin, destination))):
             return False
         token = leg_id(ident, origin, destination, flight["start"])
+        if text:
+            grant = read_private_exchange(root, "flight-uplinks.json", MAX_BYTES)
+            return permits(grant, token, flight["start"], now) and grant["timezone"] == config["timezone"]
         if replay:
             return highlight_permitted(root, token, flight["start"], now, config["timezone"])
         grant = read_private_exchange(root, EARLY_TRACKING_FILE, MAX_BYTES)

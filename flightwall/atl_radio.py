@@ -39,7 +39,7 @@ def _ground(fix, field):
     return hits.pop() if len(hits) == 1 else None
 
 
-def listening_hint(scene: dict, now: datetime | None = None) -> str | None:
+def listening_hint(scene: dict, now: datetime | None = None, *, include_threshold=False) -> str | None:
     """Use flight_scene_data's matched ADSB.lol trace only. Pass now for cached scenes."""
     try:
         phase = scene["phase"]
@@ -76,6 +76,14 @@ def listening_hint(scene: dict, now: datetime | None = None) -> str | None:
             if strip and strip[0] in _TOWER:
                 return "ATL TWR " + _TOWER[strip[0]]
         elapsed = path[-1].stamp - path[-2].stamp
+        # Receiver preference only. A hold near a threshold is not a clearance.
+        if (include_threshold and phase == "taxi_out" and elapsed <= 20
+                and all(f.knots <= 35 for f in path[-2:])):
+            close = {ref for ref, line in field["ways"]["runway"] if ref in _TOWER
+                     for end in (line[0], line[-1])
+                     if all(math.dist(f.xy, end) < 205 for f in path[-2:])}
+            if len(close) == 1:
+                return "ATL TWR " + _TOWER[close.pop()]
         if (phase != "rollout" and elapsed <= 20
                 and 5 <= math.dist(path[-2].xy, path[-1].xy) <= 20*elapsed + 15):
             channel = _ground(path[-1], field)

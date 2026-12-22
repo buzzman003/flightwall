@@ -61,9 +61,34 @@ _ROUTINE_UPLINK = re.compile(
 )
 
 
+# Only whole, standard handoff instructions, never pieces of dispatch text.
+_HANDOFF = re.compile(
+    r"(?:ATC )?(?:CONTACT|MONITOR) (?:(?:ATLANTA|ATL|KATL) )?"
+    r"(?:(?:TOWER|TWR|GROUND|GND|DEPARTURE|DEP|APPROACH|APP|CENTER|CTR|ZTL) )?"
+    r"((?:11[89]|12[0-9]|13[0-6])\.[0-9]{1,3})")
+
+
+def handoff_khz(text):
+    found = _HANDOFF.fullmatch(text) if isinstance(text, str) and len(text) <= 96 else None
+    if found:
+        khz = round(float(found[1]) * 1000)
+        if khz <= 136975 and khz % 25 == 0:
+            return khz
+
+
+# Recognizable numeric H1 systems-report header only. Match from byte one.
+# Never pass through the free-text section, even when the header is valid.
+_SYSTEMS_HEADER = re.compile(r"(?:#DFB)?[0-9]{3}[A-Z][0-9]{3}[A-Z]{2}[0-9]{18,25}(?=[ \r\n-]|$)")
+
+
+def systems_header(text):
+    if isinstance(text, str) and (match := _SYSTEMS_HEADER.match(text[:40])):
+        return match[0]
+
+
 def routine_uplink(text):
     """Keep the exact approved line, with no additional fields or free text."""
-    if isinstance(text, str) and 1 <= len(text) <= 96 and _ROUTINE_UPLINK.fullmatch(text):
+    if isinstance(text, str) and 1 <= len(text) <= 96 and (_ROUTINE_UPLINK.fullmatch(text) or handoff_khz(text)):
         return text
 
 
@@ -424,5 +449,11 @@ class AirframesClient:
                     and message.get("fromHex", "").upper() != icao.upper()
                     and (line := routine_uplink(row.get("text")))):
                 message["excerpt"] = line
+            elif (routine is True and message.get("label") == "H1"
+                    and message.get("linkDirection") == "downlink"
+                    and message.get("fromHex", "").upper() == icao.upper()
+                    and message.get("toHex", "").upper() != icao.upper()
+                    and (header := systems_header(row.get("text")))):
+                message["systems_header"] = header
             results.append(message)
         return results

@@ -251,15 +251,22 @@ def _radio_inset(draw, scene, x, y, u, text, *, attributed):
     draw.ellipse((cx-thick, cy-thick, cx+thick, cy+thick), fill=AQUA)
     for cy in (46, 128):
         draw.line(box(55, cy, 303, cy), fill="#355565", width=fine)
-    from .airframes import routine_uplink
+    from .airframes import routine_uplink, systems_header
     excerpt = (routine_uplink(link.get("excerpt")) if link.get("direction") == "uplink"
                and not scene.get("history_replay") and "Airframes.io" in link.get("source", "") else None)
-    text(left, y+u(61), "TO AIRCRAFT" if excerpt else "REPLAY" if scene.get("day_reel") else "LAST SEEN", 15, AQUA)
+    header = (systems_header(link.get("excerpt")) if link.get("direction") == "downlink" and label == "H1"
+              and not scene.get("history_replay") and "Airframes.io" in link.get("source", "") else None)
+    kind = ("TO AIRCRAFT" if excerpt else "FROM AIRCRAFT" if header else
+            "NO SAVED TEXT" if scene.get("day_reel") else "NO TEXT AVAILABLE")
+    text(left, y+u(61), kind, 15, AQUA)
     text(right, y+u(61), f"{age} MIN AGO" if age else "JUST NOW", 17, GOLD, "rm")
     topic = "ACARS activity" if protocol == "VDL2" and scene.get("day_reel") else topic_for(protocol, label)
     total = ("LATEST MESSAGE" if link.get("count_incomplete")
              else f"{count} MESSAGE{'S' if count != 1 else ''} IN {WINDOW//60} MIN")
-    if excerpt:
+    if header:
+        text(mid, y+u(87), "Systems report / header", 18, ICE, "mm", True)
+        text(mid, y+u(112), header, 13, ICE, "mm")
+    elif excerpt:
         # Keep the original characters. Wrap the report without splitting off
         # the final weather group or suggesting that an ellipsis is original.
         import textwrap

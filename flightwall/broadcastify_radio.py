@@ -2,12 +2,15 @@
 from collections import deque
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from hashlib import sha256
 from math import isfinite
 import threading
 import time
 from zoneinfo import ZoneInfo
 
 from . import broadcastify_api as api, broadcastify_audio as audio
+from .airframes import handoff_khz
+from .atl_radio import listening_hint
 from .airframes_listen import _generation, live_leg
 from .airframes_output import hdmi_playback_budget, play_hdmi
 from .broadcastify_match import matches, unresolved
@@ -109,12 +112,35 @@ def channels(scene, now):
     return tuple(g for role in roles for g, channel in api.CHANNELS.items() if role == channel[0])
 
 
+def priority_channels(scene, now):
+    """Hints affect scan order only. Never accept audio based on location."""
+    if any(scene.get(k) for k in ("preview", "history_replay", "taxi_replay", "taxi_gap")):
+        return ()
+    khz = set()
+    link = scene.get("datalink")
+    if (isinstance(link, dict) and link.get("direction") == "uplink"
+            and type(link.get("age_minutes")) is int and 0 <= link["age_minutes"] < 15
+            and "Airframes.io" in str(link.get("source"))):
+        khz.add(handoff_khz(link.get("excerpt")))
+    hint = listening_hint(scene, now, include_threshold=True)
+    if hint:
+        khz.add(int(hint.split()[-1].replace(".", "")))
+    return tuple(g for g, (_, frequency) in api.CHANNELS.items() if frequency in khz)
+
+
+def _next_group(groups, priority, attempts, now):
+    # Every group gets a first pass. Then weight by time since last visit.
+    return max(groups, key=lambda g: (g not in attempts,
+                                      (now-attempts.get(g, now-1)) * (3 if g in priority else 1)))
+
+
 @dataclass
 class Clip:
     group: str
     ts: int
     text: str = field(repr=False)
     pcm: bytes = field(repr=False)
+    digest: str = field(default="", repr=False)
 
     def caption(self, now):
         role, khz = api.CHANNELS[self.group]
@@ -147,7 +173,8 @@ def recognize(call, key, ident, allowed, reserve, report=lambda event: None):
                 report("alternate_matched")
     if matches(words, ident) and allowed():
         report("matched")
-        return Clip(call.group, call.ts, "".join(c for c in words if c.isprintable())[:200], pcm)
+        return Clip(call.group, call.ts, "".join(c for c in words if c.isprintable())[:200], pcm,
+                    sha256(raw).hexdigest())
     return None
 
 
@@ -202,6 +229,8 @@ class _ReplayStore:
                 return
             live = read_private_exchange(self.root, GRANT, MAX_BYTES)
             now = datetime.now(timezone.utc)
+            from .radio_review import remember
+            remember(self.root, job, clip, now)
             if not highlight_permitted(self.root, job.token, job.departure, now, live["timezone"]):
                 return
             zone = ZoneInfo(live["timezone"])
@@ -233,6 +262,16 @@ class _ReplayStore:
                 self.items.clear()
                 return (), False
 
+    def retry(self, item):
+        # Requeue for an interrupted or failed highlight.
+        try:
+            with self.lock:
+                if (item.current(datetime.now(timezone.utc), self.generation())
+                        and item not in self.items and len(self.items) < self.items.maxlen):
+                    self.items.append(item)
+        except (OSError, ValueError, TypeError, KeyError, OverflowError):
+            pass
+
     def take(self, item, now):
         """Recheck both private grants just before a one-time playback."""
         with self.lock:
@@ -251,6 +290,8 @@ class _Receiver:
     def __init__(self, root, key, ident, departure, token, groups, recent, catchups, replays):
         self.root, self.key, self.ident = root, key, ident
         self.departure, self.token, self.groups = departure, token, groups
+        self.priority = ()
+        self.targets = {}
         self.generation = self._files()
         self.deadline = time.monotonic() + 4
         self.cancel = threading.Event()
@@ -259,6 +300,13 @@ class _Receiver:
         self.catchups = catchups
         self.replays = replays
         self.worker = threading.Thread(target=self._run, name="flightwall-atl-receiver", daemon=True)
+
+    def tune(self, groups, priority, now):
+        self.priority = priority if groups else ()
+        self.groups = tuple(dict.fromkeys(self.priority + groups))
+        # Keep recent ground/tower targets for delayed uploads after handoff.
+        self.targets = {g:t for g,t in self.targets.items() if now-t < _AGE}
+        self.targets.update(dict.fromkeys(self.priority, now))
 
     def _files(self):
         return tuple(_generation(self.root / name) for name in _FILES)
@@ -276,7 +324,7 @@ class _Receiver:
                 row = stats.setdefault(self.token, {})
                 row[event] = int(row.get(event, 0))+1
                 row["updated"] = int(time.time())
-                recent = sorted(stats, key=lambda k: stats[k]["updated"])[-12:]
+                recent = sorted(stats, key=lambda k: stats[k]["updated"])[-8:]
                 private_json(self.root/name, {k:stats[k] for k in recent})
         except (OSError, ValueError, TypeError, AttributeError, KeyError, OverflowError, RecursionError):
             pass
@@ -317,22 +365,43 @@ class _Receiver:
         earliest = max(int(midnight.timestamp()), int(start.timestamp()) - 3600)
         attempts, polls, seen, waiting = {}, {}, {}, deque(maxlen=100)
         next_poll = 0.
+        focused, retries = set(), set()
         while self.allowed():
             now = int(time.time())
             groups = self.groups
-            if groups and now >= earliest and time.monotonic() >= next_poll:
-                group = min(groups, key=lambda g: attempts.get(g, 0))
-                if not self.reserve(polls=1):
-                    return
-                attempts[group] = now
+            targets = self.targets.copy()
+            priority = self.priority
+            # Keep the last 15 minutes searchable when leaving the ATL area.
+            # A delayed check replaces a poll. Never overlap paid requests.
+            delayed_start = now - _ARCHIVE_DELAY - _CATCHUP_SECONDS
+            overdue = [g for g, t in targets.items() if g not in groups and g in polls
+                       and now - self.catchups.get(g, (0, 0))[1] >= 165
+                       and earliest <= delayed_start <= t]
+            if (groups or overdue) and now >= earliest and time.monotonic() >= next_poll:
+                group = overdue[0] if overdue else _next_group(groups, priority, attempts, now)
                 # Start live. Occasionally use the group's recent archive
                 # instead, to recover late uploads and calls before startup.
                 since = max(earliest, now - 300, polls.get(group, now - 65) - 20)
+                first_focus = group in priority and group not in focused
+                if first_focus:
+                    since = max(earliest, now-300)
                 count, last = self.catchups.get(group, (0, 0))
                 archive_end = now - _ARCHIVE_DELAY
                 archive_start = archive_end - _CATCHUP_SECONDS
-                catchup = (group in polls and archive_start >= earliest and since > archive_end
-                           and count < _CATCHUPS_PER_CHANNEL and now - last >= _CATCHUP_INTERVAL)
+                targeted = group in targets
+                # Overlap successive targeted windows, capped at 15 minutes of age.
+                if targeted and last:
+                    archive_start = max(earliest, now-_AGE+1, min(archive_start, last-_ARCHIVE_DELAY))
+                catchup = (not first_focus and group in polls and archive_start >= earliest
+                           and since > archive_end and
+                           (targeted and now-last >= 165 or
+                            count < _CATCHUPS_PER_CHANNEL and now-last >= _CATCHUP_INTERVAL))
+                if overdue and not catchup:
+                    self.cancel.wait(.4)
+                    continue
+                if not self.reserve(polls=1):
+                    return
+                attempts[group] = now
                 try:
                     if catchup:
                         self.catchups[group] = count + 1, now
@@ -351,25 +420,41 @@ class _Receiver:
                     else:
                         # An archive read says nothing about new live calls.
                         polls[group] = now
-                    next_poll = time.monotonic() + max(5., 36 / len(groups))
+                        if first_focus:
+                            focused.add(group)
+                    if rows:
+                        self.report(f"hits_{api.CHANNELS[group][1]}")
+                    next_poll = time.monotonic() + max(5., 36 / max(1, len(groups)))
                     seen = {k: t for k, t in seen.items() if now - t < _AGE}
+                    retries.intersection_update(seen)
                     for row in rows:
                         uid = (row.group, row.ts)
-                        if uid not in seen:
+                        if uid not in seen or (catchup and uid in retries):
+                            retries.discard(uid)
+                            if len(waiting) == waiting.maxlen:
+                                evicted, _ = waiting.popleft()
+                                seen.pop((evicted.group, evicted.ts), None)
+                                self.report("queue_full")
                             seen[uid] = row.ts
-                            waiting.append(row)
+                            waiting.append((row, catchup))
             if not waiting:
                 self.cancel.wait(.4)
                 continue
-            row = waiting.popleft()
+            row, archived = waiting.popleft()
             signature = (row.group, row.ts)
             if not 0 <= time.time() - row.ts < _AGE or signature in self.recent:
                 continue
             if not self.reserve(clips=1):
                 return
-            self.recent.append(signature)
-            clip = recognize(row, secret, self.ident, self.allowed, self.reserve, self.report)
+            def outcome(event):
+                if not archived and event == "decode_or_expired":
+                    retries.add(signature)
+                self.report(event)
+            clip = recognize(row, secret, self.ident, self.allowed, self.reserve, outcome)
+            if signature not in retries:
+                self.recent.append(signature)
             if clip:
+                self.report(("recovered_" if archived else "live_") + str(api.CHANNELS[row.group][1]))
                 self.ready.append(clip)
                 self.replays.remember(self, clip)
             del clip, row
@@ -424,17 +509,18 @@ class BroadcastifyRadio:
                 return
             token = leg_id(ident, scene["origin"], scene["destination"], departure)
             groups = channels(scene, now)
+            priority = priority_channels(scene, now) if groups else ()
             job = self.receiver
             if job and job.cancel.is_set() and job.token == token:
                 self.close()
                 self.check_at = tick + 300
                 return
             if job and job.token == token and job.allowed():
-                job.groups = groups
+                job.tune(groups, priority, int(now.timestamp()))
                 job.deadline = time.monotonic() + 4
                 while job.ready and now.timestamp() - job.ready[0].ts >= _AGE:
                     job.ready.popleft()
-                if not groups and not job.ready and not self.playing:
+                if not groups and not job.targets and not job.ready and not self.playing:
                     self.close()
                 return
             self.close()
@@ -445,10 +531,18 @@ class BroadcastifyRadio:
                     self.catchup_token, self.catchups = token, {}
                 self.receiver = _Receiver(self.root, key, ident, departure, token, groups,
                                           self.recent, self.catchups, self.replays)
+                self.receiver.tune(groups, priority, int(now.timestamp()))
                 self.receiver.worker.start()
         except (OSError, ValueError, TypeError, KeyError, RecursionError, RuntimeError, OverflowError):
             self.close()
             self.check_at = tick + 30
+
+    def _play_reel(self, item, cancel):
+        try:
+            if play_hdmi(item.clip.pcm, cancel) is False:
+                self.replays.retry(item)
+        except Exception:
+            self.replays.retry(item)
 
     def replay(self, scene, now):
         """One real-time call per visible day-reel visit. Never fetch or synthesize audio."""
@@ -487,7 +581,7 @@ class BroadcastifyRadio:
                 self.visit_used = True
                 self.replaying, self.clip = item, item.clip
                 self.cancel = threading.Event()
-                self.playing = threading.Thread(target=play_hdmi, args=(self.clip.pcm, self.cancel),
+                self.playing = threading.Thread(target=self._play_reel, args=(item, self.cancel),
                                                 name="flightwall-reel-hdmi", daemon=True)
                 self.playing.start()
             if self.playing:

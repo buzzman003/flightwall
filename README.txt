@@ -1,3 +1,29 @@
+FLIGHT WALL 0.4.122 — RADIO ONLY AND SMOOTHER REPLAYS
+
+On the family TV, press S then P for Past Flights. Pick a flight with
+Up or Down. Press R (controller button 3) for Radio Only. Pick a call
+by its UTC time and channel. Enter or A plays or stops it. Press again
+to replay. Esc or B returns to the flights. The normal Enter option
+still starts the animated trip.
+
+The list requires the private Broadcastify review opt-in. It only shows
+verified calls from the two most recent tracked flights with matches.
+Opening the list is free. Play requests one narrow archive interval and
+the original call, subject to the same account and flight limits. Allow
+about eleven minutes for the archive. A removed, ambiguous or changed
+recording will not play. The callsign can be spoken by either side.
+
+An Atlanta taxi or runway match can give a channel more listening time.
+A displayed handoff can help when that channel is available. Other feeds
+still rotate. A digital systems header comes FROM the aircraft. A gate,
+weather or handoff line marked TO AIRCRAFT is a received message.
+This is family entertainment. Never use the illustration for navigation.
+
+3D replay moves between close, continuous fixes. Numbers and the small
+map stay on recorded observations. The plane can pause through gaps.
+Gate camera angles and surprises vary each visit. The quiet PC can use
+performance mode temporarily while the animation is visible.
+
 FLIGHT WALL 0.4.121 — RADIO HIGHLIGHTS
 
 An unclear Atlanta call can get a second transcription using the

@@ -151,6 +151,30 @@ def _taxi_batch(state, config, now, frame, endpoints, key, previous):
     return result, signature
 
 
+def _art_pose(a, b, at):
+    """A visual tween only. The inset, history, timestamps and HUD stay observed."""
+    if (not a.at < at < b.at or a.phase != b.phase or a.adsb != b.adsb or b.broken
+            or a.observed is None or b.observed is None or a.observed >= b.observed
+            or a.phase not in (*_SURFACE, "airborne")):
+        return None
+    surface = a.phase in _SURFACE
+    limit = (MAX_GAP if a.adsb else 30) if surface else (30 if a.adsb else 120)
+    seconds = (b.observed-a.observed)/1000
+    if (max(b.at-a.at, b.at-b.observed, b.observed-a.observed) > limit*1000
+            or distance_miles((a.lon, a.lat), (b.lon, b.lat))*1609.344 >
+            30 + seconds*(110 if surface else 360)):
+        return None
+    f = (at-a.at)/(b.at-a.at)
+    def linear(x, y):
+        return x+f*(y-x) if x is not None and y is not None else x
+    heading = a.heading
+    if a.heading is not None and b.heading is not None:
+        heading = (a.heading+f*((b.heading-a.heading+180)%360-180))%360
+    return dict(longitude=(a.lon+f*((b.lon-a.lon+180)%360-180)+180)%360-180,
+                latitude=linear(a.lat,b.lat), heading_degrees=heading,
+                altitude_feet=linear(a.altitude,b.altitude), groundspeed_knots=linear(a.speed,b.speed))
+
+
 class Recording:
     def __init__(self, key, number, origin, destination, samples):
         self.key = key
@@ -201,6 +225,10 @@ class Recording:
                            ("gate_destination", p.gate_destination), ("arrival_stage", p.stage)):
             if value and not (key == "arrival_stage" and gap):
                 scene[key] = value
+        if not gap and i+1 < len(self._samples):
+            pose = _art_pose(p, self._samples[i+1], at)
+            if pose:
+                scene["_render_pose"] = pose
         if p.adsb:
             scene["position_source"] = "ADSB.lol"
         if phase == "rollout":

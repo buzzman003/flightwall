@@ -1,3 +1,21 @@
+0.4.122 PRIVATE RADIO REVIEW AND 3D REPLAY
+
+Validate S, P, R and the controller equivalent with an empty list,
+repeat play, stop, back, a switch of leg, a focus change and guest mode.
+Check a one-minute archive interval, exact channel and second, digest,
+changed audio, delayed availability, empty responses and a revoked grant.
+Keep all requests inside existing caps. Verify a failed highlight remains
+eligible on a later visit. Check both header directions and reject
+unverified traffic, stale handoffs, breaks, and missing fixes.
+
+Desktop checks use synthetic OpenGL and simulated HDMI. A silent private
+archive check verified one known call after widening the lookup. A brief
+hardware governor test restored all eight policies. Neither demonstrates
+new-build playback on the living-room TV, complete receiver coverage,
+speaker identity, the TV's volume or sustained mini PC frame times.
+Before publishing, require the signed workflow's Linux checks. Verify a
+real authorized leg, day reel and manual replay on the installed build.
+
 0.4.121 RADIO HIGHLIGHTS
 
 Check both transcription paths using synthetic audio. Confirm one

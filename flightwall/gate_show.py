@@ -118,7 +118,6 @@ def plan(scene, elapsed, cue=None, *, night=False):
     # Vary the insert across both continuous cycles and returns to the card.
     anchor = (datetime.fromisoformat(scene["ground_event_at"]).timestamp()
               if scene.get("history_replay") else datetime.fromisoformat(scene["now"]).timestamp()-elapsed)
-    cycle = int(elapsed//23) + round(anchor)//60
     if t < 4:
         shot, start = "At the stand", 0
     elif t < 7.5:
@@ -138,27 +137,33 @@ def plan(scene, elapsed, cue=None, *, night=False):
                 "Boarding" if not arriving and 480 < sec <= 2400 else "Cabin")
     elif t < 18.5:
         start = 14.5
-        shot = ("Jet bridge", "Service lane", "Fan detail")[cycle % 3]
+        shot = "Jet bridge"
     else:
         start = 18.5
         shot = "At the stand"
-    # One 4.5-second insert at most. Salt the order per leg, without ever
-    # rolling dice per frame. Leave every fourth circuit uninterrupted.
-    if t >= 18.5 and cycle % 4:
-        options = SURPRISES if _season(scene) else SURPRISES - {"Light crew"}
-        order = sorted(options)
-        if night:
-            order.append("Light dancer")
-            if "Light crew" in options:
-                order.insert(2, "Light crew")
-        seed = crc32(str((scene.get("number"), scene.get("origin"), phase)).encode())
-        shot = order[(seed + cycle - cycle//4) % len(order)]
-    if scene.get("day_reel") and t >= 18.5:
-        # A short reel may have just one visit per gate. Vary the inserts
-        # over the six gates even for a same-number out-and-back.
-        cast = ("Balance beam", "Pilot cuddle", "Mat practice",
-                "Stitch by stitch", "Story time", "Lunch break")
-        shot = cast[scene["cameo"] % len(cast)]
+    # Stable per visit, independent of refresh rate and the replay speed.
+    # Visits can have a quiet turn or one or two surprises with room
+    # between them. Keep the greeting and the initial establishing shot.
+    seed = crc32(str((scene.get("number"), scene.get("origin"), phase,
+                      scene.get("camera_visit", round(anchor)//60), int(elapsed//23))).encode())
+    if start == 4 and shot in ("Bags on", "Bags off"):
+        shot = (shot, "Tail sweep", "Wingtip pass", "Service lane")[seed % 4]
+    if start == 14.5:
+        shot = ("Wingtip pass", "Jet bridge", "Tail sweep", "Fan detail", "Service lane")[(seed >> 5) % 5]
+    if start == 0 and not banner(scene, shot) and seed % 3:
+        shot = ("Wingtip pass", "Tail sweep")[seed % 2]
+    slots = ((4., 7.5), (7.5, 11.4), (11.4, 14.5), (14.5, 18.5), (18.5, 23.))
+    first = (seed >> 10) % len(slots)
+    second = (first + 2 + (seed >> 15) % 2) % len(slots)
+    cast = sorted(SURPRISES if _season(scene) else SURPRISES - {"Light crew"})
+    if night:
+        cast.append("Light dancer")
+    count = (0, 1, 1, 1, 2, 2)[(seed >> 18) % 6]
+    for i, slot in enumerate((first, second)[:count]):
+        begin, end = slots[slot]
+        if begin <= t < end:
+            shot = cast[((seed >> 21) + 5*i) % len(cast)]
+            start = begin
     return Gate(variant, arriving, sec, elapsed, shot, t-start, bridge, 0.)
 
 
@@ -166,7 +171,7 @@ GUESTS = {"Pilot cuddle", "Seat inspector", "Pickle parade", "Space cadet", "Lun
 CABIN = {"Welcome aboard", "Welcome home", "Cabin", "Boarding", "Deplaning"} | GUESTS
 CAMEOS = {"Stowaway", "Bob on the wing", "Sky circus", "Light dancer"}
 SURPRISES = CAMEOS | GUESTS | PERFORMERS
-CLOSEUPS = CABIN | SURPRISES | {"Fan detail", "Jet bridge", "Bags on", "Bags off", "Galley service",
+CLOSEUPS = CABIN | SURPRISES | {"Tail sweep", "Wingtip pass", "Fan detail", "Jet bridge", "Bags on", "Bags off", "Galley service",
                            "Service lane", "Tow team", "Pushback"}
 
 
@@ -180,6 +185,11 @@ def lens(gate):
         return gate_performers.camera(name, t, f)
     if name in GUESTS:
         return gate_cabin.guest_camera(name, gate.variant, gate.arriving, gate.seconds, t)
+    if name == "Tail sweep":
+        a = .83 - .17*t
+        return (46*sin(a), 16.-1.6*t, 46*cos(a)), (0., .7, 3.), .68
+    if name == "Wingtip pass":
+        return (39.-1.2*t, 4.5+1.7*t, -17.+6.4*t), (0., -.5, -2.+f), .76
     if name == "Fan detail":
         return (5.75-.35*t, -1.23-.14*t, -11.65+.39*t), (4.67, -1.87, -6.32), .63
     if name in CABIN:

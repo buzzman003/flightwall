@@ -2080,6 +2080,12 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
                              and not (sleeping or lost_focus or guest_hide_latch or settings_open or help_open
                                       or error or past.active or share.active or getattr(screen, "scene_unavailable", False))
                              and screen.gl and window_focused())
+            if (settings_open and settings_group == PAST_GROUP and past.flights and running
+                    and not (error or sleeping or lost_focus or guest_hide_latch or help_open or share.active)
+                    and private_display_ready and backend_available and max_frames is None and window_focused()):
+                past.review.check(past.flights[past.selected], wall_now)
+            else:
+                past.review.close()
             if not radio_allowed:
                 radio.broadcast.close()
             active_call = call and share_allowed and share.active
@@ -2155,7 +2161,6 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
                     clock.tick(30 if revealing or kind == "live" else rate)
                 continue
             if shared_since is not None:
-                live_power.update(False)
                 elapsed = now - shared_since
                 cursor.started_at += elapsed
                 if cursor.stopped_at is not None:
@@ -2168,6 +2173,7 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
                 ticker_started_at += elapsed
                 shared_since = None
             if sleeping:
+                live_power.update(False)
                 if settings_open or help_open:
                     black = False
                     frame = Image.new("RGB", BASE_SIZE)
@@ -2218,8 +2224,11 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
                         radio.update(recorded, recorded["history_key"], wall_now, now, past.seek_serial)
                     else:
                         radio.stop()
+                    recorded["camera_visit"] = past.seek_serial
                     frame = render_frame(state, config, replay_scene=recorded)
                     frame, _ = add_overlays(frame, state, now, wall_now, permitted=True)
+                    live_power.update(bool(screen.gl and not past.paused and not recorded.get("motion_disabled")
+                                           and "flight_scene" in frame.info and not getattr(screen, "scene_unavailable", False)))
                     screen.draw(frame, config)
                     if frame_complete():
                         break
@@ -2378,6 +2387,8 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
                 frame = render_frame(state, config, replay_scene=recorded)
             else:
                 frame = notes.render(state, wall_now, zone) if entry["view"] == FAMILY_NOTE else render_frame(state, config)
+            if "flight_scene" in frame.info:
+                frame.info["flight_scene"][0]["camera_visit"] = int(logo_started*1000)
             if showing_movie and movies.picture is not None:
                 # Same aspect-preserving full-resolution presentation in GL and software.
                 frame.info["camera_highlight_video"] = ((14, 54, 484, 170), movies.picture)
@@ -2417,6 +2428,9 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
                 radio.update(scene, flight_key(state), wall_now, now, live_departure=departure)
             else:
                 radio.stop()
+            live_power.update(bool("flight_scene" in frame.info and screen.gl and focused and animations_allowed
+                                   and not (card_transition.active or sleeping or settings_open or help_open
+                                            or getattr(screen, "scene_unavailable", False))))
             if card_transition.active:
                 # Do not wipe one cursor into another or leave half a page behind.
                 _deck_progress(ImageDraw.Draw(frame), state, frame)
@@ -2490,6 +2504,7 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
         notes.stop()
         if active_call:
             share.dismiss()
+        past.review.close()
         live_power.close()
         if getattr(screen, "_share_texture", None) is not None:
             screen._forget_motion()

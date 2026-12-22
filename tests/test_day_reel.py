@@ -32,7 +32,8 @@ def test_rotating_day_reel(tmp_path):
         assert scene["history_replay"] and scene["phase"] == phase
         assert reel.scene(i, 20., CFG)["chapter"] == scene["chapter"]
         if i == 0:
-            assert gate_show.plan(scene,20.).shot == "Balance beam"
+            # Different visits can open with different gate angles.
+            assert len({gate_show.plan(scene | {"camera_visit": k}, 1.).shot for k in range(20)}) >= 2
         if i == 2:
             assert scene["datalink"]["count"] == 1
             assert "datalink" not in reel.scene(i,2.,dict(CFG,datalink_enabled=False))

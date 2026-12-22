@@ -5,6 +5,7 @@ privacy decisions and software fallback. No network calls, tracking, databases
 or personal files here. Dispose of this object with its owning GL context.
 """
 from array import array
+from concurrent.futures import ThreadPoolExecutor
 from ctypes import c_void_p
 from datetime import datetime, timezone
 import math
@@ -185,7 +186,9 @@ def _camera(scene, size, elapsed):
         dt = t-(6.3 if flypast and t >= 4.35 else 2.175 if flypast else 4.125)
     elif focus:
         dt = t-5.8
-    drift = (s*speed*dt, -c*speed*dt)
+    # Replays already follow their sampled track. Reapplying the live
+    # camera's synthetic travel would drag the world back at every cut.
+    drift = (0., 0.) if scene.get("history_replay") else (s*speed*dt, -c*speed*dt)
     orbit = math.radians(-54.-t*18.)
     # On the ramp, frame the concourse behind the jet instead of looking
     # down into the pavement. Keep the camera clear of the ground.
@@ -380,6 +383,9 @@ class FlightSceneRenderer:
         self.ready = False
         self.tile = self.last_overlay = None
         self.local_field = self.terminals = None
+        self._overlay_worker = self._pending = None
+        self._overlay_clock = -1.
+        self._overlay_critical = self._overlay_size = None
         self.variant = None
         self.bounds = (0., 0., 0., 0.)
         self.parts, self.locations = {}, {}
@@ -433,6 +439,52 @@ class FlightSceneRenderer:
             else:
                 getattr(gl, "glUniform%df" % len(values))(loc, *values)
 
+    @staticmethod
+    def _raster(scene, size, inside, night, shot):
+        image = hud(scene, size, inside, night, shot=shot)
+        return image.size, image.tobytes()
+
+    def _labels(self, gl, scene, key, critical, elapsed, size, inside, night, shot):
+        # One worker, at most one job. GL always stays on the display thread.
+        # Superseded results cannot repaint a radio change, seek, or new shot.
+        hard = critical != self._overlay_critical or elapsed < self._overlay_clock
+        replay = scene.get("history_replay")
+        if self._pending:
+            future, pending_key = self._pending
+            if not hard and not future.done():
+                return
+            self._pending = None
+            if not hard:
+                self._upload_labels(gl, future.result(), pending_key)
+            elif not future.cancel():
+                # Finish using any shared font before a synchronous repaint.
+                future.result()
+        if key == self.last_overlay and not hard:
+            return
+        if replay and not hard:
+            if elapsed-self._overlay_clock >= .25:
+                self._overlay_clock = elapsed
+                if self._overlay_worker is None:
+                    self._overlay_worker = ThreadPoolExecutor(1, thread_name_prefix="flightwall-labels")
+                self._pending = (self._overlay_worker.submit(
+                    self._raster, scene.copy(), size, inside, night, shot), key)
+            return
+        self._upload_labels(gl, self._raster(scene, size, inside, night, shot), key)
+        self._overlay_clock, self._overlay_critical = elapsed, critical
+
+    def _upload_labels(self, gl, raster, key):
+        size, data = raster
+        if self._overlay_size == size:
+            gl.glTexSubImage2D(gl.GL_TEXTURE_2D, 0, 0, 0, *size, gl.GL_RGBA, gl.GL_UNSIGNED_BYTE, data)
+        else:
+            for axis in (gl.GL_TEXTURE_WRAP_S, gl.GL_TEXTURE_WRAP_T):
+                gl.glTexParameteri(gl.GL_TEXTURE_2D, axis, gl.GL_CLAMP_TO_EDGE)
+            for axis in (gl.GL_TEXTURE_MAG_FILTER, gl.GL_TEXTURE_MIN_FILTER):
+                gl.glTexParameteri(gl.GL_TEXTURE_2D, axis, gl.GL_LINEAR)
+            gl.glTexImage2D(gl.GL_TEXTURE_2D, 0, gl.GL_RGBA, *size, 0, gl.GL_RGBA, gl.GL_UNSIGNED_BYTE, data)
+        self._overlay_size = size
+        self.last_overlay = key
+
     def _paint(self, gl, scene, size, elapsed, brightness):
         gl.glActiveTexture(gl.GL_TEXTURE0)
         gl.glPixelStorei(gl.GL_UNPACK_ALIGNMENT, 1)
@@ -441,6 +493,9 @@ class FlightSceneRenderer:
         gl.glDisable(gl.GL_DEPTH_TEST)
         if not self.ready:
             self._setup(gl)
+        actual = scene
+        if scene.get("history_replay") and scene.get("_render_pose") and not scene.get("history_gap"):
+            scene = scene | scene["_render_pose"]
         lat, lon = scene["latitude"], scene["longitude"]
         region = -128 < lon < -62 and 16 < lat < 56
         if self.tile != region:
@@ -494,6 +549,8 @@ class FlightSceneRenderer:
         dim = max(.05, min(brightness, 1.))
         scale = (1./(111195*max(.1, math.cos(math.radians(lat)))), -1./111195)
         strips = [] if overview else _runway_vectors(scene, scale)
+        mapped = (site == "ATL" and self.local_field == site and strips and not parked
+                  and not scene.get("taxi_gap") and not scene.get("history_gap"))
         gl.glUseProgram(self.sky)
         camera.update(sun=sun, brightness=(dim*fade,))
         for name in ("eye", "lookV", "rightV", "upV", "fov", "sun", "brightness"):
@@ -505,6 +562,7 @@ class FlightSceneRenderer:
                                tile=(-130,58,1/70,-1/44) if region else (-180,90,1/360,-1/180),
                                altitude=(camera["altitude"],), second=(elapsed % 3600,),
                                rollout=(float(scene["phase"] == "rollout"),),
+                               mappedSurface=(float(bool(mapped)),),
                                parked=(float(parked),), paving=(0. if gate else _pavement(scene, elapsed),),
                                bridgeAngle=(bridge,), tug=tug,
                                airfield=(float(bool(strips)),), **sky_uniforms(scene),
@@ -605,6 +663,7 @@ class FlightSceneRenderer:
         gl.glUseProgram(0)
         gl.glEnable(gl.GL_TEXTURE_2D)
         gl.glBindTexture(gl.GL_TEXTURE_2D, self.overlay)
+        scene = actual
         # Do not re-rasterize the label layer at animation frame rate.
         points = scene.get("taxi_points") or ()
         coverage = scene.get("taxi_coverage") or {}
@@ -626,9 +685,15 @@ class FlightSceneRenderer:
                scene.get("gate_origin"), scene.get("gate_destination"), scene.get("aircraft_type"),
                tuple(sorted((scene.get("datalink") or {}).items())), camera["shot"],
                gate_show.banner(scene, camera["shot"]), scene.get("brief_label"))
-        if self.last_overlay != key:
-            _upload(gl, self.overlay, hud(scene, size, inside, sun[1] < .04, shot=camera["shot"]))
-            self.last_overlay = key
+        # A 128x replay can cross many observations per second. Bound CPU
+        # rasterization and reuse the same GL storage between updates. Keep
+        # cuts, privacy changes, discontinuities and radio changes immediate.
+        critical = (size, scene.get("history_key"), scene.get("history_paused"),
+                    scene.get("camera_visit"), scene.get("arrival_stage"), scene.get("preview"),
+                    scene.get("history_gap"), scene.get("taxi_gap"), scene.get("chapter"),
+                    scene.get("phase"), camera["shot"], inside, speed, radio.get("id"),
+                    radio.get("playing"), key[-4:], scene.get("top_reserved_fraction"))
+        self._labels(gl, scene, key, critical, elapsed, size, inside, sun[1] < .04, camera["shot"])
         gl.glEnable(gl.GL_BLEND)
         gl.glBlendFunc(gl.GL_SRC_ALPHA, gl.GL_ONE_MINUS_SRC_ALPHA)
         gl.glColor4f(dim*fade, dim*fade, dim*fade, 1.)

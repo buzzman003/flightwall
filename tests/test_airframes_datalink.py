@@ -285,3 +285,35 @@ def test_never_project_unmatched_or_unapproved_uplink(tmp_path, tracker, changes
     tracker.poll(*args, NOW, lambda: None, Mock(), Mock())
     tracker._airframes_worker.join(2)
     assert "uplink" not in tracker.snapshot(*args, NOW)
+
+
+@pytest.mark.parametrize("direction", ["downlink", "uplink"])
+def test_exact_day_grant_handoff_or_systems_header(tmp_path, tracker, monkeypatch, direction):
+    state = granted_state(tmp_path)
+    cfg, flight, private = args = _target(state)
+    (tmp_path/grants.EARLY_TRACKING_FILE).unlink()
+    cfg["timezone"] = "UTC"
+    token = grants.leg_id("DAL123", flight["origin"], flight["destination"], flight["start"])
+    grant = dict(schema=2, timezone=cfg["timezone"], legs={token:int(link.stamp(flight["start"]).timestamp())})
+    path = tmp_path/"flight-uplinks.json"
+    private_json(path,grant)
+    assert not grants.early_tracking(tmp_path,cfg,flight,NOW)
+    assert grants.routine_text(tmp_path,cfg,flight,NOW)
+    tracker._airframes = AirframesClient(tmp_path)
+    monkeypatch.setattr(tracker._airframes, "_key", lambda: "synthetic")
+    if direction == "downlink":
+        safe = "#DFB123A456AB1234567890123456789"
+        sample = message(label="H1", text=safe+" PRIVATE")
+    else:
+        safe = "CONTACT ATLANTA TOWER 119.300"
+        sample = message(label="A9", text=safe, linkDirection="uplink", fromHex="123456", toHex="A05ED9")
+    monkeypatch.setattr(tracker._airframes, "_rows", lambda *a: [sample])
+    tracker.poll(*args, NOW, lambda: None, Mock(), Mock())
+    tracker._airframes_worker.join(2)
+    row = state["operating_datalink"] = tracker.snapshot(*args,NOW)
+    assert "PRIVATE" not in str(row)
+    shown = flight_scene(state, NOW)["datalink"]
+    assert shown["direction"] == direction and shown["excerpt"] == safe
+    path.unlink()
+    assert safe not in str(tracker.snapshot(*args, NOW))
+    assert not list(tmp_path.iterdir())

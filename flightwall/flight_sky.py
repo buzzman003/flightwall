@@ -68,7 +68,7 @@ uniform vec4 bounds;
 uniform vec2 along;
 uniform float parked, paving, bridgeAngle;
 uniform vec2 tug;
-uniform float altitude, second, brightness, rain, snow, storm, fog, airfield, rollout;
+uniform float altitude, second, brightness, rain, snow, storm, fog, airfield, rollout, mappedSurface;
 uniform vec4 deck0, deck1, deck2;
 uniform vec2 drift;
 uniform vec4 strip0, strip1, strip2, strip3, strip4, strip5, strip6, strip7;
@@ -131,7 +131,12 @@ vec3 runway(vec3 base, vec2 p, vec4 ends, float width, float night) {
     vec3 asphalt=vec3(.115,.13,.15)*mix(1.,.28,night);
     float paint=1.-smoothstep(.1,1.+wt, min(abs(k.x-20.), k.x+step(.56,fract(k.y/60.))*4.));
     float threshold=step(tip,48.)*step(8.,tip)*step(.37,fract(k.x*.29));
-    asphalt+=mix(.66,.18,night)*max(paint,threshold);
+    // Paired touchdown-zone blocks and a longer aiming mark leave a
+    // distinct, stable white pattern after the yellow taxi lead-ins.
+    float blocks=step(5.6,k.x)*step(k.x,11.2)*step(300.,tip)*step(tip,343.);
+    float bars=step(8.,k.x)*step(k.x,10.)*step(144.,tip)*step(tip,912.)
+               *step(mod(tip+6.,150.),23.);
+    asphalt+=mix(.66,.18,night)*max(max(paint,threshold),max(blocks,bars));
     base=mix(base,asphalt,edge*smoothstep(-wt,wt,tip));
     float lights=length(vec2(k.x-25.,mod(k.y+23.,46.)-23.));
     base+=vec3(1.,.81,.59)*night*exp(-.27*lights)*1.7;
@@ -225,7 +230,7 @@ vec3 ground(vec3 ray, float dist, float day, float gold, float shine) {
         detail+=wet*shine*day*vec3(.29,.23,.10);
         base=mix(base,detail,local);
     }
-    if(rollout>.5){
+    if(rollout>.5 && mappedSurface<.5){
         // Neutral foreground under the grounded model, with only the
         // mapped runways painted over it. No guessed taxi centreline.
         vec3 asphalt=vec3(.24,.25,.27)*(.79+.25*fine+.15*tree)*groundLit;
@@ -244,7 +249,7 @@ vec3 ground(vec3 ray, float dist, float day, float gold, float shine) {
     }
     if(altitude<6.){
         vec2 q=vec2(dot(p,vec2(-along.y,along.x)),dot(p,along));
-        if(rollout<.5){
+        if(rollout<.5 && mappedSurface<.5){
             float d=length(q);
             if (d<260.) base=mix(apron(q,groundLit,dist,night),base,smoothstep(55.,260.,d));
         }

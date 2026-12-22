@@ -1,3 +1,31 @@
+## 0.4.122 On-demand radio and illustrated motion
+
+The TV-only Radio Only page requires broadcastify-review.json and
+broadcastify-listen.json in the private directory, both schema 2
+rotation grants with the same time zone, opaque leg and start. Review
+is a separate local opt-in. It never starts live listening. It allows
+later on-demand play within the 30-day track retention period, only
+for a matching retained operating track. Neither a schedule change nor
+an automatic highlight can issue a review request. Keep the two most
+recent matched tracks, at most 24 calls each, in radio-bookmarks.json.
+Each entry binds the track and planned leg to an approved channel,
+second and SHA-256 of the matched bytes. Filter expired entries on read
+and drop them on subsequent writes. No media, URL or transcript goes
+in this file. Every press must revalidate permissions and use the same
+poll and clip budgets. Results must match the original source and hash.
+No Airframes audio is archived or replayed by this feature.
+
+flight-uplinks.json is an independent schema 2 grant for whole routine
+incoming lines and the coded header of a matched H1 aircraft report.
+These appear transiently only on the private live display. No arbitrary
+dispatch text, history payload, new provider, waking or tracking rights.
+A parsed handoff or a recent ground track may change scan priority on
+the approved ATL channels. Leave the callsign matcher in charge. Count
+each archive scan against the existing limit. Late or interrupted clips
+can be retried without relaxing grants. Keep observed tracks separate
+from visual motion. The Batocera heartbeat guard may raise powersave
+temporarily for a visible 3D scene and restores what it changed.
+
 ## 0.4.121 Radio recognition and replay timing
 
 An unresolved Atlanta call can get one additional transcription of
