@@ -39,6 +39,7 @@ from .note_player import NotePlayer, VIEW as FAMILY_NOTE
 from .echo_timers import EchoTimers
 from .echo_alerts import EchoAlerts
 from .echo_shopping import EchoShopping
+from . import camera_rotation
 from .camera_highlights import CameraHighlights, THUMB_BOX, VIDEO_BOX, VIEW as CAMERA_HIGHLIGHTS
 from .taxi_display import TaxiReplay, taxi_enabled
 from .tv_options import GROUPS, PAST_GROUP, draw_options, next_value
@@ -1652,6 +1653,9 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
     dismiss_held = False
     dismiss_ready = None
     highlights = CameraHighlights(getattr(connection, "data_dir", None))
+    manual_camera = False
+    camera_resume = camera_rotation.current(
+        getattr(connection, "data_dir", None), initial_now.astimezone(ZoneInfo(config.get("timezone", "UTC"))).date())
     echo_timers = EchoTimers(getattr(connection, "data_dir", None))
     echo_alerts = EchoAlerts(getattr(connection, "data_dir", None))
     displayed_alert = None
@@ -1748,7 +1752,7 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
                     "LEFT/RIGHT BACK/NEXT / TAB NEXT", "SPACE PAUSE / P HOLD 45 SEC",
                     "S SETTINGS / L LED EFFECT ON-OFF", "G HIDE MESSAGES & PRIVATE CARDS",
                     "R REFRESH CALENDAR / ESC EXIT", "GAMEPAD: D-PAD/STICK BACK/NEXT",
-                    "A NEXT / B SETTINGS / SELECT EXIT", "CAMERA / V ONE / A FROM HERE / B LIST",
+                    "A NEXT / B SETTINGS / SELECT EXIT", "C CAMERA / V ONE / A FROM HERE / B LIST",
                     "F FIND BUZZ / T TAXI REPLAY / W WAKE",
                 )):
                     _text(draw, (52, 64 + 19 * i), line, CYAN if i == 8 else WHITE if i < 6 else MUTED)
@@ -1801,6 +1805,7 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
         while running:
             camera_actions = []
             find_buzz = False
+            find_camera = status.pop("watch_camera", False) is True
             taxi_requested = False
             wake_requested = False
             reply = None
@@ -1921,6 +1926,8 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
                         wake_requested = True
                     elif event.key == pygame.K_f and not (settings_open or help_open or getattr(event, "repeat", False)):
                         find_buzz = True
+                    elif event.key == pygame.K_c and not (settings_open or help_open or getattr(event, "repeat", False)):
+                        find_camera = True
                     elif event.key == pygame.K_t and cursor.key == "flight_scene" and not (settings_open or help_open):
                         taxi_requested = True
                     elif event.key == pygame.K_SPACE:
@@ -1990,6 +1997,10 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
                     if not updated.get("idle_only"):
                         config = dict(updated["config"])
                         find_buzz |= updated.pop("watch_buzz", False) is True
+                        find_camera |= updated.pop("watch_camera", False) is True
+                        camera_resume = camera_rotation.current(
+                            getattr(connection, "data_dir", None),
+                            poll_now.astimezone(ZoneInfo(config.get("timezone", "UTC"))).date())
                     status, error = updated, None
                     backend_available = True
                     if guest_hide_latch:
@@ -2281,16 +2292,27 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
             playlist_start_id = None
             if camera_actions and camera_actions[0] == pygame.K_a and highlights.rows:
                 playlist_start_id = highlights.rows[highlights.selected][2]
+            # A deliberate visit lasts only while this card stays selected. A
+            # regular turn already playing at the afternoon boundary still closes.
+            find_camera = bool(find_camera and note_allowed and not notes.job and not info)
+            manual_camera = find_camera or (manual_camera and camera_card_active and cursor.key == CAMERA_HIGHLIGHTS)
+            family_hours = family_focus_active(current_status, config, wall_now)
+            skip_camera = family_hours and not (camera_resume and wall_now.astimezone(zone).date().isoformat() < camera_resume)
             camera_allowed = (private_display_ready and not sleeping and not error
-                              and not family_focus_active(current_status, config, wall_now))
+                              and (not skip_camera or manual_camera))
             if highlights.update(now, wall_now, zone, permitted=camera_allowed,
                                  activity_enabled=(config.get("camera_activity_enabled") is True and
                                                    config.get("camera_group_count_enabled") is True)):
                 entries = [*entries, {"key": CAMERA_HIGHLIGHTS, "view": CAMERA_HIGHLIGHTS,
-                                      "duration_seconds": config.get("rotation_seconds", 15)}]
+                                      "manual_only": skip_camera,
+                                      "duration_seconds": 45 if manual_camera else config.get("rotation_seconds", 15)}]
+            else:
+                manual_camera = False
             original_entries = entries
-            if photos_permitted and not highlights.active:
+            if photos_permitted and not highlights.active and not manual_camera:
                 entries = _featured_photos(entries, current_status.get("photo_focus"), wall_now)
+            if find_camera and manual_camera:
+                cursor.select(entries, len(entries) - 1, now)
             camera_controls = (camera_allowed and cursor.key == CAMERA_HIGHLIGHTS
                                and not (settings_open or help_open))
             if camera_controls and highlights.sample is not None:

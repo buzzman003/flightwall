@@ -1,3 +1,15 @@
+FLIGHT WALL 0.4.123 — CAMERA HIGHLIGHTS ON DEMAND
+
+Press C on the TV or open Camera Highlights in Companion and tap
+Show on TV now. This brings up the list once, including during family
+hours. Press V for a clip, A from the selection, or Right to move on.
+Guest mode, sleep, unavailable feeds and an offline backend still apply.
+
+While the kids are away, choose the date they return under Camera
+Highlights and tap Include until then. Only the camera card rejoins
+the afternoon rotation. The regular rule resumes on that date in the
+TV's time zone. Restore now ends the exception early.
+
 FLIGHT WALL 0.4.122 — RADIO ONLY AND SMOOTHER REPLAYS
 
 On the family TV, press S then P for Past Flights. Pick a flight with

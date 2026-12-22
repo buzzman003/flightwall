@@ -264,22 +264,22 @@ dialog::backdrop{background:#030810bb}#sub{overflow-wrap:anywhere}#code{font:20p
 #rotation .grid{margin-top:0}
 #rotation .hint{margin-bottom:0}
 #sendPhotos a,#sharePrivacy a{color:var(--cyan);font-weight:650;text-underline-offset:3px}
-#share-tv,#family-notes,#shopping-list,#familyMedia{margin:0 0 14px;border-radius:20px;border:1px solid #2d596f;
+#share-tv,#family-notes,#shopping-list,#cameraPanel,#familyMedia{margin:0 0 14px;border-radius:20px;border:1px solid #2d596f;
   background:linear-gradient(125deg,#113048,#102034 70%);scroll-margin-top:58px}
-#share-tv summary,#family-notes summary,#familyMedia>summary,#shopping-list summary{display:flex;align-items:center;gap:12px;color:var(--ink);font-size:19px;font-weight:700;
+#share-tv summary,#family-notes summary,#cameraPanel>summary,#familyMedia>summary,#shopping-list summary{display:flex;align-items:center;gap:12px;color:var(--ink);font-size:19px;font-weight:700;
   letter-spacing:-.025em;margin:0;padding:14px 18px;border-radius:19px;line-height:1.25}
-#share-tv summary::-webkit-details-marker,#family-notes summary::-webkit-details-marker,#familyMedia>summary::-webkit-details-marker,#shopping-list summary::-webkit-details-marker{display:none}
-#share-tv summary svg,#family-notes summary svg,#familyMedia>summary svg{color:var(--cyan);flex:none;width:32px;height:32px}
-#share-tv summary small,#family-notes summary small,#familyMedia>summary small,#shopping-list summary small{display:block;margin-top:3px;font-size:13px;letter-spacing:normal;font-weight:500;color:#bee1ef}
-#share-tv summary:after,#family-notes summary:after,#familyMedia>summary:after,#shopping-list summary:after{content:'';width:9px;height:9px;border-right:2px solid var(--cyan);border-bottom:2px solid var(--cyan);
+#share-tv summary::-webkit-details-marker,#family-notes summary::-webkit-details-marker,#cameraPanel>summary::-webkit-details-marker,#familyMedia>summary::-webkit-details-marker,#shopping-list summary::-webkit-details-marker{display:none}
+#share-tv summary svg,#family-notes summary svg,#cameraPanel>summary svg,#familyMedia>summary svg{color:var(--cyan);flex:none;width:32px;height:32px}
+#share-tv summary small,#family-notes summary small,#cameraPanel>summary small,#familyMedia>summary small,#shopping-list summary small{display:block;margin-top:3px;font-size:13px;letter-spacing:normal;font-weight:500;color:#bee1ef}
+#share-tv summary:after,#family-notes summary:after,#cameraPanel>summary:after,#familyMedia>summary:after,#shopping-list summary:after{content:'';width:9px;height:9px;border-right:2px solid var(--cyan);border-bottom:2px solid var(--cyan);
   transform:rotate(45deg);margin:-4px 5px 0 auto;flex:none}
-#share-tv[open] summary:after,#family-notes[open] summary:after,#familyMedia[open]>summary:after,#shopping-list[open] summary:after{transform:rotate(225deg);margin-top:6px}
+#share-tv[open] summary:after,#family-notes[open] summary:after,#cameraPanel[open]>summary:after,#familyMedia[open]>summary:after,#shopping-list[open] summary:after{transform:rotate(225deg);margin-top:6px}
 #share-tv summary:focus-visible,#share-tv select:focus-visible,#family-notes summary:focus-visible,#noteExpiry:focus-visible{outline:2px solid var(--cyan)}
-#albumBody,#shareBody,#notesBody,#shopBody{padding:0 18px 16px}
+#cameraBody,#albumBody,#shareBody,#notesBody,#shopBody{padding:0 18px 16px}
 #familyMedia{background:linear-gradient(125deg,#12393b,#102034 70%);border-color:#35665f}
-#familyMedia>summary small{color:#b1e7da}
-#familyMedia>summary svg,#familyMedia .mediaActions svg{color:#94efd3}
-#familyMedia>summary:after{border-color:#94efd3}
+#cameraPanel>summary small,#familyMedia>summary small{color:#b1e7da}
+#cameraPanel>summary svg,#familyMedia>summary svg,#familyMedia .mediaActions svg{color:#94efd3}
+#cameraPanel>summary:after,#familyMedia>summary:after{border-color:#94efd3}
 #sharePrivacy,#sendPhotos>.hint:first-child{margin:0 0 12px}
 #shareToAlbum{width:100%;margin-top:9px;background:#15403f;border-color:#438377;color:#b2f8e0}
 #uploadPhotos{background:#94efd3}
@@ -382,7 +382,7 @@ dialog::backdrop{background:#030810bb}#sub{overflow-wrap:anywhere}#code{font:20p
 #shareTime{color:#94efd3;font:600 14px ui-monospace,monospace;text-align:right}
 #shareStop{width:100%;margin-top:12px;background:#472a36;border-color:#9a515c;color:#ffd0cd}
 @media(max-width:430px){
-  #albumBody,#shareBody,#notesBody,#shopBody{padding:0 12px 14px}#share-tv summary,#family-notes summary,#familyMedia>summary,#shopping-list summary{padding:13px}
+  #cameraBody,#albumBody,#shareBody,#notesBody,#shopBody{padding:0 12px 14px}#share-tv summary,#family-notes summary,#cameraPanel>summary,#familyMedia>summary,#shopping-list summary{padding:13px}
   .mediaActions{gap:6px}#shareExtras button,.mediaActions button{font-size:13px;padding-inline:5px;padding-block:10px;gap:5px}
   #shareDuration{padding-inline:6px}
 }
@@ -493,3 +493,7 @@ dialog::backdrop{background:#030810bb}#sub{overflow-wrap:anywhere}#code{font:20p
   #noteTitle{font-size:17px}
   #noteInfo,#notePrivacy{margin:4px 0;font-size:13px}
 }
+
+#cameraBody .hint{color:#b8cde0}
+#cameraBody input{min-width:0;max-width:100%}
+#cameraFeedback{display:block;margin-top:10px;color:var(--cyan)}

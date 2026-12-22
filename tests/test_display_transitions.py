@@ -531,3 +531,50 @@ def test_detailed_map_is_attached_only_after_a_card_effect_ends(monkeypatch):
     result = gui(monkeypatch, [[], [key(pygame, pygame.K_RIGHT)], [], []], times=[0, .1, .2, .4], slots=slots)
     assert (1, "map") not in result.patches and (2, "map") not in result.patches
     assert (3, "map") in result.patches
+
+
+@pytest.mark.parametrize("mode", ["keyboard", "phone", "away", "guest"])
+def test_afternoon_camera_visit(monkeypatch, tmp_path, mode):
+    import json
+    from flightwall.camera_highlights import CameraHighlights
+    from flightwall import camera_rotation
+    pygame = pytest.importorskip("pygame")
+    monkeypatch.setattr(pygame.display, "get_active", lambda: True)
+    monkeypatch.setattr(pygame.key, "get_focused", lambda: True)
+    now = NOW.replace(hour=21)
+    status = status_for(kids_filter_enabled=True, guest_mode=mode == "guest")
+    status["kids"] = {"state": "home", "parent": "Mom", "stale": False, "last_sync": now.isoformat(),
+                      "until": (now + timedelta(hours=6)).isoformat()}
+    status["custody_outlook"] = {"stale": False, "last_sync": now.isoformat(),
+                                 "days": [{"date": now.date().isoformat(), "state": "home"}]}
+    tmp_path.chmod(0o700)
+    index = tmp_path / "index.json"
+    index.write_text(json.dumps({"schema": 2, "sampled_at": now.isoformat(), "events": []}))
+    index.chmod(0o600)
+    monkeypatch.setattr(display, "CameraHighlights", lambda _: CameraHighlights(exchange=tmp_path))
+    if mode == "away":
+        camera_rotation.set_resume(tmp_path, now.date(), str(now.date() + timedelta(days=1)))
+    if mode == "phone":
+        status["watch_camera"] = True
+    first = [] if mode == "phone" else [key(pygame, pygame.K_LEFT if mode == "away" else pygame.K_c)]
+    shots = gui(monkeypatch, [[], first, [key(pygame, pygame.K_RIGHT)], [key(pygame, pygame.K_LEFT)]],
+                status=status, data_dir=tmp_path, wall_start=now)
+    views = [s["view"] for s in shots.states]
+    assert (views[1] == "camera_highlights") == (mode != "guest")
+    assert (views[-1] == "camera_highlights") == (mode == "away")
+
+
+def test_camera_timed_visit_returns_to_family_rotation(monkeypatch, tmp_path):
+    from flightwall.camera_highlights import CameraHighlights
+    from flightwall.config import private_json
+    pygame = pytest.importorskip("pygame")
+    monkeypatch.setattr(pygame.display, "get_active", lambda: True)
+    monkeypatch.setattr(pygame.key, "get_focused", lambda: True)
+    monkeypatch.setattr(display, "family_focus_active", lambda *_: True)
+    tmp_path.chmod(0o700)
+    private_json(tmp_path / "index.json", {"schema": 2, "sampled_at": NOW.isoformat(), "events": []})
+    monkeypatch.setattr(display, "CameraHighlights", lambda _: CameraHighlights(exchange=tmp_path))
+    shots = gui(monkeypatch, [[], [key(pygame, pygame.K_c)], [], [], [], [], []],
+                times=[0, 1, 45, 46, 61, 76, 91], data_dir=tmp_path)
+    assert [s["view"] for s in shots.states] == [
+        "home", "camera_highlights", "camera_highlights", "home", "map", "schedule", "home"]

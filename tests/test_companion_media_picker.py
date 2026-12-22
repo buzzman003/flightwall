@@ -71,3 +71,40 @@ for(const prefix of ['share','album']) {
 }
 """
     subprocess.run(["node", "-"], input=picker + checks, encoding="utf-8", check=True, timeout=10)
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="Companion controls use Node")
+def test_camera_panel_actions():
+    page = Controls()
+    page.feed((ASSETS / "family.html").read_text("utf-8"))
+    assert page.ids["cameraPanel"][0] == "details"
+    assert page.ids["cameraResume"][1]["type"] == "date"
+    script = (ASSETS / "family.js").read_text("utf-8")
+    panel = script[script.index("function drawCameras("):script.index("let buzzNotice;")]
+    checks = """
+const assert=require('node:assert/strict'), nodes={}, sent=[];
+const data={tomorrow:'2026-02-10'},session=1,dayName=d=>d,newId=()=>'test';
+const $=k=>nodes[k]??={reportValidity:()=>true};
+const latest='2026-03-12';
+async function api(endpoint,p) {
+  assert.equal(endpoint,'apply');
+  assert.equal(p.confirm,true);
+  sent.push(p.action);
+  return {resume:p.resume,latest};
+}
+(async()=>{
+""" + panel + """
+drawCameras({resume:null,latest},true);
+assert.equal($('cameraResume').value,data.tomorrow);
+$('cameraResume').value='2026-02-16';
+await $('cameraSave').onclick();
+assert.equal($('cameraReset').hidden,false);
+assert.match($('cameraSchedule').textContent,/2026-02-16/);
+await $('cameraShow').onclick();
+assert.equal(data.cameraRotation.resume,'2026-02-16');
+await $('cameraReset').onclick();
+assert.equal(data.cameraRotation.resume,null);
+assert.deepEqual(sent,['camera_rotation','watch_camera','camera_rotation']);
+})().catch(e=>{console.error(e);process.exitCode=1;});
+"""
+    subprocess.run(["node", "-"], input=checks.encode("utf8"), check=True, timeout=15)

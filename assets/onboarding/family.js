@@ -813,6 +813,7 @@ function draw(next) {
   drawPantry();
   drawPickProgress();
   drawIdeas();
+  drawCameras(next.cameraRotation,previous?.today!==next.today);
   $('fireplace').hidden=!next.fireplace;
   $('focus').textContent=next.photos ? (next.photos.mode==='only'?'Album only':'Extra album time')+' until '+at(next.photos.until):'Usual rotation';
   window.familyMedia?.draw?.(next.media);
@@ -1359,6 +1360,40 @@ $('close').onclick=()=>$('editor').close();
 $('editor').addEventListener('close',()=>{
   if(pantryDirty && data){pantryDirty=false;refresh();shopping.reload();}
 });
+function drawCameras(schedule,reset=false) {
+  $('cameraPanel').hidden=!schedule;
+  if(!schedule)return;
+  const input=$('cameraResume');
+  input.min=data.tomorrow;
+  input.max=schedule.latest;
+  if(reset || !input.value || input.value<input.min)input.value=schedule.resume||data.tomorrow;
+  $('cameraSchedule').textContent=schedule.resume?
+    'Family hours resume '+dayName(schedule.resume)+'.':
+    'Show on TV · Manage family hours';
+  $('cameraReset').hidden=!schedule.resume;
+  if(reset)$('cameraFeedback').textContent='';
+}
+const cameraButtons=['cameraShow','cameraSave','cameraReset'];
+for(const id of cameraButtons) $(id).onclick=async()=>{
+  const input=$('cameraResume'),status=$('cameraFeedback');
+  if(id==='cameraSave' && !input.reportValidity())return;
+  const show=id==='cameraShow',generation=session;
+  const args=show?{action:'watch_camera'}:
+    {action:'camera_rotation',resume:id==='cameraReset'?null:input.value};
+  cameraButtons.forEach(k=>$(k).disabled=true);
+  status.textContent='Contacting Flight Wall…';
+  try {
+    const result=await api('apply',{...args,id:newId(),confirm:true});
+    if(session!==generation||!data)return;
+    if(show)status.textContent='Request sent. Highlights open when the camera feed is ready.';
+    else {
+      data.cameraRotation=result;
+      drawCameras(result,true);
+      status.textContent=result.resume?'Saved for this TV.':'Family hours restored.';
+    }
+  } catch(e) { if(session===generation)status.textContent=e.message; }
+  finally {cameraButtons.forEach(k=>$(k).disabled=false);}
+};
 let buzzNotice;
 $('findBuzz').onclick=async()=>{
   const button=$('findBuzz'),status=$('watchStatus');

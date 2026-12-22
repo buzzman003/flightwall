@@ -1,3 +1,11 @@
+0.4.123 CAMERA VISITS
+
+Check paired Show on TV, C, navigation away, normal family rotation,
+the date exception, Restore now, revocation, sleep and Guest mode.
+Desktop display tests use synthetic events. They cannot confirm a
+household phone tap or the content of a real camera recording.
+A stale Home Assistant index still suppresses the card.
+
 0.4.122 PRIVATE RADIO REVIEW AND 3D REPLAY
 
 Validate S, P, R and the controller equivalent with an empty list,

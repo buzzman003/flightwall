@@ -213,6 +213,21 @@
 <button type="button" id="noteSend" class="primary" aria-describedby="notePrivacy" hidden>Send to TV</button>
 </div>
 </dialog>
+<details id="cameraPanel" hidden>
+<summary>
+<svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true">
+<path d="M4 10 8 4l21 8-5 8zM20 19l-3 5H6m0-4v9M26 12l-2 4"/><circle cx="14" cy="18" r="2.5"/></svg>
+<span>Camera Highlights<small id="cameraSchedule"></small></span>
+</summary>
+<div id="cameraBody">
+<button id="cameraShow" class="wide primary" type="button">Show on TV now</button>
+<p class="hint">Press C on the TV keyboard for the same shortcut. Everyone in the room can see the highlights.</p>
+<h3>Family hours</h3>
+<p class="hint">On Mom’s House days, highlights normally skip the 2:30 to 7 p.m. rotation. To include them while the kids are away, choose their return date.</p>
+<label>Resume family hours on<input type="date" id="cameraResume" required></label>
+<div class="row"><button type="button" id="cameraSave">Include until then</button>
+<button type="button" id="cameraReset" hidden>Restore now</button></div>
+<small id="cameraFeedback" role="status"></small></div></details>
 <section id="requests"><h2>What do you need?</h2>
 <button type="button" id="unpackMode" aria-pressed="false" aria-controls="words">Unpack groceries</button>
 <p id="unpackPrompt" class="hint" hidden>Type or tap the mic and say what you bought. For example, “I bought chicken, grapes and mushrooms.” Review the list before saving.</p>

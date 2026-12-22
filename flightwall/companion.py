@@ -13,7 +13,7 @@ import time
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
-from . import family_media, family_notes
+from . import camera_rotation, family_media, family_notes
 from .buzz_board import buzz_summary
 from .companion_usage import CompanionUsage
 from .companion_voice import PhoneAI, MAX_PCM, PCM_RATE
@@ -118,19 +118,21 @@ class Companion:
         self.photo_lock = threading.Lock()
         self.lock = threading.RLock()
         self.share = QuickShare(parent.data_dir, self._sharing_allowed)
-        self._buzz_request = None
+        self._tv_request = None
         self.ai = PhoneAI(parent.data_dir, self.callbacks.get("companion_key"))
 
-    def take_buzz_request(self):
-        """One short-lived navigation tap for the native board, never a wake command."""
-        if self._buzz_request is None:
-            return False
+    def take_tv_request(self):
+        """Only the last paired tap can navigate the awake board."""
+        if self._tv_request is None:
+            return None
         with self.lock:
-            pending, self._buzz_request = self._buzz_request, None
+            pending, self._tv_request = self._tv_request, None
             try:
-                return bool(pending and time.monotonic() < pending[0] and self._sharing_allowed(pending[1]))
+                if pending and time.monotonic() < pending[0] and self._sharing_allowed(pending[1]):
+                    return pending[2]
             except (OSError, ValueError, TypeError, KeyError):
-                return False
+                pass
+            return None
 
     def _sharing_allowed(self, owner):
         config = self.parent.config_getter()
@@ -357,6 +359,7 @@ class Companion:
                 "dates": [str(day + timedelta(days=i)) for i in range(7)], "library": library,
                 "menuDate": str(target), "todayClosed": closed, "menuSource": ideas.get("source"),
                 "inspirationOffer": person == "lisa" and config.get("inspiration_enabled") is False,
+                "cameraRotation": camera_rotation.options(self.parent.data_dir, day),
                 "fireplace": fireplace.available(now),
                 "timezone": config["timezone"], "photos": focus, "buzz": buzz_summary(board, config, now),
                 "meals": meals, "options": options, "generation": ideas.get("generation") if options else None,
@@ -370,16 +373,19 @@ class Companion:
         action = body.get("action")
         fields = {k: v for k, v in body.items() if k not in ("id", "confirm", "action")}
         args = {"request_id": request}
-        if action == "watch_buzz" and not fields and BROWSER_OWNERS.get(slot) == person:
+        if action == "camera_rotation" and set(fields) == {"resume"} and BROWSER_OWNERS.get(slot) == person:
+            camera_rotation.set_resume(self.parent.data_dir, now.date(), fields["resume"])
+            return camera_rotation.options(self.parent.data_dir, now.date())
+        if action in ("watch_buzz", "watch_camera") and not fields and BROWSER_OWNERS.get(slot) == person:
             from .past_flights import _allowed
             config = self.parent.config_getter()
             state = self.share.family_state()
-            if not _allowed(config):
+            if action == "watch_buzz" and not _allowed(config):
                 raise SetupError("The flight cards are turned off.")
             if state["boardState"] != "awake" or state["share"]:
                 raise SetupError("Open Flight Wall on the TV and end any active share first.")
             owner = (config["public_url"].rstrip("/"), slot, self._devices()[slot]["digest"])
-            self._buzz_request = time.monotonic() + 8, owner
+            self._tv_request = time.monotonic() + 8, owner, action
             return {"queued": True}
         if action == "fireplace" and set(fields) == {"start"} and type(fields["start"]) is bool:
             from . import fireplace

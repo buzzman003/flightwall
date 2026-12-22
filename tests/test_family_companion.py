@@ -59,7 +59,8 @@ def join(phone, person="lisa", **selection):
     return invite
 
 
-def test_watch_buzz_is_a_single_paired_awake_only_request(phone):
+@pytest.mark.parametrize("action", ["watch_buzz", "watch_camera"])
+def test_watch_buzz_is_a_single_paired_awake_only_request(phone, action):
     from flightwall.display import BackendConnection
     join(phone, "lisa", device="tablet")
     router = phone.router
@@ -69,19 +70,19 @@ def test_watch_buzz_is_a_single_paired_awake_only_request(phone):
     try:
         tv.board_sleeping = True
         tv.status()
-        assert phone("apply", change("watch_buzz")).status != 200
+        assert phone("apply", change(action)).status != 200
         tv.board_sleeping = False
-        assert "watch_buzz" not in tv.status()
-        assert phone("apply", change("watch_buzz", card="settings")).status != 200
-        assert phone("apply", change("watch_buzz")).value() == {"queued":True}
+        assert action not in tv.status()
+        assert phone("apply", change(action, card="settings")).status != 200
+        assert phone("apply", change(action)).value() == {"queued":True}
         tv.board_sleeping = None
-        assert "watch_buzz" not in tv.status()
+        assert action not in tv.status()
         tv.board_sleeping = False
-        assert tv.status().get("watch_buzz") is True
-        assert "watch_buzz" not in tv.status()
-        assert phone("apply", change("watch_buzz")).status == 200
+        assert tv.status().get(action) is True
+        assert action not in tv.status()
+        assert phone("apply", change(action)).status == 200
         router.companion.admin(dict(action="revoke", person="lisa", device="tablet"))
-        assert "watch_buzz" not in tv.status()
+        assert action not in tv.status()
     finally:
         server.stop()
 
@@ -648,3 +649,30 @@ def test_album_only_cycles_and_expires_and_missing_photos_never_hide_other_cards
     photos.select.return_value = None
     recovered, selected = _select_rotation_entry(only, cursor, photos, 31, True, fallback=deck)
     assert selected["view"] == "home" and [e["view"] for e in recovered] == ["home","camera"]
+
+
+def test_camera_rotation_paired_bounded_and_reversible(phone):
+    from flightwall import camera_rotation
+    from datetime import date
+    assert phone("apply", change("camera_rotation", resume=None)).status == 401
+    join(phone)
+    state = phone("state").value()
+    day = date.fromisoformat(state["today"])
+    assert state["cameraRotation"]["resume"] is None
+    for invalid in (True, 1, str(day), str(day + timedelta(days=32)), "bogus"):
+        assert phone("apply", change("camera_rotation", resume=invalid)).status == 400
+    until = str(day + timedelta(days=6))
+    assert phone("apply", change("camera_rotation", resume=until)).value()["resume"] == until
+    assert phone("state").value()["cameraRotation"]["resume"] == until
+    root = phone.router.data_dir
+    assert camera_rotation.current(root, day - timedelta(days=1)) is None
+    assert camera_rotation.current(root, day + timedelta(days=5)) == until
+    assert camera_rotation.current(root, day + timedelta(days=6)) is None
+    phone.runtime.config.update({"guest_mode": True})
+    assert phone("apply", change("camera_rotation", resume=None)).status == 403
+    assert phone("apply", change("watch_camera")).status == 403
+    phone.runtime.config.update({"guest_mode": False})
+    assert phone("apply", change("camera_rotation", resume=None)).value()["resume"] is None
+    assert camera_rotation.current(root, day) is None
+    (root / camera_rotation.FILE).write_text("{")
+    assert camera_rotation.current(root, day) is None

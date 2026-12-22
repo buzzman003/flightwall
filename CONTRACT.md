@@ -1,3 +1,13 @@
+## 0.4.123 Camera visits
+
+A deliberate C press or paired Show on TV request can visit the camera
+list during family focus. Skip it on automatic laps. An explicit visit
+ends on leaving the card. Recheck ordinary privacy and feed eligibility.
+Only the awake display may consume the latest eight-second paired request.
+Keep clips and timestamps off Companion. A private camera-rotation.json
+can restore ordinary camera rotation for up to 31 days, start inclusive,
+resume exclusive by board date. Never change custody or presence.
+
 ## 0.4.122 On-demand radio and illustrated motion
 
 The TV-only Radio Only page requires broadcastify-review.json and
