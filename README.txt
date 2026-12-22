@@ -1,14 +1,16 @@
-FLIGHT WALL 0.4.123 — CAMERA HIGHLIGHTS ON DEMAND
+FLIGHT WALL 0.4.124 — FAMILY HOURS & CAMERAS
 
-Press C on the TV or open Camera Highlights in Companion and tap
-Show on TV now. This brings up the list once, including during family
-hours. Press V for a clip, A from the selection, or Right to move on.
-Guest mode, sleep, unavailable feeds and an offline backend still apply.
+In Companion, open Family hours & cameras, choose Show all eligible
+cards or Bring back cameras only, select the day the kids return and
+tap Apply until then. Restore now returns to the regular schedule early.
 
-While the kids are away, choose the date they return under Camera
-Highlights and tap Include until then. Only the camera card rejoins
-the afternoon rotation. The regular rule resumes on that date in the
-TV's time zone. Restore now ends the exception early.
+The all-cards choice brings back host operations and messages, booking
+calendars, council alerts, upcoming trips and maps, and Camera Highlights
+during family hours. Cards still need current data and normal permissions.
+The return date uses TV time and can be up to 31 days away.
+
+For a single visit, tap Show cameras on TV now or press C on the TV.
+Press V for a clip, A from the selection or Right to move on.
 
 FLIGHT WALL 0.4.122 — RADIO ONLY AND SMOOTHER REPLAYS
 

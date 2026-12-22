@@ -676,3 +676,16 @@ def test_camera_rotation_paired_bounded_and_reversible(phone):
     assert camera_rotation.current(root, day) is None
     (root / camera_rotation.FILE).write_text("{")
     assert camera_rotation.current(root, day) is None
+
+
+def test_paired_family_hours_scope_and_restore(phone):
+    assert phone("apply", change("family_hours", resume=None)).status == 401
+    join(phone, "chris")
+    until = phone("state").value()["tomorrow"]
+    assert phone("apply", change("family_hours", resume=until, extra=True)).status == 400
+    assert phone("apply", change("family_hours", resume=until)).value()["scope"] == "all"
+    assert phone("state").value()["cameraRotation"]["scope"] == "all"
+    assert phone("apply", change("camera_rotation", resume=until)).value()["scope"] == "camera"
+    assert phone("apply", change("family_hours", resume=None)).value()["scope"] is None
+    phone.runtime.config.update({"guest_mode": True})
+    assert phone("apply", change("family_hours", resume=until)).status == 403

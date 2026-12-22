@@ -373,8 +373,10 @@ class Companion:
         action = body.get("action")
         fields = {k: v for k, v in body.items() if k not in ("id", "confirm", "action")}
         args = {"request_id": request}
-        if action == "camera_rotation" and set(fields) == {"resume"} and BROWSER_OWNERS.get(slot) == person:
-            camera_rotation.set_resume(self.parent.data_dir, now.date(), fields["resume"])
+        if (action in ("camera_rotation", "family_hours") and set(fields) == {"resume"}
+                and BROWSER_OWNERS.get(slot) == person):
+            scope = "all" if action == "family_hours" else "camera"
+            camera_rotation.set_resume(self.parent.data_dir, now.date(), fields["resume"], scope=scope)
             return camera_rotation.options(self.parent.data_dir, now.date())
         if action in ("watch_buzz", "watch_camera") and not fields and BROWSER_OWNERS.get(slot) == person:
             from .past_flights import _allowed

@@ -1,3 +1,11 @@
+0.4.124 FAMILY HOURS
+
+Verify camera-only and full rotation with the static timer expired, an
+absent host, a disabled feature, Guest mode, an offline board, a malformed
+exception, Restore now and the local return date. Check Companion from
+a paired device. Automated display tests use synthetic households and
+cannot verify a physical phone tap or availability of live content.
+
 0.4.123 CAMERA VISITS
 
 Check paired Show on TV, C, navigation away, normal family rotation,

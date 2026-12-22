@@ -10,6 +10,7 @@ import math
 import re
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+from . import camera_rotation
 from .outlook import ACTIVITIES_PER_PAGE, activity_agenda, calendar_fresh, trip_preview
 from .personal import dinner_daily_window, dinner_meal_date, personal_card_visible
 from .card_preferences import card_enabled
@@ -264,33 +265,40 @@ def kids_home_current(status, config, now=None):
     return bool(observed and until and timedelta(minutes=-5) <= now - observed <= timedelta(minutes=age) and now < until)
 
 
-def family_focus_active(status, config, now):
-    """Thin the TV rotation on Mom's House afternoons, never grant presence."""
+def _family_window_day(status, config, now):
+    """Local date of an eligible family afternoon, independent of display preferences."""
     outlook = status.get("custody_outlook")
     if (config.get("guest_mode") or config.get("demo") or status.get("demo")
             or (status.get("snapshot") or {}).get("demo")
             or status.get("backend_available", True) is not True
             or config.get("kids_filter_enabled", True) is not True
             or not isinstance(outlook, dict) or outlook.get("stale") is not False):
-        return False
+        return None
     try:
         zone = ZoneInfo(config.get("timezone") or outlook.get("timezone") or "UTC")
         local = now.astimezone(zone)
     except (TypeError, ValueError, OverflowError, ZoneInfoNotFoundError):
-        return False
+        return None
     if not 14 * 60 + 30 <= local.hour * 60 + local.minute < 19 * 60:
-        return False
+        return None
     if (not kids_home_current(status, config, now) or status["kids"].get("parent", "Mom") != "Mom"
             or not calendar_fresh(outlook.get("last_sync"), now, config.get("kids_stale_minutes", 30))):
-        return False
+        return None
     # The ten-day board labels travel days and change days separately. A
     # partial interval with Mom on one of those days is not a Mom's House day.
     day = local.date().isoformat()
     trips = outlook.get("custody_trip_days", {})
     days = outlook.get("days")
     if not isinstance(days, list) or not isinstance(trips, dict) or day in trips:
-        return False
-    return [row.get("state") for row in days if isinstance(row, dict) and row.get("date") == day] == ["home"]
+        return None
+    states = [row.get("state") for row in days if isinstance(row, dict) and row.get("date") == day]
+    return day if states == ["home"] else None
+
+
+def family_focus_active(status, config, now):
+    """Apply the shared exception before filtering the TV payload and each card."""
+    day = _family_window_day(status, config, now)
+    return bool(day and not camera_rotation.includes(status.get("_family_rotation"), day))
 
 
 def dessert_dates(status, config, now):
@@ -532,7 +540,12 @@ def build_rotation(status, config, now=None, *, static_cards_open=True):
         add("setup", item=status.get("setup") if isinstance(status.get("setup"), dict) else {})
     selected = _priority_flight(status, config, now) if context["flight_priority"] else status.get("selected_flight")
     snapshot = status.get("snapshot") or {}
-    family_focus = family_focus_active(status, config, now)
+    family_day = _family_window_day(status, config, now)
+    show_all = bool(family_day and camera_rotation.includes(status.get("_family_rotation"), family_day))
+    family_focus = bool(family_day and not show_all)
+    # Keep the family pages up and restore even the short-lived hosting
+    # cards during the exception. All sections still require fresh permission.
+    static_cards_open = static_cards_open or show_all
     preview = {} if family_focus else trip_preview(
         snapshot, config, now, exclude_id=selected.get("id") if context["flight_priority"] and selected else None)
     # Current-flight-only applies to flight views, not the family's short cards.

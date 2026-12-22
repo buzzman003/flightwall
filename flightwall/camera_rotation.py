@@ -1,4 +1,4 @@
-"""One bounded, local-date exception for the TV camera card only."""
+"""Local family-hours exception. Legacy saves affect cameras only."""
 from datetime import date, timedelta
 import json
 from pathlib import Path
@@ -17,7 +17,7 @@ def _valid(start, resume):
             and 0 < (last - first).days <= MAX_DAYS)
 
 
-def current(directory, today):
+def load(directory):
     if directory is None:
         return None
     try:
@@ -25,22 +25,42 @@ def current(directory, today):
         if path.is_symlink() or not path.is_file() or path.stat().st_size > 256:
             return None
         record = json.loads(path.read_bytes())
-        if (isinstance(record, dict) and set(record) == {"start", "resume"}
-                and _valid(record["start"], record["resume"])
-                and record["start"] <= today.isoformat() < record["resume"]):
-            return record["resume"]
+        if not isinstance(record, dict):
+            return None
+        if set(record) == {"start", "resume"}:
+            record["scope"] = "camera"
+        if (set(record) == {"start", "resume", "scope"} and record["scope"] in ("camera", "all")
+                and _valid(record["start"], record["resume"])):
+            return record
     except (OSError, ValueError, TypeError, RecursionError):
         pass
     return None
 
 
-def set_resume(directory, today, resume):
+def includes(record, day, *, cameras=False):
+    """Recheck the exclusive local return date even on paused frames."""
+    return bool(record and (record["scope"] == "all" or cameras)
+                and record["start"] <= day < record["resume"])
+
+
+def current(directory, today):
+    return options(directory, today)["resume"]
+
+
+def set_resume(directory, today, resume, *, scope="camera"):
     start = today.isoformat()
-    if resume is not None and not _valid(start, resume):
+    if scope not in ("camera", "all") or (resume is not None and not _valid(start, resume)):
         raise ValueError
-    private_json(Path(directory) / FILE, {} if resume is None else {"start": start, "resume": resume})
+    record = {} if resume is None else {"start": start, "resume": resume}
+    if record and scope == "all":
+        record["scope"] = scope
+    private_json(Path(directory) / FILE, record)
     return resume
 
 
 def options(directory, today):
-    return {"resume": current(directory, today), "latest": (today + timedelta(days=MAX_DAYS)).isoformat()}
+    record = load(directory)
+    active = includes(record, today.isoformat(), cameras=True)
+    return {"resume": record["resume"] if active else None,
+            "scope": record["scope"] if active else None,
+            "latest": (today + timedelta(days=MAX_DAYS)).isoformat()}

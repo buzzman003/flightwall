@@ -4,7 +4,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from flightwall.config import DEFAULTS
+from flightwall.config import DEFAULTS, private_json
 from flightwall.display import fresh_household_status
 from flightwall.household_calendar import kids_snapshot
 from flightwall.household_policy import build_rotation, family_focus_active, household_context
@@ -161,3 +161,72 @@ def test_live_leg_and_normal_weather_survive_while_future_trip_pages_are_hidden(
     assert {"details", "flight_status", "weather"} | FAMILY <= deck
     assert {"map", "operating_map"} & deck
     assert deck.isdisjoint(LIMITED)
+
+
+def test_all_cards_exception_restores_every_group_without_granting_access(tmp_path):
+    from flightwall import camera_rotation
+    now = instant()
+    today = now.astimezone(ZONE).date()
+    status = current_status(now)
+    for scope in ("camera", "all"):
+        camera_rotation.set_resume(tmp_path, today, str(today + timedelta(days=1)), scope=scope)
+        status["_family_rotation"] = camera_rotation.load(tmp_path)
+        ready = fresh_household_status(status, CONFIG, now)
+        deck = views(ready, now, static=False)
+        assert FAMILY <= deck
+        if scope == "camera":
+            assert deck.isdisjoint(LIMITED)
+        else:
+            assert LIMITED <= deck
+    assert "guest_ops" in ready["home_briefing"]
+    assert not household_context(status, CONFIG, now)["private_lisa"]
+    for presence in ({}, {"chris": {"state": "away", "stale": False, "last_seen": now.isoformat()}}):
+        filtered = fresh_household_status(status | {"presence": presence}, CONFIG, now)
+        assert views(filtered, now).isdisjoint(HOST)
+    assert views(status, now, CONFIG | {"guest_ops_enabled": False}).isdisjoint(HOST)
+    assert views(status, now, CONFIG | {"guest_mode": True}).isdisjoint(HOST)
+    assert views(fresh_household_status(status, CONFIG, now, backend_available=False), now).isdisjoint(HOST)
+    # A cached record is checked against the board-local date on every frame.
+    tomorrow = now + timedelta(days=1)
+    after = current_status(tomorrow) | {"_family_rotation": status["_family_rotation"]}
+    assert views(after, tomorrow).isdisjoint(LIMITED)
+    evening = instant("19:00")
+    late = current_status(evening) | {"_family_rotation": status["_family_rotation"]}
+    assert "guest_calendar" not in views(late, evening, static=False)
+
+
+def test_all_cards_exception_needs_verified_scope(tmp_path):
+    from flightwall import camera_rotation
+    now = instant()
+    today = now.astimezone(ZONE).date()
+    status = current_status(now)
+    for scope in ("true", "ALL", True, ["all"]):
+        private_json(tmp_path / camera_rotation.FILE,
+                     {"start": str(today), "resume": str(today + timedelta(days=2)), "scope": scope})
+        status["_family_rotation"] = camera_rotation.load(tmp_path)
+        assert views(status, now).isdisjoint(LIMITED)
+
+
+def test_live_display_reads_family_hours_on_poll_and_restores_on_pause(tmp_path, monkeypatch):
+    from test_display_transitions import gui, key
+    from flightwall import camera_rotation, display
+    pygame = pytest.importorskip("pygame")
+    now = instant()
+    today = now.astimezone(ZONE).date()
+    status = current_status(now) | {"config": CONFIG}
+    decks = []
+    def rotation(current, config, clock, **kwargs):
+        entries = build_rotation(current, config, clock, **kwargs)
+        decks.append({slot["view"] for slot in entries})
+        if len(decks) == 2:
+            camera_rotation.set_resume(tmp_path, today, str(today + timedelta(days=6)), scope="all")
+        elif len(decks) == 3:
+            camera_rotation.set_resume(tmp_path, today, None)
+        return entries
+
+    monkeypatch.setattr(display, "build_rotation", rotation)
+    gui(monkeypatch, [[], [key(pygame, pygame.K_SPACE)], []], times=[0, 3, 6],
+        status=status, slots=None, wall_start=now, data_dir=tmp_path)
+    assert decks[-3].isdisjoint(LIMITED)
+    assert LIMITED | FAMILY <= decks[-2]
+    assert decks[-1].isdisjoint(LIMITED)

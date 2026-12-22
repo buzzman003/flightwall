@@ -1637,6 +1637,7 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
     from .rotation_grants import FlightWake
     wake_root = getattr(connection, "data_dir", None)
     early = FlightWake(Path(wake_root) if isinstance(wake_root, (str, Path)) else None)
+    status["_family_rotation"] = camera_rotation.load(wake_root)
     if is_sleeping(config, initial_now) and not early.active(status, config, initial_now):
         initial_status, entries = {}, []
     else:
@@ -1654,8 +1655,6 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
     dismiss_ready = None
     highlights = CameraHighlights(getattr(connection, "data_dir", None))
     manual_camera = False
-    camera_resume = camera_rotation.current(
-        getattr(connection, "data_dir", None), initial_now.astimezone(ZoneInfo(config.get("timezone", "UTC"))).date())
     echo_timers = EchoTimers(getattr(connection, "data_dir", None))
     echo_alerts = EchoAlerts(getattr(connection, "data_dir", None))
     displayed_alert = None
@@ -1998,9 +1997,7 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
                         config = dict(updated["config"])
                         find_buzz |= updated.pop("watch_buzz", False) is True
                         find_camera |= updated.pop("watch_camera", False) is True
-                        camera_resume = camera_rotation.current(
-                            getattr(connection, "data_dir", None),
-                            poll_now.astimezone(ZoneInfo(config.get("timezone", "UTC"))).date())
+                        updated["_family_rotation"] = camera_rotation.load(wake_root)
                     status, error = updated, None
                     backend_available = True
                     if guest_hide_latch:
@@ -2297,7 +2294,8 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
             find_camera = bool(find_camera and note_allowed and not notes.job and not info)
             manual_camera = find_camera or (manual_camera and camera_card_active and cursor.key == CAMERA_HIGHLIGHTS)
             family_hours = family_focus_active(current_status, config, wall_now)
-            skip_camera = family_hours and not (camera_resume and wall_now.astimezone(zone).date().isoformat() < camera_resume)
+            skip_camera = family_hours and not camera_rotation.includes(
+                current_status.get("_family_rotation"), wall_now.astimezone(zone).date().isoformat(), cameras=True)
             camera_allowed = (private_display_ready and not sleeping and not error
                               and (not skip_camera or manual_camera))
             if highlights.update(now, wall_now, zone, permitted=camera_allowed,

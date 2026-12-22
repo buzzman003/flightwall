@@ -1,3 +1,12 @@
+## 0.4.124 Family hours
+
+An explicit all scope in the private camera-rotation.json exception
+restores otherwise eligible cards on family afternoons. The old two-key
+shape remains camera-only. Keep family pages eligible and allow static
+host cards past their usual timer only inside the covered window. Respect
+the local return date even on pause. This exception confers no new
+presence, custody, permission, freshness or feature state.
+
 ## 0.4.123 Camera visits
 
 A deliberate C press or paired Show on TV request can visit the camera

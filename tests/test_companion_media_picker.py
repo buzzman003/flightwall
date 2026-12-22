@@ -90,7 +90,7 @@ async function api(endpoint,p) {
   assert.equal(endpoint,'apply');
   assert.equal(p.confirm,true);
   sent.push(p.action);
-  return {resume:p.resume,latest};
+  return {resume:p.resume,latest,scope:p.resume?(p.action==='family_hours'?'all':'camera'):null};
 }
 (async()=>{
 """ + panel + """
@@ -104,7 +104,11 @@ await $('cameraShow').onclick();
 assert.equal(data.cameraRotation.resume,'2026-02-16');
 await $('cameraReset').onclick();
 assert.equal(data.cameraRotation.resume,null);
-assert.deepEqual(sent,['camera_rotation','watch_camera','camera_rotation']);
+assert.deepEqual(sent,['family_hours','watch_camera','family_hours']);
+$('familyScope').value='camera';
+await $('cameraSave').onclick();
+assert.equal(sent.at(-1),'camera_rotation');
+assert.match($('cameraSchedule').textContent,/Cameras only/);
 })().catch(e=>{console.error(e);process.exitCode=1;});
 """
     subprocess.run(["node", "-"], input=checks.encode("utf8"), check=True, timeout=15)

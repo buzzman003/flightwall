@@ -1366,20 +1366,24 @@ function drawCameras(schedule,reset=false) {
   const input=$('cameraResume');
   input.min=data.tomorrow;
   input.max=schedule.latest;
-  if(reset || !input.value || input.value<input.min)input.value=schedule.resume||data.tomorrow;
+  if(reset || !input.value || input.value<input.min) {
+    input.value=schedule.resume||data.tomorrow;
+    $('familyScope').value=schedule.scope||'all';
+  }
+  const included=schedule.scope==='all'?'All cards':'Cameras only';
   $('cameraSchedule').textContent=schedule.resume?
-    'Family hours resume '+dayName(schedule.resume)+'.':
-    'Show on TV · Manage family hours';
+    included+' · Normal schedule resumes '+dayName(schedule.resume):
+    '2:30–7 p.m. · Show cards while the kids are away';
   $('cameraReset').hidden=!schedule.resume;
-  if(reset)$('cameraFeedback').textContent='';
+  if(reset)$('cameraFeedback').textContent=$('cameraVisit').textContent='';
 }
 const cameraButtons=['cameraShow','cameraSave','cameraReset'];
 for(const id of cameraButtons) $(id).onclick=async()=>{
-  const input=$('cameraResume'),status=$('cameraFeedback');
+  const input=$('cameraResume'),status=$(id==='cameraShow'?'cameraVisit':'cameraFeedback');
   if(id==='cameraSave' && !input.reportValidity())return;
   const show=id==='cameraShow',generation=session;
   const args=show?{action:'watch_camera'}:
-    {action:'camera_rotation',resume:id==='cameraReset'?null:input.value};
+    {action:$('familyScope').value==='camera'?'camera_rotation':'family_hours',resume:id==='cameraReset'?null:input.value};
   cameraButtons.forEach(k=>$(k).disabled=true);
   status.textContent='Contacting Flight Wall…';
   try {
