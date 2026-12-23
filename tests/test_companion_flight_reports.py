@@ -29,10 +29,10 @@ const current={number:'DL123',start:'16:00',airports:[airport,
   plan:{kind:'filed',version:2,at:'15:03',summary:'Added ABC',changed:true,
     points:[[20,179],[22,-179]],previous:[[20,179],[20,-179]]}};
 const past=[{origin:'LAX',destination:'SEA',landed_at:'13:30',number:'DL111',tracking_gaps:true,
-  radio_matches:2,block_minutes:null}];
+  radio_matches:2,broadcastify_bookmarks:1,block_minutes:null}];
 drawFlightReport({current,past});
 assert.equal(window.location.href,'private');
-assert.match($('radioHeadline').textContent,/No ground or tower feeds.*ATL & JFK/);
+assert.match($('radioHeadline').textContent,/Airframes.*No ground or tower feeds.*ATL & JFK/);
 const content=JSON.stringify($('reportBody'));
 assert.match(content,/D-ATIS G/);
 assert.match(content,/10 SM/);
@@ -40,6 +40,8 @@ assert.match(content,/couldn’t be verified/);
 assert.doesNotMatch(content,/DO NOT SHOW|NaN|Infinity/);
 assert.match(content,/Gate arrival unconfirmed/);
 assert.match(content,/2 matched captions/);
+assert.match(content,/Broadcastify calls are separate/);
+assert.match(content,/Broadcastify · 1 saved match/);
 assert.match(content,/Route changed/);
 assert.equal(content.match(/polyline/g).length,2);
 $('reportBody').children.find(c=>c.tag==='button').click();

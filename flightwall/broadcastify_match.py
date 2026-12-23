@@ -21,6 +21,10 @@ _OTHER = re.compile(
 )
 _GROUND = re.compile(r"\b(?:taxi(?:way)?|via|onto|on|at|exit|turn|left|right|hold short of|"
                      r"gate|runway|rwy|november|alpha|bravo|charlie|echo)\s+$")
+_RUNWAY_SIDE = re.compile(
+    r"\b(?:runway|rwy|cleared to land|cleared for take[ -]?off)\s+"
+    rf"({_NUMBER}(?:[\s-]+{_NUMBER})?)\s+(?:left|right)\s+$"
+)
 _INVALID_END = re.compile(
     r"[\s-]*(?:hundred|thousand|point|decimal|double|triple|alpha|bravo|charlie|[a-z])\b"
     r"|\s*(?:[/_-]|[.:]\s*\d|\.{2}|…|\d|,\d)"
@@ -59,13 +63,25 @@ def delta_callsign(text: str) -> str | None:
     found = set()
     for prefix in _PREFIX.finditer(text):
         number = _DIGITS.match(text, prefix.end())
-        if not number or _GROUND.search(text[:prefix.start()]) or _INVALID_END.match(text, number.end()):
+        if not number or _INVALID_END.match(text, number.end()):
             return None
         # Keep punctuation between the number and the next ATC instruction.
         # Never accept only a matching prefix of a longer number.
         digits = _digits(re.split(r"[\s-]+", number.group()))
         if not digits.strip("0") or len(digits) > 4:
             return None
+        before = text[:prefix.start()]
+        if _GROUND.search(before):
+            # A readback can end "runway two six right Delta 2453"
+            # without a comma. Do not interpret "turn right Delta 3"
+            # or a trailing taxi instruction as a flight number.
+            side = _RUNWAY_SIDE.search(before)
+            if (not side or len(digits.lstrip("0")) < 3
+                    or text[number.end():].strip(" .!?")):
+                return None
+            runway = _digits(re.split(r"[\s-]+", side[1]))
+            if not runway or len(runway) > 2 or not 1 <= int(runway) <= 36:
+                return None
         found.add("DAL" + digits.lstrip("0"))
     return found.pop() if len(found) == 1 else None
 

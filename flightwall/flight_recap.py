@@ -9,6 +9,7 @@ from .airframes import AirframesClient
 from .flight_history import FlightHistory, RETENTION
 from .flight_radio import LIFE, RadioCache, callsign
 from .past_flights import _allowed
+from .radio_review import markers
 from .taxi_tracker import MAX_GAP
 
 
@@ -80,6 +81,16 @@ def recaps(data_dir, config, now):
         if not flights:
             return []
         cache = RadioCache(data_dir) if AirframesClient(data_dir).enabled else None
-        return [item for flight in flights if (item := _summary(flight, cache, now))][:2]
+        result = []
+        for flight in flights:
+            item = _summary(flight, cache, now)
+            if item:
+                # Only the count goes to the paired owner. A saved match
+                # does not imply the archive still serves that recording.
+                count = len(markers(data_dir, flight, now))
+                if count:
+                    item["broadcastify_bookmarks"] = count
+                result.append(item)
+        return result[:2]
     except (OSError, ValueError, OverflowError, KeyError, TypeError, RecursionError):
         return []

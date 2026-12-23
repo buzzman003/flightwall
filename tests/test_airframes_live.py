@@ -160,3 +160,47 @@ def test_failure_leaves_caption_then_unblocks_rotation(setup, why):
     assert player.holding and scene["radio"]["text"] and not started.is_set()
     player.update(scene, KEY, now, 7, live_departure=now.isoformat())
     assert not player.holding and "radio" not in scene
+
+
+@pytest.mark.parametrize("outcome", ["late", "absent", "replaced", "duplicate", "blocked"])
+def test_missing_airframes_recording_has_one_live_retry(setup, tmp_path, monkeypatch, outcome):
+    player, scene, now, archive, started = setup
+    departure = now.isoformat()
+    rows = archive.return_value
+    attempts = []
+
+    def lookup(client, frequency, heard, at):
+        attempts.append(frequency)
+        client.status = "backoff" if outcome == "blocked" else "ready"
+        if outcome == "duplicate":
+            return rows * 2
+        return rows if outcome == "late" and len(attempts) == 2 else []
+
+    monkeypatch.setattr(airframes.AirframesClient, "transmissions", lookup)
+    def update(tick):
+        player.update(scene, KEY, now, tick, live_departure=departure)
+
+    update(1)
+    assert player.listen.done.wait(2)
+    update(7)
+    assert not player.holding
+    player.stop()  # A card rotation can intervene.
+    update(35)
+    assert not player.holding and len(attempts) == 1
+    if outcome == "replaced":
+        private_json(tmp_path / listen.OPT_IN, dict(schema=1, operating_day=now.date().isoformat(), timezone="UTC"))
+    update(60)
+    if outcome == "late":
+        assert player.listen.ready.wait(2) and not started.is_set()
+        update(61)
+        assert started.wait(2)
+    elif outcome == "absent":
+        assert player.listen.done.wait(2)
+        update(70)
+    else:
+        assert not player.holding
+    player.stop()
+    update(140)
+    assert not player.holding
+    assert len(attempts) == (2 if outcome in ("late", "absent") else 1)
+    assert started.is_set() == (outcome == "late")

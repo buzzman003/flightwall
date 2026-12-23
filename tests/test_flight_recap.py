@@ -123,3 +123,14 @@ def test_tracking_breaks_compare_actual_gate_time_and_position_intervals(tmp_pat
     del frames[5:9]
     private_json(path, data)
     assert flight_recap.recaps(tmp_path, config, check)[0]["tracking_gaps"]
+
+
+def test_broadcastify_count_separate_from_airframes(tmp_path, monkeypatch):
+    config, _, _ = _record(tmp_path)
+    activate(tmp_path)
+    before, = flight_recap.recaps(tmp_path, config, NOW)
+    monkeypatch.setattr(flight_recap, "markers", lambda *_: ("opaque",))
+    after, = flight_recap.recaps(tmp_path, config, NOW)
+    assert after == dict(before, broadcastify_bookmarks=1)
+    assert after["radio_matches"] == 0
+    assert not flight_recap.recaps(tmp_path, dict(config, guest_mode=True), NOW)

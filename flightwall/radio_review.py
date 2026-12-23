@@ -45,10 +45,13 @@ class Marker:
             callsign(flight.number), flight.origin, flight.destination, departure)
             and flight.start.timestamp()-3600 <= self.ts <= flight.end.timestamp()+900)
 
-    def label(self):
+    def channel(self):
         role, khz = api.CHANNELS[self.group]
+        return f"ATL {role}  {khz/1000:.3f} MHz"
+
+    def label(self):
         at = datetime.fromtimestamp(self.ts, timezone.utc)
-        return f"{at:%H:%M:%S} UTC   ATL {role}  {khz/1000:.3f} MHz"
+        return f"{at:%H:%M:%S} UTC   {self.channel()}"
 
 
 def _authority(root):
@@ -98,6 +101,14 @@ def remember(root, job, clip, now):
         pass  # Bookmark failure must never block a live call.
 
 
+def review_allowance(root, token, now):
+    try:
+        count = sum(item.token == token for item in _read(root, now, _authority(root)))
+        return min(count, 24) + 2 if count else 0
+    except _ERRORS:
+        return 0
+
+
 def markers(root, flight, now):
     if not root:
         return ()
@@ -119,8 +130,10 @@ class Review:
         self.rows = ()
         self.index = 0
         self.status = ""
+        self.empty = "REVIEW NOT ENABLED"
         self.opened = False
         self.worker = None
+        self.completed = False
         self.cancel = threading.Event()
         self.deadline = 0.
 
@@ -138,11 +151,25 @@ class Review:
         self.opened = True
         self.flight = flight
         self.rows = markers(self.root, flight, now)
+        self.empty = "REVIEW NOT ENABLED"
         if self.rows:
             try:
                 self.version = _version(self.root)
             except _ERRORS:
                 self.close()
+        elif self.root:
+            # A granted flight with no bookmark differs from a missing
+            # opt-in. Neither case needs a provider request.
+            try:
+                ident = callsign(flight.number)
+                for token, start in _authority(self.root).items():
+                    departure = datetime.fromtimestamp(start, timezone.utc)
+                    if (flight.start.timestamp() - 48*3600 <= start <= flight.end.timestamp() + 3600
+                            and token == leg_id(ident, flight.origin, flight.destination, departure.isoformat())):
+                        self.empty = "NO SAVED MATCH"
+                        break
+            except _ERRORS:
+                pass
 
     @property
     def busy(self):
@@ -177,6 +204,7 @@ class Review:
             self.status = "STOPPED"
             return
         self.cancel = threading.Event()
+        self.completed = False
         self.status = "LOOKING UP CALL..."
         self.worker = threading.Thread(target=self._play, args=(self.rows[self.index], self.cancel),
                                        name="flightwall-review", daemon=True)
@@ -189,6 +217,10 @@ class Review:
             return (not cancel.is_set() and time.monotonic() < self.deadline
                     and self.version == _version(self.root)
                     and item in markers(self.root, self.flight, datetime.now(timezone.utc)))
+
+        def report(message):
+            if not cancel.is_set():
+                self.status = message
 
         try:
             if not valid():
@@ -206,21 +238,35 @@ class Review:
             # both sides for the recording while accepting only the exact start.
             rows = [r for r in api.archive(credentials, item.group, item.ts-30, item.ts+30)
                     if r.group == item.group and r.ts == item.ts]
-            if len(rows) != 1 or not valid():
-                raise ValueError
+            if not valid():
+                return
+            if len(rows) != 1:
+                report("AMBIGUOUS ARCHIVE MATCH" if rows else "CALL MISSING IN ARCHIVE / RETRY")
+                return
             if not _reserve(self.root, item.token, clips=1):
                 self.status = "REVIEW LIMIT REACHED"
                 return
             raw = api.download(rows[0])
-            if not raw or sha256(raw).hexdigest() != item.digest:
-                raise ValueError
+            if not raw:
+                report("DOWNLOAD FAILED / RETRY")
+                return
+            if sha256(raw).hexdigest() != item.digest:
+                report("RECORDING CHANGED / SKIPPED")
+                return
             pair = audio.decode(raw)
-            if not pair or not valid():
-                raise ValueError
+            if not pair:
+                report("CANNOT DECODE RECORDING")
+                return
+            if not valid():
+                return
             self.status = "PLAYING ON TV"
             ok = play_hdmi(pair[0], cancel)
             if not cancel.is_set():
+                self.completed = bool(ok)
                 self.status = "FINISHED / ENTER TO REPLAY" if ok else "OUTPUT INTERRUPTED / RETRY"
+        except api.Backoff:
+            report("ARCHIVE ACCESS LIMITED / TRY LATER")
+        except api.Unavailable:
+            report("ARCHIVE UNAVAILABLE / RETRY")
         except Exception:
-            if not cancel.is_set():
-                self.status = "CALL UNAVAILABLE / RETRY"
+            report("CALL UNAVAILABLE / RETRY")

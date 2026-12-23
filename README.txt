@@ -1,3 +1,19 @@
+FLIGHT WALL 0.4.125 — PLAY THE RADIO CALLS IN 3D
+
+On the private TV, press S then P, select a flight and press R.
+Select a verified Broadcastify match with Up or Down. Enter plays just
+that call. V plays from that call through the rest, jumping to the
+recorded flight scene for each transmission. Esc stops the sequence.
+Calls are played at normal speed. The archive may take 11 minutes to
+update. Each lookup is metered. Missing or changed audio stops the run.
+Regular flight replay and automatic highlights do not start this lookup.
+
+The paired owner's recent flights separate Airframes captions from
+Broadcastify bookmarks. During supported flights, tap a LiveATC airport
+button in Where's Buzz to choose a feed in your browser. These external
+feeds can include other aircraft. They do not play automatically on TV.
+A flight number alone cannot identify a particular speaker.
+
 FLIGHT WALL 0.4.124 — FAMILY HOURS & CAMERAS
 
 In Companion, open Family hours & cameras, choose Show all eligible

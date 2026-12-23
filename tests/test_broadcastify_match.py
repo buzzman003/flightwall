@@ -27,6 +27,9 @@ from flightwall.broadcastify_match import delta_callsign, matches
     ("Delta490, contact departure 123.45, good day.", "DAL490"),
     ("DAL346, maintain 2500. Roger Delta three four six.", "DAL346"),
     ("Descending to 2500, heading 340, Delta 346.", "DAL346"),
+    ("Cleared to land runway two six right Delta twenty-four fifty-three.", "DAL2453"),
+    ("Cleared for takeoff 08 left Delta 123", "DAL123"),
+    ("Runway twenty seven right DAL2046", "DAL2046"),
 ])
 def test_exact_callsign(text, expected):
     assert delta_callsign(text) == expected
@@ -49,6 +52,9 @@ def test_exact_callsign(text, expected):
     "SWa22, Delta 346", "Delta 346, UAL 22", "Delta 346 and N123AB",
     "November Delta 346", "Southwest 346", "runway Delta 34",
     "Taxi via Delta 3, hold short", "exit at Delta two", "taxiway Delta 5",
+    "Runway 26 right Delta 3", "Left Delta 346", "Turn right Delta 346.",
+    "Runway 37 right Delta 346", "Runway 26 left Delta 346 hold short",
+    "Runway 26 right Delta 346 American 987",
 ])
 def test_unknown_or_ambiguous(text):
     assert delta_callsign(text) is None

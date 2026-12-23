@@ -1,3 +1,20 @@
+## 0.4.125 Radio call replay
+
+A deliberate V from Radio Only allows sequential, metered archive
+lookups for the selected flight, starting with the selected call.
+Require the same private review and listening grants, the displayed
+track, focus and current display lease. Cancel on loss of permission.
+Stop on an unsuccessful output or archive failure. Keep all audio in
+memory only during review. No automatic archive fetch from an ordinary
+replay. Live capture reserves a small share of its existing per-leg
+poll and clip ceilings for granted bookmarks. Allow delayed surface
+checks inside the existing age, geography and cost limits.
+A missing Airframes recording can be tried once more during the same
+eligible live flight. No Airframes recording is saved.
+Only an aggregate bookmark count joins the owner's existing recap.
+LiveATC opens on explicit tap in an external browser with a fixed
+airport code and no referrer. No automated retrieval or recording.
+
 ## 0.4.124 Family hours
 
 An explicit all scope in the private camera-rotation.json exception

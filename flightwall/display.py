@@ -2088,7 +2088,12 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
                              and not (sleeping or lost_focus or guest_hide_latch or settings_open or help_open
                                       or error or past.active or share.active or getattr(screen, "scene_unavailable", False))
                              and screen.gl and window_focused())
-            if (settings_open and settings_group == PAST_GROUP and past.flights and running
+            if past.show_calls:
+                if not (running and private_display_ready and backend_available and screen.gl
+                        and max_frames is None and window_focused() and not (error or sleeping or lost_focus
+                        or guest_hide_latch or help_open or share.active or getattr(screen, "scene_unavailable", False))):
+                    past.stop()
+            elif (settings_open and settings_group == PAST_GROUP and past.flights and running
                     and not (error or sleeping or lost_focus or guest_hide_latch or help_open or share.active)
                     and private_display_ready and backend_available and max_frames is None and window_focused()):
                 past.review.check(past.flights[past.selected], wall_now)
@@ -2228,7 +2233,9 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
                     if not config.get("motion_effects", True):
                         recorded["motion_disabled"] = True
                         state["scene_elapsed"] = 0.
-                    if screen.gl and not getattr(screen, "scene_unavailable", False):
+                    if past.show_calls:
+                        radio.stop()  # Only the explicit archive player owns HDMI.
+                    elif screen.gl and not getattr(screen, "scene_unavailable", False):
                         radio.update(recorded, recorded["history_key"], wall_now, now, past.seek_serial)
                     else:
                         radio.stop()
@@ -2337,7 +2344,8 @@ def run_gui(connection, *, windowed=False, max_frames=None, on_healthy=None,
                 # Decoder completion, not a slow process start, ends this turn.
                 # Keep automatic arrival priority and manual controls intact.
                 cursor.started_at = now
-            finishing_clip = cursor.key == "flight_scene" and radio.holding
+            finishing_clip = ((cursor.key == "flight_scene" and radio.holding)
+                              or (cursor.key == reel_key and radio.broadcast.replaying is not None))
             if (find_buzz and note_allowed and private_display_ready and not error
                     and not (settings_open or help_open or highlights.active or notes.job or finishing_clip)):
                 cursor.find_buzz(entries, now)

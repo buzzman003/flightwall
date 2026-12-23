@@ -102,6 +102,26 @@ def test_manual_review_fails_closed(tmp_path, library, issue):
     assert not review.play_hdmi.called
     if issue in ("budget", "new", "wrong_flight", "expired", "revoked"):
         assert not bc.api.archive.called
+    messages = {"budget":"REVIEW LIMIT", "new":"ARCHIVE PENDING", "duplicate":"AMBIGUOUS",
+                "offline":"ARCHIVE UNAVAILABLE", "empty":"CALL MISSING", "wrong_time":"CALL MISSING",
+                "bytes":"RECORDING CHANGED"}
+    if issue in messages:
+        assert messages[issue] in p.status
+
+
+def test_radio_only_distinguishes_no_grant_from_no_bookmark(tmp_path, library):
+    flight, now, _ = library
+    p = PastFlights(tmp_path)
+    p._history = Mock()
+    p._history.flights.return_value = [flight]
+    (tmp_path / review.BOOK).unlink()
+    p.refresh(CONFIG, now, 1)
+    p.review.open(flight, now)
+    assert "NO SAVED MATCH" in page(p)
+    (tmp_path / review.GRANT).unlink()
+    p.review.open(flight, now)
+    assert "REVIEW NOT ENABLED" in page(p)
+    assert not bc.api.archive.called
 
 
 def test_channel_priority_stays_bounded_and_exact():
@@ -154,3 +174,76 @@ def test_five_minute_focus_and_archive_retries_expired_url(tmp_path, monkeypatch
     assert bc.api.live.call_args_list[0].args[-2] == t-300
     assert bc.api.download.call_count == 2 and len(job.ready) == 1
     assert bc.audio.transcribe.call_count == 1
+
+
+def test_call_reel_starts_selected_plays_verified_calls_and_stops(tmp_path, library):
+    flight, now, call = library
+    import json
+    rec = json.loads((tmp_path/review.BOOK).read_text())[0]
+    private_json(tmp_path/review.BOOK, [dict(rec, ts=call.ts+i) for i in (-5, 0, 5)])
+    def fetch(_, group, start, end):
+        return [bc.api.Call(group, start+30, 2, "temporary")]
+    bc.api.archive.side_effect = fetch
+    flight.duration = (flight.end-flight.start).total_seconds()
+    flight.scene_at = lambda t: dict(history_key=flight.key, history_replay=True)
+    past = PastFlights(tmp_path)
+    past._history = Mock()
+    past._history.flights.return_value = [flight]
+    def key(k):
+        return past.handle(pygame.event.Event(pygame.KEYDOWN, key=k), CONFIG, now, 20.)
+    assert key(pygame.K_r) and key(pygame.K_DOWN) and key(pygame.K_v)
+    assert past.active and past.show_calls and not bc.api.archive.called
+    for i, ts in enumerate((call.ts, call.ts+5)):
+        view = past.scene(CONFIG, now, 21.+i)
+        past.review.worker.join(2)
+        assert view["history_elapsed"] == ts - flight.start.timestamp()
+        assert view["radio"]["channel"].startswith("ATL TWR")
+        assert view["radio"]["source"] == "Broadcastify"
+        assert bc.api.archive.call_args.args[2:] == (ts-30, ts+30)
+    assert past.scene(CONFIG, now, 24.) is None and not past.active
+    assert review.play_hdmi.call_count == 2 and past.review.index == 2
+    assert key(pygame.K_v) and key(pygame.K_ESCAPE)
+    assert not past.active and past.review.cancel.is_set()
+
+
+@pytest.mark.parametrize("stop", ["guest", "grant", "changed", "invalid_frame", "denied"])
+def test_call_reel_terminates_safely(tmp_path, library, stop):
+    import json
+    flight, now, call = library
+    rec = json.loads((tmp_path/review.BOOK).read_text())[0]
+    private_json(tmp_path/review.BOOK, [rec, dict(rec, ts=call.ts+5)])
+    flight.scene_at = lambda t: dict(history_key=flight.key, history_replay=stop != "invalid_frame")
+    past = PastFlights(tmp_path)
+    past._history = Mock()
+    past._history.flights.return_value = [flight]
+    for k in (pygame.K_r, pygame.K_v):
+        past.handle(pygame.event.Event(pygame.KEYDOWN, key=k), CONFIG, now, 20.)
+    if stop == "grant":
+        (tmp_path / review.GRANT).unlink()
+    if stop == "changed":
+        bc.api.download.return_value = b"changed"
+    if stop == "denied":
+        bc.api.archive.side_effect = bc.api.Backoff()
+    past.scene(CONFIG | {"guest_mode":stop=="guest"}, now, 21.)
+    if past.review.worker:
+        past.review.worker.join(2)
+    assert past.scene(CONFIG, now, 22.) is None and not past.active
+    assert bc.api.archive.call_count == int(stop in ("changed", "denied"))
+    assert not review.play_hdmi.called
+
+
+def test_saved_call_keeps_replay_room_inside_same_limit(tmp_path, library):
+    flight, now, call = library
+    row, = review.markers(tmp_path, flight, now)
+    for name in ("polls", "clips"):
+        assert bc._reserve(tmp_path, row.token, live_scan=True, **{name:bc._LIMITS[name]-3})
+        assert not bc._reserve(tmp_path, row.token, live_scan=True, **{name:1})
+    player = review.Review(tmp_path)
+    player.open(flight, now)
+    player.check(flight, now)
+    player.toggle()
+    player.worker.join(2)
+    assert player.completed
+    for name in ("polls", "clips"):
+        assert bc._reserve(tmp_path, row.token, **{name:2})
+        assert not bc._reserve(tmp_path, row.token, **{name:1})

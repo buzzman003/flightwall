@@ -43,6 +43,9 @@ class PastFlights:
         self._failed = False
 
     def stop(self):
+        if getattr(self, "show_calls", False):
+            self.review.close()
+        self.show_calls = False
         self._playing = None
         self._anchor = 0
         self._end_rendered = False
@@ -91,7 +94,7 @@ class PastFlights:
         if event.type == pygame.KEYDOWN:
             key = event.key
             if getattr(event, "repeat", False) and key in (
-                    pygame.K_SPACE, pygame.K_RETURN, pygame.K_ESCAPE, pygame.K_s, pygame.K_r, pygame.K_KP_ENTER):
+                    pygame.K_SPACE, pygame.K_RETURN, pygame.K_ESCAPE, pygame.K_s, pygame.K_r, pygame.K_v, pygame.K_KP_ENTER):
                 return True
         elif event.type == pygame.JOYBUTTONDOWN:
             if event.button in (6, 8):
@@ -115,6 +118,14 @@ class PastFlights:
                     self.review.close()
                 elif vertical:
                     self.review.select(1 if key == pygame.K_DOWN else -1)
+                elif key == pygame.K_v and self.review.rows and not self.review.busy:
+                    # The visible, private GL frame below must recheck the lease
+                    # before the first network request, even on a rapid double tap.
+                    self.show_calls = True
+                    self._playing = self.review.flight
+                    self.started_call = False
+                    self.seek_serial += 1
+                    self.hold(tick)
                 elif play:
                     self.review.toggle()
                 else:
@@ -137,6 +148,12 @@ class PastFlights:
         if not _allowed(config):
             self.clear()
             return True
+        if self.show_calls:
+            if key in (pygame.K_ESCAPE, pygame.K_s, pygame.K_v, pygame.K_r) or play:
+                self.review.cancel.set()
+                self.review.status = "STOPPED"
+                self._end_calls()
+            return True
         self._advance(tick)
         if key in (pygame.K_ESCAPE, pygame.K_s):
             self.stop()
@@ -152,6 +169,53 @@ class PastFlights:
             self.seek_serial += 1
         return True
 
+    def _end_calls(self):
+        # Leave the selector on the last call so a failed request is retryable.
+        self.show_calls = False
+        self.stop()
+
+    def _call_scene(self, flight, now, tick):
+        from datetime import datetime, timezone
+
+        player = self.review
+        player.check(flight, now)
+        if not player.rows:
+            self.stop()
+            return None
+        if self.started_call and not player.busy:
+            # Only an unbroken run of successful outputs may advance. In
+            # particular a 429 or changed recording stops the whole sequence.
+            if not player.completed or player.index + 1 >= len(player.rows):
+                self._end_calls()
+                return None
+            player.select(1)
+            player.check(flight, now)
+            if not player.rows:
+                self.stop()
+                return None
+            self.started_call = False
+            self.seek_serial += 1
+        item = player.rows[player.index]
+        delta = item.ts - flight.start.timestamp()
+        self.elapsed = max(0., min(delta, flight.duration))
+        view = flight.scene_at(self.elapsed)
+        if not view or not view.get("history_replay") or view.get("history_key") != flight.key:
+            self.stop()
+            return None
+        if not self.started_call:
+            player.toggle()
+            self.started_call = True
+        label = f"Call {player.index+1} of {len(player.rows)}"
+        if self.elapsed != delta:
+            label += "  /  Nearest recorded frame"
+        at = datetime.fromtimestamp(item.ts, timezone.utc).isoformat()
+        radio = dict(source="Broadcastify", channel=item.channel(),
+                     at=at, playing=player.status == "PLAYING ON TV", replay=True,
+                     text=f"{label}   /   {player.status}   /   ESC to stop")
+        self.hold(tick)
+        return dict(view, history_label=flight.label, history_elapsed=self.elapsed,
+                    history_duration=flight.duration, history_paused=False, history_speed=1, radio=radio)
+
     def scene(self, config, now, tick):
         if not _allowed(config):
             self.clear()
@@ -164,6 +228,12 @@ class PastFlights:
         if flight.end > now or flight.start < now - RETENTION:
             self.clear()
             return None
+        if self.show_calls:
+            try:
+                return self._call_scene(flight, now, tick)
+            except (AttributeError, KeyError, OSError, OverflowError, TypeError, ValueError, RuntimeError):
+                self.stop()
+                return None
         if self._end_rendered and not self.paused and tick > self._anchor:
             self.stop()
             return None
@@ -193,8 +263,10 @@ def draw_past_flights(draw, config, past):
         _text(draw, (48, 49), "RADIO ONLY  /  " + flights[past.selected].label, CYAN, max_width=364)
         _text(draw, (462, 49), "ATC", AMBER, align="right")
         if not review.rows:
-            _text(draw, (256, 99), "NO VERIFIED CALLS", WHITE, 2, align="center")
-            _text(draw, (256, 123), "Only matched calls with archive access appear here.", MUTED, align="center")
+            _text(draw, (256, 99), review.empty, WHITE, 2, align="center")
+            detail = ("This flight needs private listening and review access." if review.empty == "REVIEW NOT ENABLED"
+                      else "No verified call was bookmarked for this flight.")
+            _text(draw, (256, 123), detail, MUTED, align="center")
         for i in range(len(review.rows)):
             j = i - review.index // 5 * 5
             if 0 <= j < 5:
@@ -208,7 +280,9 @@ def draw_past_flights(draw, config, past):
         _text(draw, (48, 172), review.status or "Broadcastify / Archive audio plays on demand", CYAN)
         draw.line((48, 185, 462, 185), fill=LINE)
         _text(draw, (48, 192), "UP/DOWN SELECT   ENTER/A PLAY OR STOP   ESC/B BACK", WHITE)
-        _text(draw, (48, 207), "Archive calls can take 11 minutes to appear.", MUTED)
+        if review.rows:
+            _text(draw, (48, 207), "V  PLAY FROM HERE IN 3D   /   METERED ARCHIVE", AMBER)
+        _text(draw, (48, 221), "Archive calls can take 11 minutes to appear.", MUTED)
         return
     _text(draw, (48, 49), "LAST TWO OPERATING FLIGHTS", MUTED, tracking=1)
     _text(draw, (462, 49), "LOCAL REPLAY", AMBER, align="right")

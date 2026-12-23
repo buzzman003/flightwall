@@ -29,6 +29,8 @@ class RadioPlayback:
         self.root = Path(root) if root else None
         self.cache = RadioCache(root) if root else None
         self.live_seen = set()
+        self.pending_archive = {}
+        self.retrying = False
         self.listen = None
         self.broadcast = BroadcastifyRadio(self.root)
         self.channel = self.row = self.mark = self.session = None
@@ -70,6 +72,7 @@ class RadioPlayback:
                 if selected != self.airframes:
                     self.stop()
                     self._counts.clear()
+                    self.pending_archive.clear()
                     self.airframes = selected
                 if selected:
                     self.mark = None
@@ -139,6 +142,15 @@ class RadioPlayback:
         ident = (callsign(scene.get("number")) if self.airframes and live_departure
                  and serial is None and not replay and not paused else None)
         if self.listen and not self.listen.advance(live_departure, ident, now):
+            job = self.listen
+            if (not self.retrying and job.done.is_set() and job.archive_pending
+                    and job.departure == live_departure and job.ident == ident
+                    and job.heard <= now < job.heard + lookback - timedelta(seconds=45)):
+                # Keep only a few opaque IDs through the next card rotation.
+                # A replay, stale leg or changed grant cannot request the retry.
+                if len(self.pending_archive) >= 8:
+                    self.pending_archive.pop(next(iter(self.pending_archive)))
+                self.pending_archive[key, self.row["id"]] = tick + 45, job.generation, job.token
             self.listen = None
         if self.row:
             if paused:
@@ -154,10 +166,13 @@ class RadioPlayback:
         if not self.row and not paused:
             for row in self.rows:
                 uid = row["id"]
-                if uid in self.played or (not replay and uid in self.live_seen):
+                retry = self.pending_archive.get((key, uid)) if ident else None
+                if not retry and (uid in self.played or (not replay and uid in self.live_seen)):
                     continue
                 moment = datetime.fromisoformat(row["at"])
                 if not self.after <= moment <= stamp or (not replay and now-moment > lookback):
+                    continue
+                if retry and tick < retry[0]:
                     continue
                 data = None if self.airframes else self.cache.sound(key, row)
                 self.channel = _play(data) if data else None
@@ -171,7 +186,15 @@ class RadioPlayback:
                             token = leg_id(ident, scene.get("origin"), scene.get("destination"), live_departure)
                         except (ValueError, TypeError, OverflowError):
                             token = None
-                        self.listen = LiveCall.begin(self.root, live_departure, ident, row, now, token)
+                        self.retrying = bool(retry)
+                        if retry:
+                            self.pending_archive.pop((key, uid))
+                        if not retry or token == retry[2]:
+                            self.listen = LiveCall.begin(self.root, live_departure, ident, row, now, token,
+                                                         retry_generation=retry[1] if retry else None)
+                        if retry and not self.listen:
+                            self.row = None
+                            continue
                 self.played.add(uid)
                 if not replay:
                     if len(self.live_seen) >= 600:

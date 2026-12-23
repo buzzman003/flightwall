@@ -41,6 +41,7 @@ _ARCHIVE_DELAY = 610
 _CATCHUP_SECONDS = 180
 _CATCHUP_INTERVAL = 360
 _CATCHUPS_PER_CHANNEL = 3
+_TARGET_INTERVAL = 165
 _HDMI_BYTES_PER_SECOND = 48_000 * 2 * 2
 
 
@@ -58,7 +59,7 @@ def granted(root, token, departure, now):
             == stamp(departure).astimezone(zone).date().isoformat())
 
 
-def _reserve(root, token, *, alternate=False, **charges):
+def _reserve(root, token, *, alternate=False, live_scan=False, **charges):
     """Reserve before spending. The developer account's dollar cap also applies."""
     with _file_lock(root, ".broadcastify.lock", _LOCK):
         try:
@@ -75,6 +76,13 @@ def _reserve(root, token, *, alternate=False, **charges):
                 return False
             counts[name] += charges.get(name, 0)
             if counts[name] > limit:
+                return False
+        # Near exhaustion keep one on-demand review per saved match
+        # (plus two retries) within, never on top of, the existing cap.
+        if live_scan and any(k in charges and counts[k] > _LIMITS[k]-26 for k in ("polls", "clips")):
+            from .radio_review import review_allowance
+            keep = review_allowance(root, token, datetime.now(timezone.utc))
+            if any(k in charges and counts[k] > _LIMITS[k]-keep for k in ("polls", "clips")):
                 return False
         # Leave the final third of the leg's speech allowance for new calls.
         if alternate and counts["seconds"] > _LIMITS["seconds"] * 2 // 3:
@@ -128,6 +136,21 @@ def priority_channels(scene, now):
     return tuple(g for g, (_, frequency) in api.CHANNELS.items() if frequency in khz)
 
 
+def _surface_channels(scene, groups):
+    """Cover final, rollout, taxi and initial climb even without a runway fix."""
+    phase = scene["phase"]
+    if phase in ("taxi_in", "taxi_out", "rollout"):
+        roles = ("TWR", "GND")
+    elif phase == "airborne" and scene["destination"] == "ATL" and scene["remaining_miles"] <= 20:
+        roles = ("APP", "TWR")
+    elif phase == "airborne" and scene["origin"] == "ATL" and distance_miles(
+            (scene["longitude"], scene["latitude"]), scene["origin_lonlat"]) <= 20:
+        roles = ("DEP", "TWR")
+    else:
+        return ()
+    return tuple(g for g in groups if api.CHANNELS[g][0] in roles)
+
+
 def _next_group(groups, priority, attempts, now):
     # Every group gets a first pass. Then weight by time since last visit.
     return max(groups, key=lambda g: (g not in attempts,
@@ -144,7 +167,7 @@ class Clip:
 
     def caption(self, now):
         role, khz = api.CHANNELS[self.group]
-        return dict(id=f"bc-{self.group}-{self.ts}", source="Broadcastify", playing=True, text=self.text,
+        return dict(id=f"bc-{self.group}-{self.ts}", source="Broadcastify", playing=True, text=self.text[:200],
                     at=datetime.fromtimestamp(self.ts, timezone.utc).isoformat(),
                     age_minutes=int(now.timestamp() - self.ts) // 60,
                     channel=f"ATL {role} {khz / 1000:.3f}")
@@ -173,7 +196,9 @@ def recognize(call, key, ident, allowed, reserve, report=lambda event: None):
                 report("alternate_matched")
     if matches(words, ident) and allowed():
         report("matched")
-        return Clip(call.group, call.ts, "".join(c for c in words if c.isprintable())[:200], pcm,
+        # A pilot may read back the clearance before the callsign. The
+        # bookmark and highlights both recheck the full in-memory match.
+        return Clip(call.group, call.ts, "".join(c for c in words if c.isprintable()), pcm,
                     sha256(raw).hexdigest())
     return None
 
@@ -292,6 +317,7 @@ class _Receiver:
         self.departure, self.token, self.groups = departure, token, groups
         self.priority = ()
         self.targets = {}
+        self.surface = {}
         self.generation = self._files()
         self.deadline = time.monotonic() + 4
         self.cancel = threading.Event()
@@ -301,12 +327,18 @@ class _Receiver:
         self.replays = replays
         self.worker = threading.Thread(target=self._run, name="flightwall-atl-receiver", daemon=True)
 
-    def tune(self, groups, priority, now):
+    def tune(self, groups, priority, now, surface=()):
         self.priority = priority if groups else ()
         self.groups = tuple(dict.fromkeys(self.priority + groups))
         # Keep recent ground/tower targets for delayed uploads after handoff.
         self.targets = {g:t for g,t in self.targets.items() if now-t < _AGE}
         self.targets.update(dict.fromkeys(self.priority, now))
+        # Don't consume all the archive checks on preflight / distant
+        # approach. Only supplement when the archive reaches these times.
+        windows = {g:w for g,w in self.surface.items() if now-w[1] < _AGE}
+        for group in surface:
+            windows[group] = (windows.get(group, (now, now))[0], now)
+        self.surface = windows
 
     def _files(self):
         return tuple(_generation(self.root / name) for name in _FILES)
@@ -342,7 +374,7 @@ class _Receiver:
             return False
 
     def reserve(self, *, alternate=False, **charges):
-        if not self.allowed() or not _reserve(self.root, self.token, alternate=alternate, **charges):
+        if not self.allowed() or not _reserve(self.root, self.token, alternate=alternate, live_scan=True, **charges):
             if not alternate:
                 self.cancel.set()
             return False
@@ -365,6 +397,7 @@ class _Receiver:
         earliest = max(int(midnight.timestamp()), int(start.timestamp()) - 3600)
         attempts, polls, seen, waiting = {}, {}, {}, deque(maxlen=100)
         next_poll = 0.
+        last_was_archive = False
         focused, retries = set(), set()
         while self.allowed():
             now = int(time.time())
@@ -374,11 +407,19 @@ class _Receiver:
             # Keep the last 15 minutes searchable when leaving the ATL area.
             # A delayed check replaces a poll. Never overlap paid requests.
             delayed_start = now - _ARCHIVE_DELAY - _CATCHUP_SECONDS
+            for g, (start, end) in self.surface.items():
+                # Wait for the archive to reach the first actual observation.
+                # Stop as soon as a scan has covered the handoff.
+                if (start < now-_ARCHIVE_DELAY and now-end < _AGE
+                        and self.catchups.get(g, (0, 0))[1]-_ARCHIVE_DELAY <= end):
+                    targets[g] = max(end, targets.get(g, 0))
+            allow_archive = not groups or not last_was_archive
             overdue = [g for g, t in targets.items() if g not in groups and g in polls
-                       and now - self.catchups.get(g, (0, 0))[1] >= 165
-                       and earliest <= delayed_start <= t]
+                       and allow_archive and now - self.catchups.get(g, (0, 0))[1] >= _TARGET_INTERVAL
+                       and earliest <= delayed_start and now-t < _AGE]
             if (groups or overdue) and now >= earliest and time.monotonic() >= next_poll:
-                group = overdue[0] if overdue else _next_group(groups, priority, attempts, now)
+                group = (min(overdue, key=lambda g: self.catchups.get(g, (0, 0))[1])
+                         if overdue else _next_group(groups, priority, attempts, now))
                 # Start live. Occasionally use the group's recent archive
                 # instead, to recover late uploads and calls before startup.
                 since = max(earliest, now - 300, polls.get(group, now - 65) - 20)
@@ -390,17 +431,19 @@ class _Receiver:
                 archive_start = archive_end - _CATCHUP_SECONDS
                 targeted = group in targets
                 # Overlap successive targeted windows, capped at 15 minutes of age.
-                if targeted and last:
-                    archive_start = max(earliest, now-_AGE+1, min(archive_start, last-_ARCHIVE_DELAY))
-                catchup = (not first_focus and group in polls and archive_start >= earliest
+                if targeted:
+                    previous = last-_ARCHIVE_DELAY if last else archive_start
+                    archive_start = max(earliest, now-_AGE+1, min(archive_start, previous, targets[group]-1))
+                catchup = (allow_archive and not first_focus and group in polls and delayed_start >= earliest
                            and since > archive_end and
-                           (targeted and now-last >= 165 or
+                           (targeted and now-last >= _TARGET_INTERVAL or
                             count < _CATCHUPS_PER_CHANNEL and now-last >= _CATCHUP_INTERVAL))
                 if overdue and not catchup:
                     self.cancel.wait(.4)
                     continue
                 if not self.reserve(polls=1):
                     return
+                last_was_archive = catchup
                 attempts[group] = now
                 try:
                     if catchup:
@@ -420,6 +463,7 @@ class _Receiver:
                     else:
                         # An archive read says nothing about new live calls.
                         polls[group] = now
+                        self.report("live_ok")
                         if first_focus:
                             focused.add(group)
                     if rows:
@@ -442,7 +486,10 @@ class _Receiver:
                 continue
             row, archived = waiting.popleft()
             signature = (row.group, row.ts)
-            if not 0 <= time.time() - row.ts < _AGE or signature in self.recent:
+            if not 0 <= time.time() - row.ts < _AGE:
+                self.report("queue_expired")
+                continue
+            if signature in self.recent:
                 continue
             if not self.reserve(clips=1):
                 return
@@ -510,17 +557,18 @@ class BroadcastifyRadio:
             token = leg_id(ident, scene["origin"], scene["destination"], departure)
             groups = channels(scene, now)
             priority = priority_channels(scene, now) if groups else ()
+            surface = _surface_channels(scene, groups) if groups else ()
             job = self.receiver
             if job and job.cancel.is_set() and job.token == token:
                 self.close()
                 self.check_at = tick + 300
                 return
             if job and job.token == token and job.allowed():
-                job.tune(groups, priority, int(now.timestamp()))
+                job.tune(groups, priority, int(now.timestamp()), surface)
                 job.deadline = time.monotonic() + 4
                 while job.ready and now.timestamp() - job.ready[0].ts >= _AGE:
                     job.ready.popleft()
-                if not groups and not job.targets and not job.ready and not self.playing:
+                if not groups and not job.targets and not job.surface and not job.ready and not self.playing:
                     self.close()
                 return
             self.close()
@@ -531,7 +579,7 @@ class BroadcastifyRadio:
                     self.catchup_token, self.catchups = token, {}
                 self.receiver = _Receiver(self.root, key, ident, departure, token, groups,
                                           self.recent, self.catchups, self.replays)
-                self.receiver.tune(groups, priority, int(now.timestamp()))
+                self.receiver.tune(groups, priority, int(now.timestamp()), surface)
                 self.receiver.worker.start()
         except (OSError, ValueError, TypeError, KeyError, RecursionError, RuntimeError, OverflowError):
             self.close()

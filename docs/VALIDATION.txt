@@ -1,3 +1,14 @@
+0.4.125 — Receiver coverage and on-demand replay
+Exercise incomplete and late recordings, terminal runway readbacks,
+metering, wrong bytes, cancellation, lost grants, selected-call start,
+and separate owner recap counts. Synthetic checks use fake radio and
+HDMI output. A separate private archive lookup successfully verified
+a prior saved match and decoded its audio silently on Batocera.
+No household audio, receipt, identifiers or credentials are shipped.
+A living-room listening check and a new live operating leg remain
+necessary to assess coverage and perceived audio. A callsign can be
+spoken by either side of the exchange. No LiveATC automation enabled.
+
 0.4.124 FAMILY HOURS
 
 Verify camera-only and full rotation with the static timer expired, an

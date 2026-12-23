@@ -22,11 +22,16 @@ const line=()=>{},node=(tag,text)=>({tag,text,append(el){this.credit=el;}}),cont
 const flight={number:'DL1234',origin:'NAS',destination:'ATL',phase:'planned'};
 for(const route of [flight,{...flight,origin:'ATL',destination:'VPS'}]){
   drawBuzz(route);
-  assert.equal(children.length,4);
+  assert.equal(children.length,7);
   assert.match(children[0].label,/Listen at ATL/);
   assert.match(children[1].text,/receiver is online/);
-  assert.equal(children[3].credit.href,"https://airframes.io/");
+  assert.equal(children.at(-1).credit.href,"https://airframes.io/");
   assert.deepEqual(opens,[]);
+  for(const code of [route.origin,route.destination]){
+    children.find(el=>el.label==='LiveATC · '+code+' ↗').click();
+    const station=({ATL:'KATL',NAS:'MYNN',VPS:'KVPS'})[code];
+    assert.deepEqual(opens.pop(),['https://www.liveatc.net/search/?icao='+station,'_blank','noopener,noreferrer']);
+  }
   children[0].click();
   assert.deepEqual(opens.pop(),['https://atc.airframes.io/airports/katl/','_blank','noopener,noreferrer']);
 }
@@ -38,7 +43,7 @@ for(const route of [{...flight,destination:'MIA',next_destination:'ATL'}, {...fl
   radio.click();
   assert.deepEqual(opens.pop(),['https://atc.airframes.io/','_blank','noopener,noreferrer']);
 }
-for(const route of [{...flight,destination:'MIA',number:'AA1234'},null]){
+for(const route of [{...flight,origin:'ZZZ',destination:'MIA',number:'AA1234'},null]){
   drawBuzz(route);
   assert(!children.some(el=>el.click));
   assert.deepEqual(opens,[]);

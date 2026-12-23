@@ -157,6 +157,7 @@ class LiveCall:
         self.start = threading.Event()
         self.playing = threading.Event()
         self.done = threading.Event()
+        self.archive_pending = False
         self.root = root
         self.departure = departure
         self.ident = callsign
@@ -178,7 +179,7 @@ class LiveCall:
             return False
 
     @classmethod
-    def begin(cls, root, departure, callsign, caption, now, token=None):
+    def begin(cls, root, departure, callsign, caption, now, token=None, *, retry_generation=None):
         try:
             if (not departure or not isinstance(callsign, str) or not re.fullmatch(r"DAL[1-9][0-9]{0,3}", callsign)
                     or caption.get("source") != "Airframes.io" or not channel_label(caption.get("frequency"))
@@ -186,6 +187,8 @@ class LiveCall:
                     or not _permitted(root, departure, now, token)):
                 return None
             job = cls(root, departure, callsign, caption, now, token)
+            if retry_generation is not None and job.generation != retry_generation:
+                return None
             job.worker.start()
             return job
         except (KeyError, TypeError, RuntimeError, OSError, ValueError, OverflowError):
@@ -198,6 +201,12 @@ class LiveCall:
             client = AirframesClient(self.root)
             rows = client.transmissions(caption["frequency"], self.heard, now)
             match = _match(rows, caption, self.ident, self.heard)
+            # Captions can precede indexing. Retry only a successful lookup
+            # missing the call, never ambiguous audio, errors or throttling.
+            if not match and client.status == "ready" and not any(
+                    isinstance(r.get("transcript"), dict)
+                    and self.ident in (r["transcript"].get("callsigns") or ()) for r in rows):
+                self.archive_pending = self._allowed(now)
             del rows
             if not match or time.monotonic() >= self.limit or not self._allowed(now):
                 return

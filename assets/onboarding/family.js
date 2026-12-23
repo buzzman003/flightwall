@@ -575,6 +575,18 @@ function drawBuzz(b,highlightsReady) {
       },'wide');
       $('flightDetails').append(listen,help);
     }
+    const stations=new Map([['ATL','KATL'],['GRR','KGRR'],['NAS','MYNN'],['CHS','KCHS'],['VPS','KVPS']]);
+    const choices=[...new Set([b.origin,b.destination])].filter(code=>stations.has(code));
+    if(choices.length){
+      const guide=node('p','Manual listening opens LiveATC in your browser. Choose a feed there. It may include other flights.');
+      guide.className='hint';
+      $('flightDetails').append(guide);
+      for(const code of choices){
+        $('flightDetails').append(control('LiveATC · '+code+' ↗',()=>{
+          window.open('https://www.liveatc.net/search/?icao='+stations.get(code),'_blank','noopener,noreferrer');
+        },'wide'));
+      }
+    }
     const flight=/^(?:DL|DAL)\s*0*([1-9][0-9]{0,3})$/.exec(b.number);
     if(flight) {
       const call='DAL'+flight[1];
@@ -701,11 +713,11 @@ function drawFlightReport(report) {
     off.length?'No ground or tower feeds · '+off.join(' & '):
     full?'Ground and tower live · '+airports.map(a=>a.code).join(' & '):
     partial?'Partial radio coverage':airports.some(a=>a.state==='pending')?'Checking airport coverage…':'Radio coverage uncertain';
-  $('radioHeadline').textContent=headline;
+  $('radioHeadline').textContent=(current?'Airframes · ':'')+headline;
   if(current){
     const route=airports.map(a=>a.code).join(' → ');
     add(body,'p',current.number+'  ·  '+route+'  ·  '+at(current.start),'currentLeg');
-    const email=['Airport radio coverage',headline,''];
+    const email=['Airframes airport radio coverage',headline,''];
     for(const airport of airports){
       const card=add(body,'article','');
       add(card,'h3',airport.code+'  ·  '+(airport.role==='departure'?'Departure':'Arrival'));
@@ -756,10 +768,13 @@ function drawFlightReport(report) {
     if(!leg.in_at)add(card,'p','Gate arrival unconfirmed.');
     const duration=leg.block_minutes;
     const items=[duration!=null?Math.floor(duration/60)+'h '+duration%60+'m gate to gate':'',
-      leg.radio_matches==null?'Radio count unavailable':leg.radio_matches+' matched captions',
+      leg.radio_matches==null?'Airframes count unavailable':'Airframes · '+leg.radio_matches+' matched captions',
+      leg.broadcastify_bookmarks?'Broadcastify · '+leg.broadcastify_bookmarks+
+        (leg.broadcastify_bookmarks===1?' saved match':' saved matches'):'',
       leg.tracking_gaps?'Tracking gaps':''];
     add(card,'p',items.filter(Boolean).join(' · '),'hint');
   }
+  if(past.length)add(body,'p','Broadcastify calls are separate. On the TV, press S then P, choose a flight and press R. Enter plays one call. V plays from that call in 3D.','hint');
   add(body,'p','Airport receivers can change. Approach and center coverage may differ. Family display only.','hint');
   const credit=add(body,'a','Airframes.io and its community of feeders','hint');
   credit.href='https://airframes.io/';credit.target='_blank';credit.rel='noopener noreferrer';

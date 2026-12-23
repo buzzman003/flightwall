@@ -308,6 +308,70 @@ def test_archive_backoff_never_falls_through_to_live(tmp_path, monkeypatch):
     assert bc.read_private_exchange(tmp_path, bc.USAGE, 8192)[token]["polls"] == 3
 
 
+def test_touchdown_without_a_runway_hint_still_gets_late_tower_audio(tmp_path, monkeypatch):
+    radio, state, _, token = setup_radio(tmp_path, monkeypatch)
+    radio.broadcast.observe(state, state["config"], NOW, 10, True)
+    job = radio.broadcast.receiver
+    ts = int(NOW.timestamp())
+    group = "c-71149"
+    # The three best-effort checks already ran on approach. The crew
+    # leaves the tower channel before its archive catches up.
+    job.catchups[group] = (bc._CATCHUPS_PER_CHANNEL, ts-200)
+    scene = dict(phase="rollout", destination="ATL", origin="GRR")
+    job.tune((group,), (), ts, bc._surface_channels(scene, (group,)))
+    def handoff(*args):
+        job.tune((), (), ts+30)
+        return []
+    live = Mock(side_effect=handoff)
+    archive = Mock(return_value=[bc.api.Call(group, ts+3, 2, "private-url")])
+    monkeypatch.setattr(bc.api, "live", live)
+    monkeypatch.setattr(bc.api, "archive", archive)
+    monkeypatch.setattr(bc.api, "download", lambda call: b"audio")
+    monkeypatch.setattr(bc.audio, "decode", lambda data: (b"pcm", b"speech"))
+    # The callsign at the end must still be recognized by the bookmark
+    # and highlights check, even if the TV caption is shorter.
+    transcript = "Readback, " * 21 + "cleared to land runway two six right Delta 123."
+    monkeypatch.setattr(bc.audio, "transcribe", Mock(return_value=transcript))
+    remember = Mock()
+    monkeypatch.setattr("flightwall.radio_review.remember", remember)
+    _poll_times(job, monkeypatch, [0, 590, 815, 895, 1100])
+    assert live.call_count == archive.call_count == remember.call_count == 1
+    start, end = archive.call_args.args[-2:]
+    assert ts+815-bc._AGE < start <= ts+3 <= end == ts+815-bc._ARCHIVE_DELAY
+    [clip] = job.ready
+    assert clip.text == transcript and len(clip.caption(NOW)["text"]) == 200
+    stats = bc.read_private_exchange(tmp_path, "broadcastify-results.json", 16384)[token]
+    assert stats["live_ok"] == stats["archive_ok"] == stats["recovered_123850"] == 1
+    assert bc.read_private_exchange(tmp_path, bc.USAGE, 8192)[token] == dict(polls=2, clips=1, seconds=1)
+
+
+def test_delayed_scans_yield_to_live_audio(tmp_path, monkeypatch):
+    radio, state, _, _ = setup_radio(tmp_path, monkeypatch)
+    radio.broadcast.observe(state, state["config"], NOW, 10, True)
+    job = radio.broadcast.receiver
+    job.groups = ("c-71146", "c-71147")
+    job.priority = ()
+    job.deadline = 10000
+    seen = []
+    elapsed = [0]
+    monkeypatch.setattr(bc, "time", SimpleNamespace(
+        time=lambda: NOW.timestamp() + elapsed[0], monotonic=lambda: elapsed[0]))
+    def advance(seconds):
+        elapsed[0] += 20
+        if elapsed[0] >= 120:
+            job.cancel.set()
+    def read(kind):
+        def fetch(*args):
+            seen.append(kind)
+            return []
+        return fetch
+    monkeypatch.setattr(job.cancel, "wait", advance)
+    monkeypatch.setattr(bc.api, "live", read("live"))
+    monkeypatch.setattr(bc.api, "archive", read("archive"))
+    job._receive()
+    assert seen == ["live", "live", "archive", "live", "live", "archive"]
+
+
 def test_archive_shares_live_grant_and_poll_ceiling(tmp_path, monkeypatch):
     radio, state, _, token = setup_radio(tmp_path, monkeypatch)
     radio.broadcast.observe(state, state["config"], NOW, 10, True)
