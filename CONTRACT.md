@@ -1,3 +1,43 @@
+## 0.4.126 Matching Atlanta calls and replay captions
+
+Live handoffs can also come from exact spoken calls or approved routine
+uplinks on the same leg. Treat them as short-lived search hints only.
+Never infer aircraft settings, clearances or speaker identity. For the
+optional uncaptioned Airframes path, require the additional per-leg
+airframes-transcribe.json opt-in, active receiver, matching facility and
+channel, bounded single recording and shared speech budget. Require two
+exact callsign passes before live playback and agreement on the target
+before following another switch. No raw Airframes audio, archive links
+or AI transcripts from this path persist in Flight Wall.
+
+The optional Airframes search follows the exact leg even outside Atlanta.
+Use only the relevant endpoint of a live flight for local ground or tower
+searches. A bare channel must resolve to one live ground or tower service
+at that endpoint. Without a frequency, check one covered channel for the
+requested role per poll. Never substitute another channel for an explicit
+frequency. Broadcastify requests remain limited to Atlanta.
+
+For cross-provider caption lookup, only a single tagged, untruncated
+Airframes caption on the same operating track with an exact callsign and
+an approved Atlanta facility, role and
+frequency can guide a live scan or a private M lookup. The live reader
+uses existing poll slots. A targeted archive lookup spans at most one
+minute, respects the delay and requires one overlapping transmission.
+Independently transcribe the Broadcastify recording without sending a
+flight number or reference text. Require the exact callsign and matching
+instruction before adding a targeted result. Independent Broadcastify
+scanning continues when no caption is available. Neither source identifies
+an individual speaker. No LiveATC or Enhanced Radar retrieval is added.
+
+M is explicit and metered. Require a focused private review, a single
+matching planned leg in both Broadcastify grants and the Airframes grant,
+a retained track and an unexpired local caption. Recheck before spending
+and before accepting a result. Never use the historical grant for live
+capture or request historical Airframes audio. Only the existing marker
+fields survive. Enter and V can request one AI caption per verified digest
+per visit within the leg allowance. Loss of caption access alone must not
+block separately verified playback. No audio or new transcript on disk.
+
 ## 0.4.125 Radio call replay
 
 A deliberate V from Radio Only allows sequential, metered archive

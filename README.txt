@@ -1,3 +1,33 @@
+FLIGHT WALL 0.4.126 — FIND A CALL BY ITS CAPTION
+
+On an authorized operating flight, a matched radio instruction or a
+supported ACARS handoff can point the live scanner to the next channel.
+Airframes works beyond Atlanta where receivers are available. Broadcastify
+still covers Atlanta only. The callsign can identify either side of a
+conversation. It cannot identify the pilot.
+Optional OpenAI transcription of Airframes audio is off by default.
+See docs/FEEDS.txt for permissions, costs and coverage limits.
+
+In Settings, press P for Past Flights, select a flight and press R.
+Opening Radio Only is free. If M appears, a saved Airframes caption
+can help find a missing Atlanta recording. Press M once to check the
+next caption against Broadcastify Calls. A successful lookup selects
+the verified recording. Press Enter to listen or V to play in 3D.
+Esc leaves the list. No audio plays just because you searched.
+
+The TV shows AI captions during manual playback when it can confirm
+the callsign again. A caption can be wrong. A controller or a pilot can
+say the flight number. The recording is the actual received audio.
+Archive reads and transcription use the existing metered services.
+The TV keeps a bookmark, then fetches the original again at playback.
+It discards audio after review and clears the new captions on exit.
+
+While listening live, a recent Airframes caption can also guide the
+Atlanta scan. If neither receiver captured the call, the TV cannot
+recreate it. Broadcastify still works without Airframes coverage.
+Airframes.io and its community of feeders supply the original caption
+when available. https://airframes.io
+
 FLIGHT WALL 0.4.125 — PLAY THE RADIO CALLS IN 3D
 
 On the private TV, press S then P, select a flight and press R.

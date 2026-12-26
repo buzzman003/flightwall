@@ -1,6 +1,7 @@
 """No real identities, archive traffic, speech services or HDMI output."""
 from datetime import datetime, timedelta
 from hashlib import sha256
+from threading import Event
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -38,6 +39,7 @@ def library(tmp_path, monkeypatch):
     monkeypatch.setattr(bc.api, "archive", Mock(return_value=[call]))
     monkeypatch.setattr(bc.api, "download", Mock(return_value=b"verified"))
     monkeypatch.setattr(bc.audio, "decode", Mock(return_value=(b"pcm", b"speech")))
+    monkeypatch.setattr(bc.audio, "transcribe", Mock(return_value=None))
     monkeypatch.setattr(review, "play_hdmi", Mock(return_value=True))
     return flight, now, call
 
@@ -65,6 +67,151 @@ def test_radio_only_select_play_and_repeat(tmp_path, library):
     assert "1 VERIFIED CALL" in page(past)
     assert all(x not in (tmp_path/review.BOOK).read_text() for x in
                ("private-url", "sensitive", "DL123", "pcm", "verified", "ATL", "GRR"))
+
+
+def test_captions_on_radio_only_and_3d_share_one_metered_attempt_per_visit(tmp_path, library):
+    flight, now, _ = library
+    flight.scene_at = lambda t: dict(history_key=flight.key, history_replay=True)
+    past = PastFlights(tmp_path)
+    past._history = Mock()
+    past._history.flights.return_value = [flight]
+    p = past.review
+    def key(code):
+        assert past.handle(pygame.event.Event(pygame.KEYDOWN, key=code), CONFIG, now, 20.)
+    speech = b"x" * 32002
+    words = "Delta one two three, cleared for takeoff runway two six right."
+    bc.audio.decode.return_value = (b"pcm", speech)
+    bc.audio.transcribe.return_value = words
+    key(pygame.K_r)
+    assert "metered archive audio and AI captions" in page(past)
+    assert not bc.audio.transcribe.called
+    token = p.rows[0].token
+    for mode in (pygame.K_RETURN, pygame.K_v):
+        began, finish = Event(), Event()
+        def output(data, cancel):
+            if data == b"pcm":
+                began.set()
+            return finish.wait(3) and not cancel.is_set()
+        review.play_hdmi.side_effect = output
+        p.check(flight, now)
+        key(mode)
+        if mode == pygame.K_v:
+            past.scene(CONFIG, now, 21.)
+        try:
+            assert began.wait(2) and p.caption == words
+            if mode == pygame.K_RETURN:
+                text = page(past)
+                assert words in text and "AI caption may be wrong" in text and "STOP" in text
+            else:
+                view = past.scene(CONFIG, now, 22.)
+                assert view["radio"]["text"] == words and view["radio"]["playing"]
+                assert "Call 1 of 1" in view["chapter"] and "ESC" in view["chapter"]
+                (tmp_path / "openai.key").unlink()
+                hidden = past.scene(CONFIG, now, 22.1)["radio"]
+                assert hidden["playing"] and words not in hidden["text"]
+                assert hidden["id"] != view["radio"]["id"]
+        finally:
+            finish.set()
+            p.worker.join(2)
+        assert p.completed and not p.caption
+        if mode == pygame.K_v:
+            assert past.scene(CONFIG, now, 23.) is None
+        else:
+            key(pygame.K_DOWN)
+            assert not p.caption
+    bc.audio.transcribe.assert_called_once_with("fake", speech)
+    assert bc.read_private_exchange(tmp_path, bc.USAGE, 8192)[token] == dict(polls=2, clips=2, seconds=2)
+    assert all(words.encode() not in file.read_bytes() for file in tmp_path.iterdir() if file.is_file())
+    key(pygame.K_ESCAPE)
+    assert not p._captions and not p.opened
+    (tmp_path / "openai.key").write_bytes(b"fake")
+    (tmp_path / "openai.key").chmod(0o600)
+    key(pygame.K_r)
+    p.check(flight, now)
+    key(pygame.K_RETURN)
+    p.worker.join(2)
+    assert p.completed and bc.audio.transcribe.call_count == 2
+
+
+@pytest.mark.parametrize("action", ["stop", "select", "close"])
+def test_interrupting_playback_clears_the_displayed_caption(tmp_path, library, action):
+    flight, now, _ = library
+    p = review.Review(tmp_path)
+    p.open(flight, now)
+    p.check(flight, now)
+    bc.audio.transcribe.return_value = "Delta 123, runway two six right."
+    observed = []
+    def output(data, cancel):
+        observed.append(p.caption)
+        if action == "stop":
+            p.toggle()
+        elif action == "select":
+            p.select(1)
+        else:
+            p.close()
+        observed.append(p.caption)
+        return not cancel.is_set()
+    review.play_hdmi.side_effect = output
+    p.toggle()
+    p.worker.join(2)
+    assert observed == [bc.audio.transcribe.return_value, ""]
+    assert not p.completed and p.cancel.is_set()
+
+
+@pytest.mark.parametrize("issue", ["missing_key", "key_changed", "budget", "failed", "wrong_flight",
+                                   "ambiguous", "no_callsign", "empty"])
+def test_verified_audio_survives_unavailable_or_untrusted_caption(tmp_path, library, issue):
+    flight, now, _ = library
+    p = review.Review(tmp_path)
+    p.open(flight, now)
+    p.check(flight, now)
+    if issue == "missing_key":
+        (tmp_path / "openai.key").unlink()
+    if issue == "key_changed":
+        bc.audio.transcribe.side_effect = lambda *_: ((tmp_path / "openai.key").unlink(), "Delta 123")[1]
+    if issue == "budget":
+        assert bc._reserve(tmp_path, p.rows[0].token, seconds=bc._LIMITS["seconds"])
+    if issue == "failed":
+        bc.audio.transcribe.side_effect = RuntimeError("private")
+    if issue == "wrong_flight":
+        bc.audio.transcribe.return_value = "Delta 1234, cleared for takeoff."
+    if issue == "ambiguous":
+        bc.audio.transcribe.return_value = "Delta 123, American 456."
+    if issue == "no_callsign":
+        bc.audio.transcribe.return_value = "Cleared for takeoff."
+    heard = []
+    review.play_hdmi.side_effect = lambda data, cancel: heard.append((data, p.caption)) or True
+    for _ in range(2):
+        p.toggle()
+        p.worker.join(2)
+        assert p.completed
+    assert heard == [(b"pcm", ""), (b"pcm", "")]
+    assert bc.audio.transcribe.call_count == int(issue not in ("missing_key", "budget"))
+
+
+@pytest.mark.parametrize("stop", ["select", "close", "stop", "lease", "review", "listen"])
+def test_interruption_during_transcription_suppresses_output(tmp_path, library, stop):
+    flight, now, _ = library
+    p = review.Review(tmp_path)
+    p.open(flight, now)
+    p.check(flight, now)
+    def interrupt(*_):
+        if stop == "select":
+            p.select(1)
+        elif stop == "close":
+            p.close()
+        elif stop == "stop":
+            p.toggle()
+        elif stop == "lease":
+            p.deadline = 0.
+        else:
+            (tmp_path / (review.GRANT if stop == "review" else bc.GRANT)).unlink()
+        return "Delta 123, cleared to land."
+    bc.audio.transcribe.side_effect = interrupt
+    p.toggle()
+    p.worker.join(2)
+    assert bc.audio.transcribe.call_count == 1
+    assert not review.play_hdmi.called and not p.completed and not p.caption
 
 
 @pytest.mark.parametrize("issue", ["revoked", "bytes", "empty", "wrong_time", "duplicate", "wrong_flight",
@@ -99,7 +246,7 @@ def test_manual_review_fails_closed(tmp_path, library, issue):
     p.toggle()
     if p.worker:
         p.worker.join(2)
-    assert not review.play_hdmi.called
+    assert not review.play_hdmi.called and not bc.audio.transcribe.called
     if issue in ("budget", "new", "wrong_flight", "expired", "revoked"):
         assert not bc.api.archive.called
     messages = {"budget":"REVIEW LIMIT", "new":"ARCHIVE PENDING", "duplicate":"AMBIGUOUS",
@@ -165,15 +312,78 @@ def test_five_minute_focus_and_archive_retries_expired_url(tmp_path, monkeypatch
     group = "c-71149"
     call = bc.api.Call(group,t-250,1,"expired")
     job.tune((group,), (group,), t)
-    monkeypatch.setattr(bc.api, "live", Mock(return_value=[call]))
-    monkeypatch.setattr(bc.api, "archive", Mock(return_value=[call]))
+    def window(url):
+        def fetch(credentials, channel, start, end):
+            assert channel == group
+            return [bc.api.Call(group, call.ts, 1, url)] if start <= call.ts <= end else []
+        return Mock(side_effect=fetch)
+    monkeypatch.setattr(bc.api, "live", window("expired"))
+    monkeypatch.setattr(bc.api, "archive", window("refreshed"))
     monkeypatch.setattr(bc.api, "download", Mock(side_effect=[None, b"audio"]))
     monkeypatch.setattr(bc.audio, "decode", lambda raw: (b"pcm", b"speech") if raw else None)
     monkeypatch.setattr(bc.audio, "transcribe", Mock(return_value="Delta 123, test"))
     _poll_times(job,monkeypatch,[0,40,80,400])
     assert bc.api.live.call_args_list[0].args[-2] == t-300
+    first, second = bc.api.archive.call_args_list
+    assert first.args[-1] < call.ts and second.args[-2] <= call.ts <= second.args[-1]
+    assert [c.args[0].url for c in bc.api.download.call_args_list] == ["expired", "refreshed"]
     assert bc.api.download.call_count == 2 and len(job.ready) == 1
     assert bc.audio.transcribe.call_count == 1
+
+
+def test_first_discovery_counts_only_real_gaps_once(tmp_path, monkeypatch):
+    player, state, _, token = setup_radio(tmp_path, monkeypatch)
+    player.broadcast.observe(state, state["config"], NOW, 10, True)
+    job = player.broadcast.receiver
+    t, group = int(NOW.timestamp()), "c-71149"
+    job.catchups[group] = (3, t)
+    delayed = bc.api.Call(group, t-1, 2, "late")
+    fresh = bc.api.Call(group, t+30, 2, "new")
+    monkeypatch.setattr(bc.api, "live", Mock(side_effect=[[], [delayed, fresh], [fresh]]))
+    monkeypatch.setattr(bc.api, "archive", Mock(side_effect=AssertionError))
+    monkeypatch.setattr(bc.api, "download", Mock(return_value=None))
+    _poll_times(job, monkeypatch, [0, 40, 80])
+    counts = bc.read_private_exchange(tmp_path, "broadcastify-results.json", 16384)[token]
+    assert counts["live_ok"] == 3
+    assert counts["live_after_live_gap"] == 1
+    assert counts["first_0_20"] == counts["first_21_609"] == 1
+    assert bc.api.download.call_count == 2
+
+
+@pytest.mark.parametrize("failure", ["once", "persistent", "throttled"])
+def test_failed_surface_check_does_not_mark_handoff_covered(tmp_path, monkeypatch, failure):
+    player, state, _, token = setup_radio(tmp_path, monkeypatch)
+    player.broadcast.observe(state, state["config"], NOW, 10, True)
+    job = player.broadcast.receiver
+    t, group = int(NOW.timestamp()), "c-71149"
+    job.catchups[group] = (3, t-400)
+    job.tune((group,), (), t, (group,))
+    def leave_channel(*args):
+        job.tune((), (), t+1)
+        return []
+    def search(credentials, channel, start, end):
+        assert channel == group and start <= t-1 <= end
+        if failure == "throttled":
+            raise bc.api.Backoff
+        if failure == "persistent" or archive.call_count == 1:
+            raise bc.api.Unavailable
+        return [bc.api.Call(group, t-1, 2, "signed-url")]
+    archive = Mock(side_effect=search)
+    monkeypatch.setattr(bc.api, "live", Mock(side_effect=leave_channel))
+    monkeypatch.setattr(bc.api, "archive", archive)
+    monkeypatch.setattr(bc.api, "download", lambda call: b"audio")
+    monkeypatch.setattr(bc.audio, "decode", lambda raw: (b"pcm", b"speech"))
+    monkeypatch.setattr(bc.audio, "transcribe", Mock(return_value="Delta 123, test"))
+    _poll_times(job, monkeypatch, [0, 800, 819, 840, 865, 890, 1101])
+    assert archive.call_count == (1 if failure == "throttled" else 2)
+    assert bc.read_private_exchange(tmp_path, bc.USAGE, 8192)[token]["polls"] == 1 + archive.call_count
+    assert len(job.ready) == int(failure == "once")
+    if failure == "once":
+        counts = bc.read_private_exchange(tmp_path, "broadcastify-results.json", 16384)[token]
+        assert counts["archive_after_live_gap"] == counts["recovered_123850"] == 1
+        assert counts["archive_retry"] == counts["archive_unavailable"] == 1
+        assert counts["first_791_899"] == 1
+        assert all(b"signed-url" not in f.read_bytes() for f in tmp_path.iterdir() if f.is_file())
 
 
 def test_call_reel_starts_selected_plays_verified_calls_and_stops(tmp_path, library):

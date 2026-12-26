@@ -281,7 +281,13 @@
 <a id="wakeMini" target="_blank" rel="noreferrer noopener" hidden>Wake mini PC ↗</a></div>
 <p class="hint" id="wakeHelp" hidden>While the desktop is awake, open and bookmark the mini PC wake page. Use that bookmark over Tailscale if Flight Wall is offline.</p>
 <p id="wakeStatus" role="status"></p></section>
-<footer><span id="zone"></span><button class="link" id="logout">Disconnect browser</button></footer></div>
+<footer><span id="zone"></span><button type="button" class="link" id="logout" aria-haspopup="dialog">Disconnect browser…</button></footer></div>
+<dialog id="disconnectPrompt" aria-labelledby="disconnectTitle" aria-describedby="disconnectInfo">
+<h2 id="disconnectTitle">Disconnect this browser?</h2>
+<p id="disconnectInfo">You’ll need a new pairing code to reconnect. Your other devices will stay connected.</p>
+<button type="button" class="primary" id="stayConnected" autofocus>No, stay connected</button>
+<button type="button" class="link" id="disconnectNow">Yes, disconnect</button>
+</dialog>
 <dialog id="unpackReview" aria-labelledby="unpackHeading">
 <p class="tag">Shared pantry</p><h2 id="unpackHeading">What came home?</h2>
 <p id="unpackOriginal"></p>

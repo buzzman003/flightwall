@@ -1,3 +1,53 @@
+0.4.126 — Matching Atlanta calls and replay captions
+
+Archive recovery tests cover an unavailable search at the end of a
+handoff, a second failure, provider backoff and a refreshed recording
+inside the requested time range. Synthetic overlapping live searches
+verify that a delayed recording counts once. Before relying on coverage,
+compare the same channel and time window live and in the delayed archive.
+Count independently verified instruction and readback pairs separately
+from speech matches. Check the first and last words on a cold TV and
+after two immediate replays. A silent test cannot confirm audibility.
+
+Live handoffs: test_radio_handoff.py uses synthetic data for voice and
+uplink priority, delayed results, exact callsign checks, disagreement,
+duplicate reports, missing receivers, revocation and budget boundaries.
+The Windows suite with native SDL passed 4,672 tests with 71 skipped
+and 689 passing subtests. The Windows offscreen driver was unavailable
+for 14 display tests. All passed when repeated with SDL_VIDEODRIVER=windows.
+The focused radio and data-link checks include simulated HDMI output
+and revocation during playback.
+Linux offscreen OpenGL and end-to-end operation on a live flight still
+require verification.
+The metadata check found uncaptioned transmissions with audio links.
+A silent test on Batocera decoded one 2.66-second uncaptioned Airframes
+call and received text from both OpenAI transcription prompts. It did
+not establish a Delta match. No HDMI output, audio file or saved speech
+text was produced. This was a component test outside the signed build.
+Tests cover non-Atlanta activation, isolated Broadcastify scope, late
+instructions, fresh-link retry, named Centers and live airport channels.
+On a granted test leg compare the af_matched, af_other, af_recheck,
+af_no_receiver, af_download_failed, af_budget_stop and output_complete counters,
+check the live card and HDMI, then revoke and verify no further uploads.
+
+Companion disconnect confirmation: check that the first tap leaves the
+browser paired, No has initial focus, and dismissing the dialog makes no
+logout request. Only Yes should disconnect this browser. Test cancellation
+on Android Chrome with the bottom toolbar visible before release. The
+automated handler test covers cancellation and duplicate confirmation.
+
+Check independent receiver times, phrase and callsign disagreement,
+duplicate recordings, permission changes, ambiguous legs, absence of
+bookmarks, archive delay, spending caps, silent lookup and captioned
+Enter and V playback. Cross-provider tests use synthetic data. A separate
+private verification re-fetched a real bookmarked Broadcastify recording
+on Batocera, matched its digest, decoded stereo and recognized the exact
+flight number through OpenAI without prompting it. The updated review
+worker and 3D scene logic also passed a silent test with that recording
+and a simulated frame at the matching track sample. No simultaneous
+Airframes caption was available. Actual dual coverage, signed Linux
+release checks and physical captioned playback remain unverified.
+
 0.4.125 — Receiver coverage and on-demand replay
 Exercise incomplete and late recordings, terminal runway readbacks,
 metering, wrong bytes, cancellation, lost grants, selected-call start,

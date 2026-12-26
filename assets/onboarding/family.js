@@ -48,6 +48,7 @@ function clearPage() {
   $('home').hidden=true;
   $('pair').hidden=false;
   $('editor').close();
+  $('disconnectPrompt').close();
   for(const id of ['route','flightDetails','ideas','meals','focus','zone','weekRows','favoriteRows','favoriteCount','planCount','favoriteStatus']) $(id).replaceChildren();
   $('favorites').open=$('planner').open=false;
   drawYesterday(null);
@@ -897,9 +898,17 @@ $('connect').onsubmit=async e=>{
   try { await api('pair',{code:$('code').value}); $('code').value='';tell('');await refresh(true); }
   catch(err) {tell(err.message);}
 };
-$('logout').onclick=async()=>{
+$('logout').onclick=()=>{
+  if(!$('logout').disabled) $('disconnectPrompt').showModal();
+};
+$('stayConnected').onclick=()=>$('disconnectPrompt').close();
+$('disconnectNow').onclick=async()=>{
+  if(!$('disconnectPrompt').open || $('logout').disabled)return;
+  $('disconnectPrompt').close();
+  $('logout').disabled=true;
   try { await api('logout');clearPage();tell('This browser has been disconnected.'); }
   catch(e) {tell(e.message);}
+  finally { $('logout').disabled=false; }
 };
 $('refresh').onclick=()=>{tell('');refresh();};
 async function edit(action, values={}) {

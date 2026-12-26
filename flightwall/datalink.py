@@ -470,6 +470,7 @@ def for_scene(state, config, phase, now):
         except (ValueError, OverflowError):
             return result
         if first <= at <= latest and (now - at).total_seconds() < WINDOW:
-            result.update(direction="uplink", excerpt=line, age_minutes=int((now-at).total_seconds() // 60),
+            result.update(direction="uplink", excerpt=line, observed_at=at.isoformat(),
+                          age_minutes=int((now-at).total_seconds() // 60),
                           protocol=uplink["protocol"], label=uplink["label"])
     return result

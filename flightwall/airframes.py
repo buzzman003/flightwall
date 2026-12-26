@@ -62,10 +62,27 @@ _ROUTINE_UPLINK = re.compile(
 
 
 # Only whole, standard handoff instructions, never pieces of dispatch text.
+# FAA ARTCC identifiers for the contiguous United States. Names here are
+# not an indication of actual receiver coverage.
+CENTERS = {"atlanta": "ZTL", "jacksonville": "ZJX", "memphis": "ZME",
+           "indianapolis": "ZID", "miami": "ZMA", "washington": "ZDC",
+           "chicago": "ZAU", "cleveland": "ZOB", "albuquerque": "ZAB",
+           "boston": "ZBW", "denver": "ZDV", "fort worth": "ZFW",
+           "houston": "ZHU", "kansas city": "ZKC", "los angeles": "ZLA",
+           "salt lake": "ZLC", "minneapolis": "ZMP", "new york": "ZNY",
+           "oakland": "ZOA", "seattle": "ZSE"}
 _HANDOFF = re.compile(
-    r"(?:ATC )?(?:CONTACT|MONITOR) (?:(?:ATLANTA|ATL|KATL) )?"
-    r"(?:(?:TOWER|TWR|GROUND|GND|DEPARTURE|DEP|APPROACH|APP|CENTER|CTR|ZTL) )?"
+    r"(?:ATC )?(?:CONTACT|MONITOR) "
+    rf"(?:(?:{'|'.join(CENTERS.values())}) |(?:{'|'.join(CENTERS).upper()}) (?:CENTER|CTR) |"
+    r"(?:(?:ATLANTA|ATL|KATL) )?(?:(?:TOWER|TWR|GROUND|GND|DEPARTURE|DEP|APPROACH|APP|CENTER|CTR) )?)"
     r"((?:11[89]|12[0-9]|13[0-6])\.[0-9]{1,3})")
+_ROLE_SWITCH = re.compile(r"(?:ATC )?(?:CONTACT|MONITOR) (GROUND|GND|TOWER|TWR)")
+
+
+def handoff_role(text):
+    found = _ROLE_SWITCH.fullmatch(text) if isinstance(text, str) and len(text) <= 32 else None
+    if found:
+        return "GND" if found[1] in ("GROUND", "GND") else "TWR"
 
 
 def handoff_khz(text):
@@ -88,7 +105,8 @@ def systems_header(text):
 
 def routine_uplink(text):
     """Keep the exact approved line, with no additional fields or free text."""
-    if isinstance(text, str) and 1 <= len(text) <= 96 and (_ROUTINE_UPLINK.fullmatch(text) or handoff_khz(text)):
+    if (isinstance(text, str) and 1 <= len(text) <= 96
+            and (_ROUTINE_UPLINK.fullmatch(text) or handoff_khz(text) or handoff_role(text))):
         return text
 
 
@@ -392,7 +410,8 @@ class AirframesClient:
                 if tags == [callsign]:
                     uid = archive_binding(row.get("feedId"), frequency, heard, callsign, raw) or uid
                 matches[uid] = Clip(uid, callsign, heard, 0, None, text,
-                                    frequency=frequency if channel_label(frequency) else "")
+                                    frequency=frequency if channel_label(frequency) else "",
+                                    single_callsign=tags == [callsign] and len(raw) <= 192)
         return sorted(matches.values(), key=lambda clip: clip.received_at)
 
     def transmissions(self, frequency, heard, now):

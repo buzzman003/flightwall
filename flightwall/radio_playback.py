@@ -143,6 +143,8 @@ class RadioPlayback:
                  and serial is None and not replay and not paused else None)
         if self.listen and not self.listen.advance(live_departure, ident, now):
             job = self.listen
+            if job.completed and job.ident == ident and job.departure == live_departure:
+                self.broadcast.heard.append((key, self.row["id"]))
             if (not self.retrying and job.done.is_set() and job.archive_pending
                     and job.departure == live_departure and job.ident == ident
                     and job.heard <= now < job.heard + lookback - timedelta(seconds=45)):
@@ -166,6 +168,9 @@ class RadioPlayback:
         if not self.row and not paused:
             for row in self.rows:
                 uid = row["id"]
+                if ident and (key, uid) in self.broadcast.heard:
+                    self.pending_archive.pop((key, uid), None)
+                    continue
                 retry = self.pending_archive.get((key, uid)) if ident else None
                 if not retry and (uid in self.played or (not replay and uid in self.live_seen)):
                     continue

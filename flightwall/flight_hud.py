@@ -315,7 +315,7 @@ def _callsign_panel(base, draw, item, x, y, u, text):
     x += u(18)
     broadcast = item.get("source") == "Broadcastify"
     matched = broadcast or item.get("source") == "Airframes.io"
-    role = "AI CALLSIGN MATCH" if broadcast else "CALLSIGN MATCH" if matched else "ATC" if item["controller"] else "AIRCRAFT"
+    role = "AI CALLSIGN MATCH" if broadcast or item.get("ai") else "CALLSIGN MATCH" if matched else "ATC" if item["controller"] else "AIRCRAFT"
     source = "AUDIO" if item["playing"] else "TEXT"
     heading = f'{source}   /   {role}   /   {item["at"][11:19]} UTC'
     age = item.get("age_minutes")

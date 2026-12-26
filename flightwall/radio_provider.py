@@ -52,6 +52,8 @@ class Clip:
     wav: bytes = field(default=b"", repr=False)
     # Optional public channel from a transcript, never a receiver ID or URL.
     frequency: str = ""
+    # Only a single, unambiguous tag can guide a different receiver.
+    single_callsign: bool = False
 
 
 class _Unavailable(Exception):

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import math
+from textwrap import wrap
 
 from .radio_review import Review, markers
 from .card_preferences import card_enabled
@@ -94,7 +95,8 @@ class PastFlights:
         if event.type == pygame.KEYDOWN:
             key = event.key
             if getattr(event, "repeat", False) and key in (
-                    pygame.K_SPACE, pygame.K_RETURN, pygame.K_ESCAPE, pygame.K_s, pygame.K_r, pygame.K_v, pygame.K_KP_ENTER):
+                    pygame.K_SPACE, pygame.K_RETURN, pygame.K_ESCAPE, pygame.K_s, pygame.K_r, pygame.K_v,
+                    pygame.K_m, pygame.K_KP_ENTER):
                 return True
         elif event.type == pygame.JOYBUTTONDOWN:
             if event.button in (6, 8):
@@ -118,6 +120,8 @@ class PastFlights:
                     self.review.close()
                 elif vertical:
                     self.review.select(1 if key == pygame.K_DOWN else -1)
+                elif key == pygame.K_m and self.review.lookups:
+                    self.review.lookup()
                 elif key == pygame.K_v and self.review.rows and not self.review.busy:
                     # The visible, private GL frame below must recheck the lease
                     # before the first network request, even on a rapid double tap.
@@ -209,11 +213,16 @@ class PastFlights:
         if self.elapsed != delta:
             label += "  /  Nearest recorded frame"
         at = datetime.fromtimestamp(item.ts, timezone.utc).isoformat()
-        radio = dict(source="Broadcastify", channel=item.channel(),
+        caption = player.caption
+        # The GL label cache keys on the radio ID. Invalidate on a status
+        # change or loss of a caption without putting words in that key.
+        radio = dict(id=(self.seek_serial, player.index, player.status, bool(caption)),
+                     source="Broadcastify", channel=item.channel(),
                      at=at, playing=player.status == "PLAYING ON TV", replay=True,
-                     text=f"{label}   /   {player.status}   /   ESC to stop")
+                     text=caption or f"{label}   /   {player.status}   /   ESC to stop")
         self.hold(tick)
-        return dict(view, history_label=flight.label, history_elapsed=self.elapsed,
+        return dict(view, chapter=f"{label}   /   ESC to stop",
+                    history_label=flight.label, history_elapsed=self.elapsed,
                     history_duration=flight.duration, history_paused=False, history_speed=1, radio=radio)
 
     def scene(self, config, now, tick):
@@ -267,22 +276,32 @@ def draw_past_flights(draw, config, past):
             detail = ("This flight needs private listening and review access." if review.empty == "REVIEW NOT ENABLED"
                       else "No verified call was bookmarked for this flight.")
             _text(draw, (256, 123), detail, MUTED, align="center")
-        for i in range(len(review.rows)):
-            j = i - review.index // 5 * 5
-            if 0 <= j < 5:
-                y = 64 + j*20
-                chosen = review.index == i
-                if chosen:
-                    draw.rectangle((48, y, 462, y+16), fill=(20, 34, 37), outline=AMBER)
-                _text(draw, (57, y+5), f"{i+1:02}   {review.rows[i].label()}", AMBER if chosen else WHITE)
-                if chosen:
-                    _text(draw, (453, y+5), "STOP" if review.busy else "PLAY", CYAN, align="right")
-        _text(draw, (48, 172), review.status or "Broadcastify / Archive audio plays on demand", CYAN)
+        caption = review.caption
+        first = review.index if caption else review.index // 5 * 5
+        for j, item in enumerate(review.rows[first:first + (1 if caption else 5)]):
+            y = 64 + j*20
+            chosen = review.index == first + j
+            if chosen:
+                draw.rectangle((48, y, 462, y+16), fill=(20, 34, 37), outline=AMBER)
+            _text(draw, (57, y+5), f"{first+j+1:02}   {item.label()}", AMBER if chosen else WHITE)
+            if chosen:
+                _text(draw, (453, y+5), "STOP" if review.busy else "PLAY", CYAN, align="right")
+        if caption:
+            _text(draw, (48, 90), "Broadcastify Calls   /   AI caption may be wrong", CYAN)
+            for i, line in enumerate(wrap(caption, width=67, max_lines=5, placeholder="...")):
+                _text(draw, (48, 104 + i*12), line, WHITE, max_width=412)
+        _text(draw, (48, 172), review.status or "Broadcastify Calls / Archive may take 11 minutes", CYAN)
         draw.line((48, 185, 462, 185), fill=LINE)
         _text(draw, (48, 192), "UP/DOWN SELECT   ENTER/A PLAY OR STOP   ESC/B BACK", WHITE)
         if review.rows:
-            _text(draw, (48, 207), "V  PLAY FROM HERE IN 3D   /   METERED ARCHIVE", AMBER)
-        _text(draw, (48, 221), "Archive calls can take 11 minutes to appear.", MUTED)
+            _text(draw, (48, 207), "V  PLAY FROM HERE IN 3D", AMBER)
+        if review.lookups:
+            hint = review.lookups[0][0]
+            from datetime import datetime, timezone
+            heard = datetime.fromtimestamp(hint.heard, timezone.utc)
+            _text(draw, (48, 221), f"M  CHECK AIRFRAMES.IO {heard:%H:%M:%S} UTC / METERED AUDIO + AI", AMBER)
+        elif review.rows:
+            _text(draw, (48, 221), "Both modes use metered archive audio and AI captions.", MUTED)
         return
     _text(draw, (48, 49), "LAST TWO OPERATING FLIGHTS", MUTED, tracking=1)
     _text(draw, (462, 49), "LOCAL REPLAY", AMBER, align="right")

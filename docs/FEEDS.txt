@@ -1,5 +1,58 @@
 OPTIONAL LIVE FLIGHTS, NEARBY TRAFFIC AND WEATHER
 
+0.4.126   FOLLOWING A RADIO HANDOFF
+
+On eligible live operating legs, Flight Wall uses a matched voice
+instruction, tagged Airframes caption or approved routine uplink to focus
+the next search. The newest clear handoff takes priority for five minutes.
+At a supported US airport, a ground or tower instruction without a
+number lets Airframes cycle through that service's available receivers,
+one per poll. A frequency without a role must match a single live local
+service. Atlanta can also use its separate Broadcastify channels.
+Consistent taxi fixes can start a ground or tower search or narrow a
+role-only instruction. They never override an explicit frequency.
+An explicit Center and frequency can point to an Airframes receiver.
+Receiver coverage and delayed indexing determine what is actually found.
+Only the exact callsign can qualify a clip. Both ATC and pilot calls may
+contain that callsign. This is a family display only.
+
+If an ordinary Broadcastify archive search fails, the failed request
+still counts against the budget. The next eligible slot can retry the
+missed interval within the 15-minute window. A second failure restores
+the normal interval. Rate limits still pause polling for five minutes.
+Private diagnostics count how old each accepted call was at first
+discovery in this listening session. The first_ counters measure age in
+seconds. live_after_live_gap and archive_after_live_gap count calls
+found after a successful live query had covered the same channel and
+second. These counters cannot establish the provider's upload delay.
+
+The optional Airframes audio search is disabled by default. Use only
+where authorized (https://app.airframes.io/terms/atc). Short clips may include
+other flights because matching happens after transcription. The browser
+transcription switch is separate. OpenAI API usage is billed separately.
+
+For an authorized test, use an existing private operating leg with active
+broadcastify-listen.json and airframes-live-listen.json permissions and
+configured Broadcastify, Airframes and OpenAI keys. In the private data
+directory create airframes-transcribe.json (owner only, mode 0600) using
+the schema 2 timezone and only the approved leg hash and departure epoch
+from the schema 2 listening grant. A day-wide grant cannot enable this
+option. Set it up before listening starts. Delete it to revoke. Routine
+uplinks still need their own authorization.
+
+With a known channel and receiver, the scanner can check every 20 seconds
+and revisit a short interval once about 11 minutes after a switch, even
+when a numbered handoff first appeared after the five-minute search.
+A failed audio download can retry on that pass with a fresh link. Only
+individual uncaptioned calls of 0.9 to 20 seconds are candidates. No
+target number is supplied to OpenAI. Two passes must agree on the exact
+flight and must also agree on the next channel to direct a new search.
+Both passes count against the shared operating leg speech budget, with
+at most 300 seconds per receiver session and the last third of the leg
+allowance reserved for regular calls. Live playback uses the original
+audio in memory. It never adds these recordings to Past Flights. The
+existing Broadcastify M lookup remains a separate metered action.
+
 0.4.109   AIRPORT REPORTS IN COMPANION
 
 With a private airframes.key, operating flight tracking, Where's Buzz?,

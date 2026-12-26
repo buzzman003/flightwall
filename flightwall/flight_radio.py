@@ -87,6 +87,8 @@ class RadioCache:
                              text=" ".join(clip.text.split())[:240]))
             if airframes and channel_label(clip.frequency):
                 rows[-1]["frequency"] = clip.frequency
+                if clip.single_callsign:
+                    rows[-1]["single_callsign"] = True
         # Overlapping searches often return only prior calls. Pruning runs
         # separately, so do not rewrite an unchanged index on each poll.
         if len(rows) > before:

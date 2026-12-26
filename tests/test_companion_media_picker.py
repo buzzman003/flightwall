@@ -43,6 +43,37 @@ def test_camera_inputs_are_separate_from_calls_and_files():
         assert ("multiple" in files) == (prefix == "album")
 
 
+@pytest.mark.skipif(not shutil.which("node"), reason="Browser interaction tests use Node")
+def test_disconnect_requires_explicit_confirmation():
+    controls = Controls()
+    controls.feed((ASSETS / "family.html").read_text("utf-8"))
+    assert "autofocus" in controls.ids["stayConnected"][1]
+    assert controls.ids["disconnectPrompt"][0] == "dialog"
+    script = (ASSETS / "family.js").read_text("utf-8")
+    handlers = script.split("$('logout').onclick", 1)[1].split("$('refresh').onclick", 1)[0]
+    checks = """
+const assert=require('node:assert/strict');
+const nodes={}, $=id=>nodes[id]??={showModal(){this.open=true},close(){this.open=false}};
+let sent=0, cleared=0;
+const api=async path=>{assert.equal(path,'logout');sent++}, clearPage=()=>cleared++, tell=()=>{};
+$('logout').onclick""" + handlers + """
+(async()=>{
+  $('logout').onclick();
+  assert.equal($('disconnectPrompt').open,true);
+  $('stayConnected').onclick();
+  await $('disconnectNow').onclick();
+  assert.equal(sent,0);
+  assert.equal(cleared,0);
+  $('logout').onclick();
+  await Promise.all([$('disconnectNow').onclick(),$('disconnectNow').onclick()]);
+  assert.equal(sent,1);
+  assert.equal(cleared,1);
+  assert.equal($('logout').disabled,false);
+})().catch(e=>{console.error(e);process.exitCode=1;});
+"""
+    subprocess.run(["node", "-"], input=checks.encode("utf8"), check=True, timeout=15)
+
+
 @pytest.mark.skipif(not shutil.which("node"), reason="Picker interaction tests use Node")
 def test_cancel_reselect_logout_and_session_change():
     script = (ASSETS / "family.js").read_text("utf-8")

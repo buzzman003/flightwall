@@ -157,6 +157,7 @@ class LiveCall:
         self.start = threading.Event()
         self.playing = threading.Event()
         self.done = threading.Event()
+        self.completed = False
         self.archive_pending = False
         self.root = root
         self.departure = departure
@@ -223,7 +224,7 @@ class LiveCall:
             if (self.start.wait(timeout=1.5) and self._allowed(datetime.now(timezone.utc))
                     and not self.cancel.is_set()):
                 self.playing.set()
-                play_hdmi(pcm, self.cancel)
+                self.completed = bool(play_hdmi(pcm, self.cancel))
         except Exception:
             # Keep errors, provider payloads and signed links out of tracebacks.
             pass

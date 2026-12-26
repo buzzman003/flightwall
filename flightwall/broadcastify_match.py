@@ -98,3 +98,25 @@ def unresolved(text: str) -> bool:
 def matches(text: str, target: str) -> bool:
     """Only accept a canonical, exact target. Missing input never matches."""
     return isinstance(target, str) and delta_callsign(text) == target
+
+
+def instruction(text: str, target: str) -> tuple:
+    """Comparable words from one exact call. Keep directions, numbers and negations."""
+    if not matches(text, target):
+        return ()
+    line = text.lower().replace("‑", "-").replace("–", "-")
+    prefix = _PREFIX.search(line)
+    number = _DIGITS.match(line, prefix.end())
+    if _PREFIX.search(line, number.end()):
+        return ()
+    body = line[:prefix.start()] + " " + line[number.end():]
+    # Treat e.g. "two six" and "26" alike. Do not approximate radio
+    # numbers, map synonyms or drop contradictory short words.
+    words = re.findall(r"[a-z]+|[0-9]+", body)
+    normalized = []
+    for word in words:
+        if word in _ONES or word.isdigit():
+            normalized.extend(_ONES.get(word, word))
+        else:
+            normalized.append(word)
+    return tuple(normalized)
