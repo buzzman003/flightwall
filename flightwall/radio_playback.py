@@ -8,6 +8,7 @@ from .airframes_listen import LiveCall
 from .broadcastify_radio import BroadcastifyRadio
 from .rotation_grants import leg_id
 from .flight_radio import RadioCache, callsign, logo, _load
+from .radio_provider import RadioProvider
 
 
 def _play(wav):
@@ -37,6 +38,8 @@ class RadioPlayback:
         self.next_check = self.until = self.tick = 0.
         self.enabled = False
         self.airframes = False
+        self.primary = False
+        self.backup = False
         self.caption = "ATC OFF / SETUP NEEDED"
         self.rows = []
         self.played = set()
@@ -58,6 +61,12 @@ class RadioPlayback:
         return self._counts[key]
 
     def _rows(self, key, now):
+        if self.primary:
+            rows = self.cache.rows(key, now)
+            preferred = [datetime.fromisoformat(r["at"]) for r in rows if r["audio"]]
+            return [r for r in rows if r.get("source") != "Airframes.io" or (
+                self.backup and not any(abs((datetime.fromisoformat(r["at"])-t).total_seconds()) < 2
+                                        for t in preferred))]
         return [r for r in self.cache.rows(key, now)
                 if (r.get("source") == "Airframes.io") == self.airframes]
 
@@ -68,12 +77,15 @@ class RadioPlayback:
             self.caption = "ATC OFF / SETUP NEEDED"
             try:
                 path = self.root/"airframes.key"
-                selected = path.is_file() or path.is_symlink()
-                if selected != self.airframes:
+                primary = RadioProvider(self.root).primary and logo(self.root) is not None
+                selected = not primary and (path.is_file() or path.is_symlink())
+                backup = primary and not path.is_symlink() and path.is_file() and 0 < path.stat().st_size <= 512
+                if (selected, primary, backup) != (self.airframes, self.primary, self.backup):
                     self.stop()
                     self._counts.clear()
                     self.pending_archive.clear()
                     self.airframes = selected
+                    self.primary, self.backup = primary, backup
                 if selected:
                     self.mark = None
                     self.enabled = not path.is_symlink() and 0 < path.stat().st_size <= 512
@@ -88,7 +100,7 @@ class RadioPlayback:
                     self.mark = logo(self.root)
                     self.enabled = self.mark is not None
                     result = _load(self.root/"radio-status.json", 512)
-                    self.caption = ("ATC / "+(result[:32].upper() if isinstance(result, str) else "ARMED")
+                    self.caption = (("ENHANCED / " if primary else "ATC / ")+(result[:32].upper() if isinstance(result, str) else "ARMED")
                                     if self.enabled else "ATC OFF / ADD OFFICIAL LOGO")
             except (OSError, ValueError, RecursionError):
                 pass
@@ -116,7 +128,7 @@ class RadioPlayback:
         replay = bool(scene.get("history_replay"))
         # Broadcastify has its own leg grant. It does not require an Airframes
         # subscription and cannot interrupt audio from another provider.
-        if (serial is None and not self.row and not self.listen
+        if (serial is None and not self.row and not self.listen and (not self.primary or self.broadcast.playing)
                 and self.broadcast.present(scene, key, live_departure, now)):
             return
         self.broadcast.stop()
@@ -124,7 +136,7 @@ class RadioPlayback:
             self.stop()
             return
         stamp = datetime.fromisoformat(scene["now"]) if replay else now
-        lookback = timedelta(minutes=15 if self.airframes else 5)
+        lookback = timedelta(minutes=15 if self.airframes or self.backup else 5)
         if self.session != (key, replay, serial):
             self.stop()
             self.session = key, replay, serial
@@ -139,7 +151,13 @@ class RadioPlayback:
             self.rows = self._rows(key, now)
             self.read_at = tick + (30 if replay else 2)
         paused = scene.get("history_paused")
-        ident = (callsign(scene.get("number")) if self.airframes and live_departure
+        if self.primary and serial is None and not self.row and not self.listen and not replay:
+            ready = any(r["audio"] and r["id"] not in self.live_seen and
+                        max(self.after, now-lookback) <= datetime.fromisoformat(r["at"]) <= now
+                        for r in self.rows)
+            if not ready and self.broadcast.present(scene, key, live_departure, now):
+                return
+        ident = (callsign(scene.get("number")) if (self.airframes or self.backup) and live_departure
                  and serial is None and not replay and not paused else None)
         if self.listen and not self.listen.advance(live_departure, ident, now):
             job = self.listen
@@ -179,11 +197,12 @@ class RadioPlayback:
                     continue
                 if retry and tick < retry[0]:
                     continue
-                data = None if self.airframes else self.cache.sound(key, row)
+                is_airframes = row.get("source") == "Airframes.io"
+                data = None if is_airframes else self.cache.sound(key, row)
                 self.channel = _play(data) if data else None
                 self.until = tick + (2.5 if self.channel else 5.)
                 self.row = row
-                if self.airframes:
+                if is_airframes:
                     self.row = dict(row, channel=channel_label(row.get("frequency")),
                                     age_minutes=None if replay else (now-moment)//timedelta(minutes=1))
                     if ident:
@@ -208,4 +227,5 @@ class RadioPlayback:
                 break
         if self.row:
             playing = bool(self.channel or (self.listen and self.listen.playing.is_set()))
-            scene["radio"] = dict(self.row, playing=playing, logo=self.mark)
+            scene["radio"] = dict(self.row, playing=playing,
+                                  logo=None if self.row.get("source") == "Airframes.io" else self.mark)

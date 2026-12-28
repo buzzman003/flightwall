@@ -270,3 +270,28 @@ def test_sdl_fallback_and_volume_are_local_only(monkeypatch):
 
 # Keep a reference before the autouse fixture prevents accidental audio output.
 _sdl_play = playback._play
+
+
+@pytest.mark.parametrize("has_audio", [True, False])
+def test_primary_with_airframes_backup(tmp_path, monkeypatch, has_audio):
+    configure(tmp_path)
+    private_json(tmp_path/"radio-provider.json", dict(enabled=True, family_use_approved=True,
+                                                      primary="enhanced", audio_per_flight=35,
+                                                      monthly_limit_cents=2000))
+    (tmp_path/"airframes.key").write_text("af_synthetic_example")
+    (tmp_path/"airframes.key").chmod(0o600)
+    state = tracked("takeoff")
+    recorder = radio.FlightRecorder(tmp_path)
+    recorder.provider.poll = Mock(return_value=[clip(1)] if has_audio else [])
+    recorder.airframes.poll = Mock(return_value=[clip(2)])
+    update(recorder, state)
+    recorder.provider.poll.assert_called_once()
+    assert recorder.airframes.poll.call_count == int(not has_audio)
+    p = playback.RadioPlayback(tmp_path)
+    play = Mock(return_value=Mock())
+    monkeypatch.setattr(playback, "_play", play)
+    frame = {}
+    p.update(frame, flight_key(state), NOW, 1)
+    assert frame["radio"]["source"] == ("Enhanced Radar" if has_audio else "Airframes.io")
+    assert bool(frame["radio"]["logo"]) == has_audio
+    assert play.call_count == int(has_audio)

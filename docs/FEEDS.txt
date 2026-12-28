@@ -164,8 +164,8 @@ in the browser companion, release archive, screenshot, logs or chat.
 Manual alternative for an administrator with permission to send the active
 callsign and aircraft hex to Airframes: put the key alone in airframes.key
 under Flight Wall's private data directory (owner only, 0700 directory and
-0600 regular file). Presence of this key selects Airframes. A rejected
-key or outage never triggers an Enhanced Radar purchase. To disconnect,
+0600 regular file). This key selects Airframes by default. A rejected
+key or outage alone never triggers an Enhanced Radar purchase. To disconnect,
 disable any separate Enhanced Radar opt-in first, revoke this key in the
 Airframes account and remove the private airframes.key file.
 
@@ -213,7 +213,7 @@ available and can include unrelated radio calls. Audio stays on their site.
 https://docs.airframes.io/docs/platform/atc/
 https://app.airframes.io/terms/atc
 
-OPTIONAL ENHANCED RADAR TEST   DISABLED UNTIL SET UP
+OPTIONAL ENHANCED RADAR   DISABLED UNTIL SET UP
 
 Before enabling, confirm with Enhanced Radar that this private family TV
 may match operating flight callsigns, display captions and play and retain
@@ -241,6 +241,16 @@ Example for one flight with a $1 ceiling, after authorization only
 
   {"enabled":true,"family_use_approved":true,"one_flight_test":true,
    "audio_per_flight":500,"monthly_limit_cents":100}
+
+For authorized recurring use with both keys, set one_flight_test to false,
+choose audio_per_flight between 0 and 50 and monthly_limit_cents between
+1 and 2500, and add "primary":"enhanced" in radio-provider.json. This
+opts into paid Enhanced Radar searches even with an Airframes key present.
+Up to eight transcripts per poll may be billed, including duplicates.
+Simultaneous copies are filtered before requesting recordings. Airframes
+can fill polls without playable audio. Broadcastify remains subject to
+its own flight grants and budget. Active calls finish before switching.
+Remove the primary field to restore Airframes priority with both keys.
 
 Set enabled to false to disable. Keep radio-usage.json across upgrades.
 Exclude radio-cache/, operating-replay.json and the radio key from archives.

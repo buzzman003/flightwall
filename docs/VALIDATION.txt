@@ -1,3 +1,13 @@
+0.4.127 — Enhanced Radar audio client (local candidate)
+
+A private one-flight test saw HTTP 403 from the audio CDN. A request
+identifying Flight Wall succeeded with the same signed link. Eleven WAVs
+passed format validation and played through an active HDMI sink using
+the desktop share test harness. This does not verify physical audibility,
+TV caption timing, or automatic playback by the packaged application.
+The synthetic client test checks app identification without sending the
+provider credential to the CDN.
+
 0.4.126 — Matching Atlanta calls and replay captions
 
 Archive recovery tests cover an unavailable search at the end of a

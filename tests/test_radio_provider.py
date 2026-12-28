@@ -189,6 +189,22 @@ def test_bad_receipt_disables_future_calls_even_after_restart(service, tmp_path,
     assert len(calls) == 2
 
 
+def test_audio_client_identifies_app_without_credentials(monkeypatch):
+    from contextlib import nullcontext
+    from unittest.mock import Mock
+    transport = Mock()
+    response = Mock(status=200)
+    response.getheader.side_effect = lambda name, default=None: default
+    response.read1.side_effect = [b"audio", b""]
+    transport.return_value.getresponse.return_value = nullcontext(response)
+    monkeypatch.setattr(radio, "HTTPSConnection", transport)
+    monkeypatch.setattr(radio.socket, "getaddrinfo", lambda *a, **kw: [(0, 0, 0, "", ("8.8.8.8", 443))])
+    assert radio._get("cdn.example", "/audio?signature=test")[0] == b"audio"
+    headers = transport.return_value.request.call_args.kwargs["headers"]
+    assert headers["User-Agent"] == f"FlightWall/{radio.__version__}"
+    assert "Authorization" not in headers
+
+
 def test_redirect_does_not_forward_key(monkeypatch):
     from contextlib import nullcontext
     from unittest.mock import Mock
@@ -344,3 +360,15 @@ def test_sixty_second_clip_only_in_single_flight_mode(service, tmp_path, monkeyp
     monkeypatch.setattr(radio, "_get", long_clip)
     clip, = obj.poll("DAL123", NOW + timedelta(seconds=30), flight_key="trial")
     assert len(clip.wav) == 5_760_044
+
+
+def test_primary_filters_simulcasts_and_conflicting_delta_numbers(service, tmp_path):
+    obj, calls, rows, _ = service
+    configure(tmp_path, primary="enhanced", monthly_limit_cents=2000, audio_per_flight=35)
+    rows.extend([message(2, atc_channel_id=22), message(3, is_controller_speaking=True),
+                 message(4, received_at=(NOW-timedelta(seconds=22)).isoformat(),
+                         transcript="Delta 124 contact departure")])
+    clips = obj.poll("DAL123", NOW, flight_key="test")
+    assert len(clips) == 2 and all(c.wav for c in clips)
+    assert sum(s.endswith("/audio") for s in calls) == 2
+    assert json.loads((tmp_path/"radio-usage.json").read_text())["cents"] == 16

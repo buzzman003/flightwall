@@ -162,22 +162,32 @@ class FlightRecorder:
         except Exception:
             return
 
-    def _fetch(self, key, ident, now, phase):
+    def _primary(self, session, now, phase):
+        key, ident, _ = session
+        playable = self._fetch(key, ident, now, phase, session)
+        if not playable and self._session is session and self.airframes.enabled:
+            self._fetch_airframes(session, now)
+
+    def _fetch(self, key, ident, now, phase, session=None):
         try:
             # Keep some of the allowance for cruise and arrival even when
             # clearance and ground use the callsign several times in a row.
             count = self.provider.audio_per_flight
             ceiling = (count//2 if phase in ("gate_out", "taxi_out") else
                        count*3//4 if phase == "airborne" else count)
-            clips = self.provider.poll(ident, now, since=now-timedelta(seconds=65),
+            since = now-timedelta(seconds=65)
+            if session:
+                since = max(since, session[2])
+            clips = self.provider.poll(ident, now, since=since,
                                        flight_key=key, audio_ceiling=ceiling)
-            if self.latest == key and self.provider.enabled:
+            if self.latest == key and self.provider.enabled and (session is None or self._session is session):
                 if clips:
                     self.cache.append(key, ident, clips, now)
                 path = self.root / "radio-status.json"
                 status = str(self.provider.status)[:64]
                 if status != _load(path, 512):
                     private_json(path, status)
+                return any(c.wav for c in clips)
         except Exception:
             # Neither transport errors nor provider payloads belong in logs.
             return
@@ -222,8 +232,12 @@ class FlightRecorder:
         if stamp < self.next_poll or self.worker and self.worker.is_alive():
             return
         self.next_poll = stamp+30
-        # Airframes takes precedence even when its key is invalid or its
-        # network is down. Never buy unrelated Enhanced Radar links on error.
+        # Existing dual-key setups retain their original billing choice.
+        if self.provider.primary and logo(self.root) is not None:
+            self.worker = threading.Thread(target=self._primary, args=(self._session, now, phase),
+                                           name="flightwall-primary-radio", daemon=True)
+            self.worker.start()
+            return
         if (self.root/"airframes.key").is_file() or (self.root/"airframes.key").is_symlink():
             if self.airframes.enabled:
                 self.worker = threading.Thread(target=self._fetch_airframes,

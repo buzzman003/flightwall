@@ -27,6 +27,7 @@ from urllib.parse import urlencode, urlsplit
 from uuid import UUID
 import wave
 
+from . import __version__
 from .config import private_json
 from .echo_timers import read_private_exchange, read_private_exchange_bytes
 from .shopping import _file_lock
@@ -79,7 +80,9 @@ class _Refused(_Unavailable):
 
 def _get(host, path, *, key=None):
     """No redirects, proxies or cross-origin credentials. Pin CDN resolution."""
-    headers = {"Accept": "application/json" if key else "audio/wav, application/octet-stream"}
+    # The audio CDN can reject anonymous HTTP clients even for valid signed links.
+    headers = {"User-Agent": f"FlightWall/{__version__}",
+               "Accept": "application/json" if key else "audio/wav, application/octet-stream"}
     conn = HTTPSConnection(host, timeout=4)
     if key:
         if host != _HOST or not path.startswith("/api/v0/"):
@@ -213,6 +216,14 @@ class RadioProvider:
         return None
 
     @property
+    def primary(self):
+        try:
+            cfg = read_private_exchange(self.directory, "radio-provider.json", 2048)
+            return cfg.get("primary") == "enhanced" and self.enabled
+        except (OSError, ValueError, AttributeError, RecursionError):
+            return False
+
+    @property
     def enabled(self):
         return self._settings() is not None
 
@@ -321,7 +332,7 @@ class RadioProvider:
                 self.status = "audio limit"
                 return []
         else:
-            limit = min(3, remaining // _TEXT)
+            limit = min(8 if self.primary else 3, remaining // _TEXT)
         if limit <= 0:
             self.status = "budget"
             return []
@@ -387,7 +398,17 @@ class RadioProvider:
             if match:
                 matches[match[0].id] = match
         clips = []
+        primary = self.primary
         for clip, duration in sorted(matches.values(), key=lambda item: item[0].received_at):
+            if primary:
+                # Simulcast tower calls can have multiple channel IDs. Keep
+                # the opposite side's readback even when it comes immediately.
+                if any(c.controller == clip.controller and
+                       (clip.received_at-c.received_at).total_seconds() <= .5 for c in clips):
+                    continue
+                spoken = re.findall(r"\bDelta\s+(\d{3,4})\b", clip.text, re.I)
+                if callsign.startswith("DAL") and spoken and callsign[3:] not in spoken:
+                    continue
             if (self.status == "ready" and 0 < duration <= (_MAX_SECONDS if test else 20)
                     and time.monotonic() >= self._audio_retry_at
                     and ledger["links"] < _MAX_LINKS and leg["links"] < per_leg
