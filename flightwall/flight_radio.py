@@ -85,10 +85,13 @@ class RadioCache:
                              source="Airframes.io" if airframes else "Enhanced Radar",
                              audio=has_audio, controller=None if airframes else bool(clip.controller),
                              text=" ".join(clip.text.split())[:240]))
-            if airframes and channel_label(clip.frequency):
+            if not has_audio and channel_label(clip.frequency):
                 rows[-1]["frequency"] = clip.frequency
                 if clip.single_callsign:
                     rows[-1]["single_callsign"] = True
+                    if not airframes and 0 < clip.duration_ms <= 20000:
+                        rows[-1]["duration_ms"] = clip.duration_ms
+                        rows[-1]["other_channels"] = list(clip.other_channels[:3])
         # Overlapping searches often return only prior calls. Pruning runs
         # separately, so do not rewrite an unchanged index on each poll.
         if len(rows) > before:

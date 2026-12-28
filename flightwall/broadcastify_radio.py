@@ -22,7 +22,7 @@ from .flight_history import flight_key
 from .flight_radio import callsign
 from .flight_scene_data import flight_scene
 from .operating_map import distance_miles
-from .radio_cues import cues, unique_candidate
+from .radio_cues import candidates, cues
 from .shopping import _file_lock
 from .rotation_grants import (EARLY_TRACKING_FILE, HIGHLIGHTS_FILE, highlight_permitted,
                               leg_id, permits, legs as rotation_legs, MAX_BYTES)
@@ -465,7 +465,8 @@ class _Receiver:
                 hints = tuple(h for h in hints if h.group in groups or (
                     h.group in polls and polls[h.group] >= h.heard - 30))
                 cue_checks = {a for a in cue_checks if a[1] > now-_AGE}
-                todo = [h for h in hints if not any(h.overlaps(r) for r in matched)]
+                todo = [h for h in hints if not any(
+                    (h.uid == uid if h.duration_ms else h.overlaps(r)) for r, uid in matched)]
                 if allow_archive:
                     cue = next((h for h in todo if now-_AGE+30 < h.heard <= now-_ARCHIVE_DELAY-30
                                 and (h.group, h.heard, True) not in cue_checks), None)
@@ -505,10 +506,10 @@ class _Receiver:
                            (targeted and now-last >= _TARGET_INTERVAL or
                             count < _CATCHUPS_PER_CHANNEL and now-last >= _CATCHUP_INTERVAL))
                 if cue:
-                    archive_start, archive_end = max(earliest, cue.heard-30), cue.heard+30
+                    archive_start, archive_end = max(earliest, now-_AGE+1, cue.heard-cue.lookback), cue.heard+30
                     catchup = True
                 elif fresh and not overdue:
-                    since = max(earliest, min(since, fresh.heard-30))
+                    since = max(earliest, min(since, fresh.heard-fresh.lookback))
                     catchup = False
                     cue_checks.add((fresh.group, fresh.heard, False))
                 if overdue and not catchup:
@@ -551,9 +552,8 @@ class _Receiver:
                     observed = {key for key in observed if key[1] > now-_AGE}
                     if catchup:
                         if cue:
-                            candidate = unique_candidate(cue, rows)
-                            rows = [candidate] if candidate else []
-                            if not candidate:
+                            rows = candidates(cue, rows)
+                            if not rows:
                                 self.report("caption_no_unique_audio")
                         else:
                             # Never treat an HTTP failure as coverage of a
@@ -625,14 +625,14 @@ class _Receiver:
                 self.recent.append(signature)
             if clip:
                 agreed = [h for h in hints if h.overlaps(row) and h.agrees(clip.text, self.ident)]
-                if lookup and (len(agreed) != 1 or lookup != agreed[0]):
+                if lookup and (len(agreed) != 1 or (lookup != agreed[0] and not lookup.duration_ms)):
                     self.report("caption_disagreement")
                     continue
                 if len(agreed) == 1:
                     self.report("caption_confirmed")
                     clip.cue_id = agreed[0].uid
                 # Keep only group/time/duration, never the expiring URL.
-                matched.append(api.Call(row.group, row.ts, row.duration, ""))
+                matched.append((api.Call(row.group, row.ts, row.duration, ""), clip.cue_id))
                 self.follow.hear(clip.text, clip.ts)
                 self.report(("recovered_" if archived else "live_") + str(api.CHANNELS[row.group][1]))
                 self.ready.append(clip)

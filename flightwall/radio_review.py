@@ -17,7 +17,7 @@ from .echo_timers import read_private_exchange, read_private_exchange_bytes
 from .flight_alerts import stamp
 from .flight_history import RETENTION
 from .flight_radio import callsign
-from .radio_cues import stored_cues, unique_candidate
+from .radio_cues import candidates, stored_cues
 from .rotation_grants import MAX_BYTES, leg_id, legs
 
 GRANT = "broadcastify-review.json"
@@ -142,7 +142,9 @@ def _lookup_version(root, key):
         raise ValueError
     files = (LISTEN, GRANT, KEY, "openai.key", "airframes.key", AIRFRAMES_LISTEN,
              "radio-cache/" + key + ".json")
-    return tuple(_generation(root / name) for name in files)
+    return tuple(_generation(root / name) for name in files) + tuple(
+        _generation(root / name) if (root / name).is_file() else None
+        for name in ("radio-provider.json", "enhanced-radar.key"))
 
 
 def _missing(root, flight, now):
@@ -175,9 +177,9 @@ def _missing(root, flight, now):
     saved = markers(root, flight, now)
     result = []
     for hint in stored_cues(root, flight.key, ident, now, first, last):
-        if any(m.group == hint.group and -2 <= hint.heard-m.ts <= 25 for m in saved):
+        if not hint.duration_ms and any(m.group == hint.group and -2 <= hint.heard-m.ts <= 25 for m in saved):
             continue
-        result.append((hint, token, start, max(first, hint.heard-30), min(end, hint.heard+30)))
+        result.append((hint, token, start, max(first, hint.heard-hint.lookback), min(end, hint.heard+30)))
     return tuple(result[:24])
 
 
@@ -337,19 +339,24 @@ class Review:
             if not reserve(polls=1):
                 message = "REVIEW LIMIT OR ACCESS CHANGED"
                 return
-            row = unique_candidate(hint, api.archive(credentials, hint.group, first, last))
-            if not row or not first <= row.ts <= last:
-                return
-            if not reserve(clips=1):
-                message = "REVIEW LIMIT OR ACCESS CHANGED"
-                return
+            rows = candidates(hint, api.archive(credentials, hint.group, first, last))
             ident = callsign(flight.number)
-            clip = recognize(row, secret, ident, valid, reserve)
-            if clip and valid() and hint.agrees(clip.text, ident):
-                clip.pcm = b""
-                result = clip
-            else:
-                message = "COULD NOT CONFIRM THE WORDS"
+            verified = {}
+            for row in rows:
+                if not first <= row.ts <= last or any(
+                        m.group == row.group and m.ts == row.ts for m in self.rows):
+                    continue
+                if not reserve(clips=1):
+                    message = "REVIEW LIMIT OR ACCESS CHANGED"
+                    return
+                clip = recognize(row, secret, ident, valid, reserve)
+                if clip and valid() and hint.agrees(clip.text, ident):
+                    clip.pcm = b""
+                    verified[clip.digest] = clip
+                else:
+                    message = "COULD NOT CONFIRM THE WORDS"
+            if len(verified) == 1:
+                result = next(iter(verified.values()))
         except api.Backoff:
             message = "ARCHIVE ACCESS LIMITED / TRY LATER"
         except Exception:

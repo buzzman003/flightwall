@@ -31,6 +31,7 @@ from . import __version__
 from .config import private_json
 from .echo_timers import read_private_exchange, read_private_exchange_bytes
 from .shopping import _file_lock
+from .trip_weather import _references
 
 _HOST = "api.enhancedradar.com"
 _USAGE = "radio-usage.json"
@@ -55,6 +56,8 @@ class Clip:
     frequency: str = ""
     # Only a single, unambiguous tag can guide a different receiver.
     single_callsign: bool = False
+    duration_ms: int = 0
+    other_channels: tuple = ()
 
 
 class _Unavailable(Exception):
@@ -94,7 +97,7 @@ def _get(host, path, *, key=None):
             raise _Unavailable
         # TLS hostname verification and SNI still use the original CDN host.
         conn._create_connection = lambda *a, **kw: socket.create_connection((str(addresses[0]), 443), timeout=4)
-    limit = 512 * 1024 if key else 12_000_000
+    limit = 512 * 1024 if key and path != "/api/v0/facilities" else 12_000_000
     deadline = time.monotonic() + 8
     try:
         conn.request("GET", path, headers=headers)
@@ -172,7 +175,52 @@ def _download(link, sample_id, now, duration):
     return buf.getvalue()
 
 
-def _matched(row, callsign, start, end):
+def channel_directory(data, stations=None):
+    """Resolve a provider ID only in its own facility and voice category."""
+    if data.get("next_cursor"):
+        return {}
+    roles = {"Ground": "GND", "Tower": "TWR", "Approach": "APP",
+             "Approach Final": "APP", "Departure": "DEP", "Clearance Delivery": "CLD",
+             "High": "CTR", "Low": "CTR", "High / Low": "CTR", "Center": "CTR"}
+    result = {}
+    for fac in data["facilities"]:
+        name = fac["facility_code"]
+        kind = fac["facility_type"]
+        if not isinstance(name, str) or not isinstance(fac.get("facility_id"), str):
+            continue
+        for category in fac["channel_categories"]:
+            role = roles.get(category["channel_category_name"])
+            if kind == "center" and re.fullmatch("Z[A-Z]{2}", name) and role == "CTR":
+                facility = "artcc:" + name
+            elif kind == "tracon" and re.fullmatch("[A-Z][A-Z0-9]{2}", name) and role in ("APP", "DEP"):
+                facility = "tracon:" + name
+            elif kind == "airport" and name in ("ATL", "KATL") and role in ("APP", "DEP"):
+                facility = "tracon:A80"
+            elif kind == "airport" and role in ("GND", "TWR", "CLD"):
+                if name == "ATL" or (re.fullmatch("[A-Z]{3}", name)
+                                      and (stations or {}).get(name) == "K" + name):
+                    facility = "airport:K" + name
+                elif re.fullmatch("[A-Z]{4}", name):
+                    facility = "airport:" + name
+                else:
+                    continue
+            else:
+                continue
+            for ch in category["atc_channels"]:
+                cid = ch["atc_channel_id"]
+                if type(cid) is not int or cid <= 0 or ch.get("is_available") is not True:
+                    continue
+                khz = Decimal(str(ch["channel_frequency_mhz"])) * 1000
+                if not khz.is_finite() or not 118000 <= khz < 137000 or khz != int(khz):
+                    continue
+                k = cid, fac["facility_id"]
+                freq = f"{facility}:{role}:{int(khz)}"
+                if result.setdefault(k, freq) != freq:
+                    result[k] = ""
+    return result
+
+
+def _matched(row, callsign, start, end, directory=None):
     try:
         stamp = _utc(row["received_at"])
         sample = str(UUID(row["audio_sample_id"]))
@@ -184,7 +232,18 @@ def _matched(row, callsign, start, end):
         text = " ".join(row["transcript"].encode("ascii", "ignore").decode().split())
         text = "".join(c for c in text if c.isprintable())[:192]
         if text:
-            return Clip(sample, callsign, stamp, channel, speaker, text), float(row["duration_seconds"])
+            duration = float(row["duration_seconds"])
+            frequency = ""
+            ids = row.get("facility_ids")
+            if (directory and row["callsigns"] == [callsign] and len(row["transcript"]) <= 192
+                    and row["transcript"].isascii() and 0 < duration <= 20
+                    and isinstance(ids, list) and ids and all(isinstance(i, str) for i in ids)):
+                options = {directory.get((channel, fid), "") for fid in ids}
+                if len(options) == 1:
+                    frequency = options.pop()
+            return Clip(sample, callsign, stamp, channel, speaker, text,
+                        frequency=frequency, single_callsign=bool(frequency),
+                        duration_ms=round(duration*1000) if frequency else 0), duration
     except (AttributeError, KeyError, ValueError, TypeError, OverflowError):
         pass
     return None
@@ -197,6 +256,7 @@ class RadioProvider:
         self.directory = Path(data_dir)
         self.status = "disabled"
         self._retry_at = self._audio_retry_at = self._prices_until = 0.
+        self._directory, self._directory_until = {}, 0.
 
     def _settings(self):
         try:
@@ -392,22 +452,42 @@ class RadioProvider:
         rows = request("transcripts?" + query, limit * _TEXT)["transcripts"]
         if not isinstance(rows, list):
             raise _Unavailable
+        primary = self.primary
+        guide = primary and settings[2] == 0 and not test
+        if rows and guide and time.monotonic() >= self._directory_until:
+            self._directory, self._directory_until = {}, time.monotonic() + 300
+            try:
+                if self._settings() == settings:
+                    data, cost = _api(key, "facilities")
+                    if cost == 0:
+                        self._directory = channel_directory(data, _references()[1])
+                        self._directory_until = time.monotonic() + 3600
+            except Exception:
+                pass  # A failed free directory lookup must not lose captions.
         matches = {}
         for row in rows:
-            match = _matched(row, callsign, start, end)
+            match = _matched(row, callsign, start, end, self._directory if guide else None)
             if match:
                 matches[match[0].id] = match
         clips = []
-        primary = self.primary
         for clip, duration in sorted(matches.values(), key=lambda item: item[0].received_at):
             if primary:
                 # Simulcast tower calls can have multiple channel IDs. Keep
                 # the opposite side's readback even when it comes immediately.
-                if any(c.controller == clip.controller and
-                       (clip.received_at-c.received_at).total_seconds() <= .5 for c in clips):
-                    continue
                 spoken = re.findall(r"\bDelta\s+(\d{3,4})\b", clip.text, re.I)
                 if callsign.startswith("DAL") and spoken and callsign[3:] not in spoken:
+                    continue
+                duplicate = next((i for i,c in enumerate(clips) if c.controller == clip.controller
+                                  and (clip.received_at-c.received_at).total_seconds() <= .5), None)
+                if duplicate is not None:
+                    old = clips[duplicate]
+                    if clip.frequency and not old.wav:
+                        if not old.frequency:
+                            clips[duplicate] = clip
+                        elif (clip.frequency != old.frequency and clip.frequency not in old.other_channels
+                              and clip.frequency.rsplit(":",1)[0] == old.frequency.rsplit(":",1)[0]
+                              and old.text == clip.text and len(old.other_channels) < 3):
+                            clips[duplicate] = replace(old, other_channels=old.other_channels+(clip.frequency,))
                     continue
             if (self.status == "ready" and 0 < duration <= (_MAX_SECONDS if test else 20)
                     and time.monotonic() >= self._audio_retry_at

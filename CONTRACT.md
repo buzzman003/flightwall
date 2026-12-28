@@ -1,3 +1,26 @@
+## 0.4.128 Independent recordings for Enhanced Radar captions
+
+Only a primary, recurring, zero-audio configuration may use Enhanced
+Radar captions as search hints. Never request its audio in this mode.
+Require a single tagged, complete exact callsign, a resolved public
+frequency and facility, and a duration no longer than 20 seconds.
+Preserve transcript retention, attribution and budget accounting. No
+provider identifiers, secret links or audio are added to the index.
+
+For these hints only, allow a Broadcastify archive interval from 42
+seconds before the caption through 30 seconds after, clipped to the
+authorized time window. Check the duration and at most four candidate
+recordings independently. A targeted match needs the exact callsign
+and the same instruction. M requires one verified recording. Keep
+ordinary live listening independent. The private review grants below
+still apply. Never infer who spoke.
+
+The optional Airframes live scanner can use the same hints within its
+existing permissions and receiver, age, leg and speech limits. If a
+recording already has a transcript, its sole tag and instruction must
+also agree. Both speech passes must agree with the reference. A real
+recording always supplies the sound. Do not synthesize missing words.
+
 ## 0.4.126 Matching Atlanta calls and replay captions
 
 Live handoffs can also come from exact spoken calls or approved routine

@@ -1,4 +1,12 @@
-FLIGHT WALL 0.4.126 — FIND A CALL BY ITS CAPTION
+FLIGHT WALL 0.4.128 — FIND A CALL BY ITS CAPTION
+
+Enhanced Radar can supply the words while another receiver supplies the
+actual sound. In recurring text-only mode, Flight Wall checks eligible
+Atlanta calls against Broadcastify. An opted-in Airframes receiver can
+also check a live call on a covered channel. The search uses the same
+flight, channel, time and duration. Speech recognition checks the flight
+number and words independently. If the recording is missing or unclear,
+the original caption remains available.
 
 On an authorized operating flight, a matched radio instruction or a
 supported ACARS handoff can point the live scanner to the next channel.
@@ -9,7 +17,7 @@ Optional OpenAI transcription of Airframes audio is off by default.
 See docs/FEEDS.txt for permissions, costs and coverage limits.
 
 In Settings, press P for Past Flights, select a flight and press R.
-Opening Radio Only is free. If M appears, a saved Airframes caption
+Opening Radio Only is free. If M appears, a saved radio caption
 can help find a missing Atlanta recording. Press M once to check the
 next caption against Broadcastify Calls. A successful lookup selects
 the verified recording. Press Enter to listen or V to play in 3D.
@@ -22,7 +30,7 @@ Archive reads and transcription use the existing metered services.
 The TV keeps a bookmark, then fetches the original again at playback.
 It discards audio after review and clears the new captions on exit.
 
-While listening live, a recent Airframes caption can also guide the
+While listening live, a recent Airframes or Enhanced Radar caption can guide the
 Atlanta scan. If neither receiver captured the call, the TV cannot
 recreate it. Broadcastify still works without Airframes coverage.
 Airframes.io and its community of feeders supply the original caption

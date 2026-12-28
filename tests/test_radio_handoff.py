@@ -14,6 +14,8 @@ from flightwall.radio_handoff import spoken, uplink
 from test_airframes_listen import URL
 from test_broadcastify_radio import NOW, setup_radio, _poll_times
 from test_radio_cues import _job
+from test_radio_provider import configure
+from flightwall.radio_provider import Clip
 
 
 @pytest.mark.parametrize("phrase,expected", [
@@ -104,6 +106,55 @@ def scenario(root,monkeypatch):
         "Delta 123 contact Jacksonville center 126.5",
         "Delta one two three contact Jacksonville center one two six point five"]))
     return guide,row
+
+
+@pytest.mark.parametrize("case", ["audio", "captioned", "wrong_caller", "different",
+                                   "no_receiver", "wrong_airport", "revoked"])
+def test_enhanced_guide_checks_airframes_original_twice(tmp_path, monkeypatch, case):
+    guide, row = scenario(tmp_path, monkeypatch)
+    configure(tmp_path, primary="enhanced", audio_per_flight=0)
+    guide.scene(dict(phase="taxi_out", origin="ATL", destination="GRR"), int(NOW.timestamp()), True)
+    freq = "airport:KATL:TWR:123850"
+    phrase = "Delta 123 contact departure 125.650"
+    ref = Clip("ref", "DAL123", NOW-timedelta(seconds=24), 7, True, phrase,
+               frequency="airport:KGRR:TWR:123850" if case == "wrong_airport" else freq,
+               single_callsign=True, duration_ms=2100)
+    scan.RadioCache(tmp_path).append(guide.job.key, "DAL123", [ref], NOW)
+    guide.client._rows.return_value = [dict(id=freq, facilityId="airport:KATL", status="active",
+                                           liveFeedCount=0 if case=="no_receiver" else 1, service="TWR")]
+    row.update(frequencyId=freq, facilityId="airport:KATL")
+    if case in ("captioned", "wrong_caller"):
+        row["transcript"] = dict(text=phrase, callsigns=["DAL345" if case=="wrong_caller" else "DAL123"])
+    guide._captions(NOW, NOW.timestamp()-300)
+    if case == "revoked":
+        (tmp_path / scan.GRANT).unlink()
+    scan.speech.transcribe.side_effect = [phrase, phrase.replace("125", "126") if case=="different" else phrase]
+    guide.scan(NOW, NOW.timestamp()-300, "fake")
+    good = case in ("audio", "captioned")
+    assert len(guide.ready) == int(good)
+    if good:
+        assert guide.ready[0].cue_id and guide.ready[0].frequency == freq
+        assert scan.speech.transcribe.call_count == 2
+        assert guide.client.transmissions.call_args.args[0] == freq
+    elif case != "different":
+        scan.listen._download.assert_not_called()
+
+
+def test_guided_clearance_and_readback_share_a_window(tmp_path, monkeypatch):
+    guide, row = scenario(tmp_path, monkeypatch)
+    configure(tmp_path, primary="enhanced", audio_per_flight=0)
+    t = int(NOW.timestamp())
+    frequency = row["frequencyId"]
+    first = "Delta 123, climb and maintain 10000"
+    second = "Climb to 10000, Delta 123"
+    guide.guides = [scan.Cue(frequency, t-24, second, "pilot", 2000),
+                    scan.Cue(frequency, t-28, first, "controller", 2000)]
+    # Receiver lag puts the earlier call closer to the newer caption.
+    guide.client.transmissions.return_value = [row, dict(row, startedAt=(NOW-timedelta(seconds=21)).isoformat())]
+    scan.speech.transcribe.side_effect = [first, first, second, second]
+    guide.scan(NOW, t-300, "fake")
+    assert [c.cue_id for c in guide.ready] == ["controller", "pilot"]
+    assert guide.client.transmissions.call_count == 1
 
 
 def test_missing_caption_two_passes_and_chain(tmp_path,monkeypatch):

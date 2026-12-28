@@ -11,6 +11,7 @@ from .airframes import AirframesClient, channel_label, _heard
 from .broadcastify_match import matches
 from .echo_timers import read_private_exchange, read_private_exchange_bytes
 from .flight_radio import RadioCache
+from .radio_cues import Cue, enhanced_channels, enhanced_enabled
 from .radio_handoff import nearby_airport, spoken, uplink, Target
 from .rotation_grants import MAX_BYTES, permits
 
@@ -46,15 +47,21 @@ def _mono(pcm):
     return array("h", (sum(samples[i:i+6])//6 for i in range(0, len(samples)-5, 6))).tobytes()
 
 
-def _candidate(row, frequency, now, earliest):
+def _candidate(row, frequency, now, earliest, *, cue=None, ident=None):
     if (not isinstance(row, dict) or row.get("frequencyId") != frequency
             or row.get("facilityId") != frequency.rsplit(":", 2)[0]
-            or row.get("transcript") is not None or "transcript" not in row
+            or "transcript" not in row
             or type(row.get("audioOffsetMs")) is not int or row["audioOffsetMs"] != 0
             or type(row.get("durationMs")) is not int or not 900 <= row["durationMs"] <= 20000):
         return None
+    words = row["transcript"]
+    if words is not None and (not cue or not isinstance(words, dict)
+            or words.get("callsigns") != [ident] or not cue.agrees(words.get("text"), ident)):
+        return None
     when = _heard(row.get("startedAt"), now)
     if not when or not earliest <= when.timestamp() <= now.timestamp()-row["durationMs"]/1000:
+        return None
+    if cue and not cue.near(when.timestamp(), row["durationMs"]/1000):
         return None
     path = listen._signed_path(row.get("audioUrl"))
     if path:
@@ -83,6 +90,9 @@ class Follow:
         self.generation = None
         self.next_audio = 0
         self.ready = deque(maxlen=3)
+        self.guides = []
+        self.checked = deque(maxlen=96)
+        self.guided_last = False
 
     def scene(self, scene, now, atl, hint=None):
         self.atl = atl
@@ -157,23 +167,34 @@ class Follow:
     def _captions(self, now, earliest):
         j = self.job
         self.anchor = None
+        self.guides = []
+        self.caption = None
+        enhanced = enhanced_enabled(j.root)
         for row in reversed(RadioCache(j.root).rows(j.key, now)):
-            if (row.get("source") != "Airframes.io" or row.get("single_callsign") is not True
-                    or not channel_label(row.get("frequency")) or not matches(row["text"], j.ident)):
-                continue
             at = int(datetime.fromisoformat(row["at"]).timestamp())
             if at < earliest:
+                break
+            channels = enhanced_channels(row, j.ident) if enhanced else ()
+            if channels:
+                for frequency in channels:
+                    facility = frequency.rsplit(":", 2)[0]
+                    if (facility.startswith("artcc:") or self.atl and facility in ("airport:KATL", "tracon:A80")
+                            or self.airport and self.airport.facility == facility):
+                        self.guides.append(Cue(frequency, at, row["text"], row["id"], row["duration_ms"]))
+            elif (row.get("source") != "Airframes.io" or row.get("single_callsign") is not True
+                    or not channel_label(row.get("frequency")) or not matches(row["text"], j.ident)):
+                continue
+            if self.caption:
                 continue
             hint = spoken(row["text"], j.ident, self.atl, self.airport)
             if hint:
                 self.caption = at, hint
-                return
+                continue
             # A single exact call heard on a Center frequency can seed a scan
             # when coverage switches from a captioned to an audio-only feeder.
             if self.anchor is None and row["frequency"].startswith("artcc:") and now.timestamp()-at < _WINDOW:
                 facility, role, khz = row["frequency"].rsplit(":", 2)
                 self.anchor = at, Target(role, int(khz), facility)
-        self.caption = None
 
     def _resolve(self, target, now):
         """Choose at most one live feed per slot. Never substitute for an explicit switch."""
@@ -205,11 +226,15 @@ class Follow:
         self.cursor[target] = index + 1
         return Target(target.role, int(choices[index % len(choices)].rsplit(":", 1)[1]), facility)
 
-    def _recognize(self, candidate, frequency, secret, *, delayed=False):
+    def _recognize(self, candidate, frequency, secret, *, delayed=False, guides=()):
         j = self.job
         ts, path, duration = candidate
         generation = self.generation
-        if not self.allowed(generation) or not 0 <= time.time()-ts < _MAX_AGE:
+        def current():
+            return (self.allowed(generation) and 0 <= time.time()-ts < _MAX_AGE
+                    and (not guides or enhanced_enabled(j.root)))
+
+        if not current():
             return
         try:
             raw = listen._download(path, j.cancel)
@@ -223,13 +248,14 @@ class Follow:
             j.report("af_download_failed")
             return
         pcm = listen.decode_ogg(raw, duration)
-        if not pcm or not self.allowed(generation):
+        if not pcm or not current():
             j.report("af_decode_failed")
             return
         mono = _mono(pcm)
         seconds = (len(mono)+31999)//32000
+        agreed = guides
         for alternate in (False, True):
-            if not self.allowed(generation) or not 0 <= time.time()-ts < _MAX_AGE:
+            if not current():
                 return
             if (self.seconds + seconds > 300
                     or not j.reserve(alternate=True, seconds=seconds)):
@@ -237,7 +263,7 @@ class Follow:
                 self.next_audio = float("inf")
                 return
             # A grant can be revoked while the usage ledger is locked.
-            if not self.allowed(generation):
+            if not current():
                 return
             self.seconds += seconds
             words = speech.transcribe(secret, mono, spoken_numbers=alternate)
@@ -245,22 +271,78 @@ class Follow:
                 j.report("af_speech_unavailable")
                 self.next_audio = time.monotonic()+60
                 return
-            if not matches(words, j.ident):
+            if guides:
+                agreed = tuple(h for h in agreed if h.agrees(words, j.ident))
+            if not matches(words, j.ident) or (guides and not agreed):
                 j.report("af_disagreement" if alternate else "af_other")
                 return
             if not alternate:
                 first = words
-        if not self.allowed(generation) or not 0 <= time.time()-ts < _MAX_AGE:
+        if not current() or len(agreed) > 1:
             return
         # Never use a disputed frequency to generate a subsequent search.
         if spoken(first, j.ident, self.atl, self.airport) == spoken(words, j.ident, self.atl, self.airport):
             self.hear(first, int(ts))
-        self.ready.append(Snippet(frequency, int(ts), "".join(c for c in first if c.isprintable()), pcm, generation))
+        self.ready.append(Snippet(frequency, int(ts), "".join(c for c in first if c.isprintable()), pcm,
+                                  generation, agreed[0].uid if agreed else ""))
         j.report("af_matched")
+
+    def _guided(self, now, earliest, secret):
+        # One channel per slot, once when fresh and once after archive lag.
+        # No persistent media, new grants or extra speech allowance.
+        for cue in self.guides:
+            age = now.timestamp() - cue.heard
+            late = age >= _RECHECK_AT
+            check = (cue.uid, cue.group, late)
+            if not 21 <= age < _LAST_SEARCH or check in self.checked:
+                continue
+            facility, role, khz = cue.group.rsplit(":", 2)
+            if not self._resolve(Target(role, int(khz), facility), now):
+                if self.client.status == "ready":
+                    self.checked.append(check)
+                return True
+            if not self.allowed(self.generation) or not enhanced_enabled(self.job.root):
+                return True
+            upper = datetime.fromtimestamp(cue.heard+21, timezone.utc)
+            rows = self.client.transmissions(cue.group, upper, now)
+            if self.client.status != "ready":
+                return True
+            self.checked.append(check)
+            # A clearance and its readback can share a window. Compare each
+            # recording with every eligible reference before marking it seen.
+            options = []
+            for row in rows:
+                candidate = _candidate(row, cue.group, now, earliest, cue=cue, ident=self.job.ident)
+                if candidate:
+                    ts, _, duration = candidate
+                    transcript = row["transcript"]
+                    guides = tuple(h for h in self.guides if h.group == cue.group
+                                   and h.near(ts, duration / 1000)
+                                   and (transcript is None or h.agrees(transcript.get("text"), self.job.ident)))
+                    options.append((candidate, guides))
+            options.sort(key=lambda item: abs(cue.heard-item[0][0]-item[0][2]/1000))
+            for candidate, guides in options[:4]:
+                ts = candidate[0]
+                seen = next((s for s in self.seen if s[0] == cue.group and abs(s[1]-ts) < 1), None)
+                if seen and (not late or seen not in self.retry):
+                    continue
+                if seen:
+                    self.retry.remove(seen)
+                if time.monotonic() < self.next_audio or not enhanced_enabled(self.job.root):
+                    break
+                self.seen.append((cue.group, ts))
+                self._recognize(candidate, cue.group, secret, delayed=late, guides=guides)
+                if self.ready and self.ready[-1].cue_id == cue.uid:
+                    break
+            return True
+        return False
 
     def scan(self, now, earliest, secret):
         wall = now.timestamp()
         if not self.allowed(self.generation) or time.monotonic() < self.next_audio:
+            return
+        self.guided_last = not self.guided_last and self._guided(now, earliest, secret)
+        if self.guided_last:
             return
         # A delayed query replaces one live slot. Even the first report of
         # a switch may arrive after the live window. Never treat it as live.

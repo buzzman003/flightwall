@@ -1,5 +1,36 @@
 OPTIONAL LIVE FLIGHTS, NEARBY TRAFFIC AND WEATHER
 
+0.4.128   ENHANCED RADAR TEXT WITH INDEPENDENT RADIO AUDIO
+
+In an authorized recurring configuration, use "primary":"enhanced",
+"one_flight_test":false and "audio_per_flight":0 in radio-provider.json.
+This leaves transcript charges active and prevents Enhanced Radar audio
+link requests. The one-flight recorder is a different mode. Keep the
+provider key, attribution image, radio-usage.json and monthly cap in place.
+No new key or leg authorization is created by this update.
+
+Flight Wall resolves a caption's public channel and facility using the
+Enhanced Radar directory. A successful directory lookup lasts an hour
+in memory. Unknown channels and older captions without channel data can
+still be displayed. The transcript timestamp is near the end of speech.
+The two receivers can report quite different times for the same call.
+https://enhancedradar.com/docs/api/api-reference/transcripts/list
+
+With the existing approved listening grants, live Atlanta searches can
+prioritize the matching Broadcastify group. Settings > Past Flights >
+Radio Only > M can recheck an eligible Atlanta caption using the separate
+review grant. A search checks up to four short recordings within the
+existing spending limits. OpenAI receives the recording without the
+target number or reference text. An incomplete recording may miss the
+word check even when a listener can hear the callsign.
+
+Airframes searches still need a live receiver and a separate transcription
+grant. When a target caption is available, the scanner may use alternating
+scan slots to check the channel while the flight is live and check again
+after the archive delay. The original recording stays in memory. There is
+no historical Airframes replay. Missing coverage cannot be fixed by an
+increase in Enhanced Radar spending.
+
 0.4.126   FOLLOWING A RADIO HANDOFF
 
 On eligible live operating legs, Flight Wall uses a matched voice
@@ -44,7 +75,9 @@ With a known channel and receiver, the scanner can check every 20 seconds
 and revisit a short interval once about 11 minutes after a switch, even
 when a numbered handoff first appeared after the five-minute search.
 A failed audio download can retry on that pass with a fresh link. Only
-individual uncaptioned calls of 0.9 to 20 seconds are candidates. No
+individual calls of 0.9 to 20 seconds are candidates. The ordinary scan
+checks uncaptioned calls. A captioned recording needs an independent
+Enhanced Radar match and an exact Airframes tag and text match. No
 target number is supplied to OpenAI. Two passes must agree on the exact
 flight and must also agree on the next channel to direct a new search.
 Both passes count against the shared operating leg speech budget, with

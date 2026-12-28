@@ -10,7 +10,9 @@ from flightwall import airframes, airframes_listen, broadcastify_radio as bc, ra
 from flightwall.config import private_json
 from flightwall.flight_radio import RadioCache
 from flightwall.past_flights import PastFlights
-from flightwall.radio_cues import Cue, cues, unique_candidate
+from flightwall.radio_cues import Cue, candidates, cues, unique_candidate
+from flightwall.radio_provider import Clip as Reference
+from test_radio_provider import configure
 from flightwall.radio_playback import RadioPlayback
 from test_broadcastify_radio import NOW, setup_radio, _poll_times
 from test_past_flights import CONFIG, page
@@ -39,6 +41,94 @@ def _job(root, monkeypatch, *, age=690, **changes):
 
 def _read(job):
     return cues(job.root, job.key, job.ident, job.departure, job.token, int(NOW.timestamp()), HEARD-30)
+
+
+def _enhanced(job, text=TEXT):
+    configure(job.root, primary="enhanced", audio_per_flight=0)
+    clip = Reference("sample", job.ident, NOW-timedelta(seconds=690), 12, True, text,
+                     frequency="airport:KATL:TWR:123850", single_callsign=True, duration_ms=4100)
+    RadioCache(job.root).append(job.key, job.ident, [clip], NOW)
+    return _read(job)
+
+
+def test_delayed_receiver_and_wrong_runway(tmp_path, monkeypatch):
+    job = _job(tmp_path, monkeypatch, age=888)
+    hint, = _enhanced(job, "Delta 123, runway 26R cleared to land")
+    assert hint.duration_ms == 4100 and hint.agrees(TEXT, job.ident)
+    assert not hint.agrees(TEXT.replace("right", "left"), job.ident)
+    assert not hint.agrees(TEXT.replace("cleared", "not cleared"), job.ident)
+    assert not hint.agrees(TEXT.replace("one two three", "one two three four"), job.ident)
+    assert not hint.agrees("Delta 123 thank you", job.ident)
+    row = bc.api.Call(GROUP, HEARD+26, 4, "late")
+    assert candidates(hint, [row, row]) == [row]
+    assert not candidates(hint, [bc.api.Call(GROUP, HEARD+31, 4, "later"),
+                                 bc.api.Call(GROUP, HEARD+26, 9, "long"),
+                                 bc.api.Call("c-71148", HEARD, 4, "wrong")])
+    assert not list((tmp_path/"radio-cache").glob("*.audio"))
+    configure(tmp_path, primary="enhanced", audio_per_flight=1)
+    assert not _read(job)
+    (tmp_path/"enhanced-radar.key").unlink()
+    assert not _read(job)
+
+
+def test_departure_decimal_and_altitude_survive_spoken_number_style():
+    cue = Cue("c-321787", HEARD, "Departure, Delta 123, 4.2 for 14,000", "ref", 3900)
+    assert cue.agrees("Departure, Delta one two three, four-point-two for fourteen thousand", "DAL123")
+    for mismatch in ("42 for 14,000", "4.2 for 1,400", "4.2 not for 14,000", "4.2 for 15,000"):
+        assert not cue.agrees("Departure, Delta 123, " + mismatch, "DAL123")
+
+
+def test_live_enhanced_search_rejects_competing_flight(tmp_path, monkeypatch):
+    job = _job(tmp_path, monkeypatch, age=888)
+    hint, = _enhanced(job)
+    archive = [bc.api.Call(GROUP, HEARD, 4, "other"), bc.api.Call(GROUP, HEARD+20, 4, "original")]
+    monkeypatch.setattr(bc.api, "archive", Mock(return_value=archive))
+    monkeypatch.setattr(bc.api, "live", Mock(return_value=[]))
+    monkeypatch.setattr(bc.api, "download", lambda r: r.url.encode())
+    monkeypatch.setattr(bc.audio, "decode", lambda raw: (b"pcm", raw))
+    def blind(key, audio):
+        assert key == "fake"
+        return TEXT if audio == b"original" else "Delta 987 runway 26 right cleared to land"
+    monkeypatch.setattr(bc.audio, "transcribe", blind)
+    job.replays.remember = Mock()
+    _poll_times(job, monkeypatch, [0, 40])
+    bc.api.archive.assert_called_once_with({"api_key":"synthetic"}, GROUP, HEARD-42, HEARD+30)
+    clip, = job.ready
+    assert clip.cue_id == hint.uid and clip.ts == HEARD+20 and clip.text == TEXT
+    assert job.replays.remember.call_count == 1
+
+
+@pytest.mark.parametrize("case", ["verified", "disputed", "revoked"])
+def test_enhanced_private_review(tmp_path, monkeypatch, case):
+    job = _job(tmp_path, monkeypatch, age=2000)
+    _enhanced(job)
+    start = int(bc.stamp(job.departure).timestamp())
+    for name in (bc.GRANT, review.GRANT, airframes_listen.OPT_IN):
+        private_json(tmp_path/name, dict(schema=2, timezone="UTC", legs={job.token:start}))
+    flight = SimpleNamespace(key=job.key, number="DL123", origin="ATL", destination="GRR",
+                             start=NOW-timedelta(minutes=20), end=NOW, duration=1200., label="example")
+    now = NOW+timedelta(days=1)
+    monkeypatch.setattr(review, "datetime", type("Clock", (datetime,), {"now": staticmethod(lambda zone: now)}))
+    monkeypatch.setattr(review, "time", SimpleNamespace(time=now.timestamp, monotonic=lambda: 1.))
+    player = PastFlights(tmp_path).review
+    archive = [bc.api.Call(GROUP, HEARD-3, 4, "one"), bc.api.Call(GROUP, HEARD+13, 4, "two")]
+    monkeypatch.setattr(bc.api, "archive", Mock(return_value=archive))
+    monkeypatch.setattr(bc.api, "download", lambda r: r.url.encode())
+    monkeypatch.setattr(bc.audio, "decode", lambda data: (b"pcm", data))
+    def recognize(key, data):
+        if case == "revoked":
+            (tmp_path/"radio-provider.json").unlink()
+        return TEXT if case == "disputed" or data == b"two" else TEXT.replace("right", "left")
+    monkeypatch.setattr(bc.audio, "transcribe", recognize)
+    player.open(flight, now)
+    player.check(flight, now)
+    player.lookup()
+    player.worker.join(2)
+    player.check(flight, now)
+    assert len(player.rows) == int(case == "verified")
+    if case == "verified":
+        assert player.rows[0].ts == HEARD+13
+        assert TEXT not in (tmp_path/review.BOOK).read_text()
 
 
 @pytest.mark.parametrize("changes", [

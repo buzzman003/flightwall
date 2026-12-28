@@ -1,3 +1,22 @@
+0.4.128 — Independent audio search (local candidate)
+
+In an Atlanta departure test, four distinct channel references produced
+one complete Broadcastify match. A separate test played a shorter fragment
+after two independent callsign checks. It failed the complete instruction
+check and does not count as an automatic caption match. The paired TV
+accepted both caption frames and returned to the board. The HDMI sink
+ran and drained both recordings. The listener confirmed hearing both.
+The test used a private harness on the mini PC, not a packaged upgrade.
+No Enhanced Radar audio links were requested. Temporary test captions
+were removed. No radio recordings were written to disk.
+
+On another Atlanta departure the live and delayed Broadcastify responses
+were missing a verifiable match. Airframes returned no recordings from
+the tested Atlanta tower and departure channels. Test its live matching
+path with an active receiver on an approved flight before claiming real
+coverage. Verify rotation, playback and delayed checks on the next
+eligible leg after installing a signed release.
+
 0.4.127 — Enhanced Radar audio client (local candidate)
 
 A private one-flight test saw HTTP 403 from the audio CDN. A request

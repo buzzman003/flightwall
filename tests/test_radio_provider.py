@@ -372,3 +372,60 @@ def test_primary_filters_simulcasts_and_conflicting_delta_numbers(service, tmp_p
     assert len(clips) == 2 and all(c.wav for c in clips)
     assert sum(s.endswith("/audio") for s in calls) == 2
     assert json.loads((tmp_path/"radio-usage.json").read_text())["cents"] == 16
+
+
+def directory():
+    return {"facilities": [dict(facility_id="one", facility_type="airport", facility_code="ATL",
+        channel_categories=[dict(channel_category_name="Tower", atc_channels=[
+            dict(atc_channel_id=i, channel_frequency_mhz=mhz, is_available=active)
+            for i, mhz, active in [(7, 123.85, True), (8, 119.3, True), (9, 121.75, False)]])])]}
+
+
+def test_text_mode_resolves_simulcasts_once_without_buying_audio(service, tmp_path, monkeypatch):
+    obj, calls, rows, prices = service
+    configure(tmp_path, primary="enhanced", audio_per_flight=0)
+    rows[0].update(facility_ids=["one"], transcript="Delta 123, cleared for takeoff")
+    rows.append(dict(rows[0], audio_sample_id=str(UUID(int=2)), atc_channel_id=8))
+    get = radio._get
+
+    def respond(host, path, *, key=None):
+        if path == "/api/v0/facilities":
+            calls.append(path)
+            return json.dumps(directory()).encode(), "0.000"
+        return get(host, path, key=key)
+
+    monkeypatch.setattr(radio, "_get", respond)
+    clip, = obj.poll("DAL123", NOW)
+    assert not clip.wav and clip.frequency == "airport:KATL:TWR:123850"
+    assert clip.duration_ms == 1000 and clip.single_callsign
+    assert clip.other_channels == ("airport:KATL:TWR:119300",)
+    rows[:] = [message(3, received_at=(NOW+timedelta(seconds=1)).isoformat(), facility_ids=["one"])]
+    later, = obj.poll("DAL123", NOW+timedelta(seconds=25))
+    assert later.frequency == clip.frequency
+    assert calls.count("/api/v0/facilities") == 1 and not any(s.endswith("/audio") for s in calls)
+    record = json.loads((tmp_path/"radio-usage.json").read_text())
+    assert (record["links"], record["cents"]) == (0, 9)
+
+
+@pytest.mark.parametrize("changes", [
+    dict(facility_ids=["other"]), dict(facility_ids=["one", "other"]), dict(atc_channel_id=9),
+    dict(duration_seconds=21), dict(callsigns=["DAL123", "DAL124"]), dict(transcript="x"*193),
+])
+def test_unusable_reference_retains_only_caption(changes):
+    row = message(facility_ids=["one"]) | changes
+    clip, _ = radio._matched(row, "DAL123", NOW-timedelta(minutes=1), NOW, radio.channel_directory(directory()))
+    assert clip.text and not clip.single_callsign and not clip.frequency and not clip.duration_ms
+
+
+def test_unavailable_directory_does_not_block_text(service, tmp_path, monkeypatch):
+    obj, calls, rows, _ = service
+    configure(tmp_path, primary="enhanced", audio_per_flight=0)
+    rows[0].update(facility_ids=["one"])
+    get = radio._get
+    def offline(host, path, *, key=None):
+        if path == "/api/v0/facilities":
+            raise radio._Unavailable
+        return get(host, path, key=key)
+    monkeypatch.setattr(radio, "_get", offline)
+    clip, = obj.poll("DAL123", NOW)
+    assert clip.text and not clip.frequency and not clip.wav

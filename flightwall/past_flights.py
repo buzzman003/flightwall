@@ -299,7 +299,8 @@ def draw_past_flights(draw, config, past):
             hint = review.lookups[0][0]
             from datetime import datetime, timezone
             heard = datetime.fromtimestamp(hint.heard, timezone.utc)
-            _text(draw, (48, 221), f"M  CHECK AIRFRAMES.IO {heard:%H:%M:%S} UTC / METERED AUDIO + AI", AMBER)
+            label = "ATC CAPTION" if hint.duration_ms else "AIRFRAMES.IO"
+            _text(draw, (48, 221), f"M  CHECK {label} {heard:%H:%M:%S} UTC / METERED AUDIO + AI", AMBER)
         elif review.rows:
             _text(draw, (48, 221), "Both modes use metered archive audio and AI captions.", MUTED)
         return
